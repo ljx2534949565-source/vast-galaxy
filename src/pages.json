@@ -55,6 +55,20 @@
         "navigationBarTitleText": "听词电台",
         "navigationStyle": "custom"
       }
+    },
+    {
+      "path": "pages/starmap/starmap",
+      "style": {
+        "navigationBarTitleText": "浩瀚星河",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/emergency/emergency",
+      "style": {
+        "navigationBarTitleText": "考前保命急救包",
+        "navigationStyle": "custom"
+      }
     }
   ],
   "globalStyle": {

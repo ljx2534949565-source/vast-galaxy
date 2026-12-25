@@ -150,6 +150,15 @@
                 class="wrong-history-pill"
                 :class="`is-${currentWrongBadge.level}`"
               >历史错 {{ currentWrongBadge.count }} 次</text>
+              <button
+                v-if="locked && question"
+                class="ai-helper-chip"
+                :aria-label="`打开 ${question.word.word} 的 AI 助记`"
+                @click.stop="openAiHelper"
+              >
+                <AppIcon name="sparkles" :size="13" />
+                <text>AI 助记</text>
+              </button>
             </view>
 
             <view v-if="currentRareMeaning" class="rare-alert" role="note" aria-label="僻义预警">
@@ -202,12 +211,12 @@
         <view v-if="pace" class="pace-rank result-rank" :style="{ background: pace.bg, color: pace.fg }">{{ pace.title }}</view>
         <view v-if="isPerfect" class="result-praise">{{ praise }}</view>
         <view class="result-note">{{ resultNote }}</view>
-        <button class="primary-button result-button" @click="startQuiz">同样范围 · 再来一轮</button>
+        <button class="primary-button result-button" @click="startQuiz">{{ emergencyMode ? '重新生成急救测验' : '同样范围 · 再来一轮' }}</button>
         <button v-if="mistakeCount > 0" class="secondary-button result-button mistake-button" @click="goMistakes">
           <AppIcon name="target" :size="18" />
           <text>错题本（{{ mistakeCount }}）</text>
         </button>
-        <button class="secondary-button result-button" @click="backToScope">换一个范围</button>
+        <button class="secondary-button result-button" @click="backToScope">{{ emergencyMode ? '返回选范围' : '换一个范围' }}</button>
         <button class="secondary-button result-button" @click="openDailyReport">查看今日战报</button>
         <button class="secondary-button result-button" @click="goBack">返回首页</button>
       </view>
@@ -226,21 +235,29 @@
       :days-left="daysLeft"
       @close="showReport = false"
     />
+
+    <WordAiHelperModal
+      :open="aiHelperOpen"
+      :word="question?.word ?? null"
+      @close="closeAiHelper"
+    />
   </view>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { onShow, onUnload } from '@dcloudio/uni-app';
+import { onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
 import CheerBanner from '@/components/CheerBanner.vue';
 import ConfusableCompare from '@/components/ConfusableCompare.vue';
 import DailyReportModal from '@/components/DailyReportModal.vue';
 import SessionMistakeOrb from '@/components/SessionMistakeOrb.vue';
+import WordAiHelperModal from '@/components/WordAiHelperModal.vue';
 import words from '@/data/wordsData';
 import { getRareMeaning } from '@/data/rareMeanings';
 import { isComboMilestone, pickCheerMessage, type CheerEvent, type CheerMessage } from '@/utils/cheer';
 import { isVisualTwin } from '@/utils/confusables';
+import { buildEmergencyKit, normalizeEmergencyLimit, type EmergencyLimit } from '@/utils/emergencyKit';
 import { buildDailyReport, localDateKey } from '@/utils/heatmap';
 import { createQuizFrom, type QuizQuestion, type WordItem } from '@/utils/quiz';
 import { getWordById } from '@/utils/wordLookup';
@@ -285,6 +302,9 @@ const PRAISES = [
 ];
 
 const state = ref<'scope' | 'setup' | 'running' | 'result'>('scope');
+const emergencyMode = ref(false);
+const emergencyLimit = ref<EmergencyLimit>(100);
+const emergencyPool = ref<WordItem[]>([]);
 /** 每次进来都弹范围选择，但勾选状态沿用上次 */
 const selected = ref<number[]>(getQuizLessons());
 const selectedCount = ref(10);
@@ -324,6 +344,9 @@ const sessionWrongWords = ref<SessionMistakeEntry[]>([]);
 const orbOpen = ref(false);
 let orbOpenedAt = 0;
 let orbPausedAutoNext = false;
+const aiHelperOpen = ref(false);
+let aiHelperOpenedAt = 0;
+let aiHelperPausedAutoNext = false;
 /** 已答题数：答完还没翻页时也算进去，统计卡才不会慢半拍 */
 const answeredCount = computed(() => (state.value === 'running' ? index.value + (locked.value ? 1 : 0) : questions.value.length));
 const showPace = computed(() => state.value === 'running' && answeredCount.value >= 3);
@@ -396,8 +419,21 @@ const resultNote = computed(() => {
   if (roundPace.value.note === 'accuracy') return `正确率 ${accuracy.value}%，未达 ${Math.round(RANK_MIN_ACCURACY * 100)}%，称号封顶「顶级」`;
   return '答错的词已进入错题本；快速测验不会改动背诵进度。';
 });
-const heading = computed(() => (state.value === 'scope' ? '快速测验' : state.value === 'setup' ? '快速测验' : state.value === 'running' ? '快速测验' : '本轮结果'));
+const heading = computed(() => {
+  if (emergencyMode.value) return '考前保命急救测验';
+  return state.value === 'scope' ? '快速测验' : state.value === 'setup' ? '快速测验' : state.value === 'running' ? '快速测验' : '本轮结果';
+});
 const subtitle = computed(() => {
+  if (emergencyMode.value) {
+    if (state.value === 'running') {
+      if (!locked.value) return `Top ${emergencyPool.value.length || emergencyLimit.value} 高紧迫度 · ${hintText.value}`;
+      return pickedId.value === question.value?.word.id ? '回答正确，继续保持' : '这题已加入错题本';
+    }
+    if (state.value === 'result') {
+      return `急救 Top ${questions.value.length} 词 · 不写进度，错词已入错题本`;
+    }
+    return `Top ${emergencyPool.value.length || emergencyLimit.value} 高紧迫度词`;
+  }
   if (state.value === 'scope') return '选择这次要抽查的 Lesson';
   if (state.value === 'setup') return `已选 ${selected.value.length} 课 · ${pool.value.length} 词`;
   if (state.value === 'running') {
@@ -479,7 +515,40 @@ function onMistakeOrbClose() {
   if (orbPausedAutoNext) {
     orbPausedAutoNext = false;
     if (
-      state.value === 'running'
+      !aiHelperOpen.value
+      && state.value === 'running'
+      && locked.value
+      && index.value < questions.value.length - 1
+      && settings.autoNext
+      && pickedId.value === question.value?.word.id
+    ) {
+      scheduleAutoNext();
+    }
+  }
+}
+function openAiHelper() {
+  if (!locked.value || !question.value || aiHelperOpen.value) return;
+  if (autoPending.value) {
+    cancelAutoNext();
+    aiHelperPausedAutoNext = true;
+  }
+  aiHelperOpenedAt = Date.now();
+  aiHelperOpen.value = true;
+}
+function closeAiHelper() {
+  if (!aiHelperOpen.value) return;
+  const paused = aiHelperOpenedAt > 0 ? Math.max(0, Date.now() - aiHelperOpenedAt) : 0;
+  aiHelperOpenedAt = 0;
+  aiHelperOpen.value = false;
+  if (paused > 0 && questionStartedAt > 0 && !locked.value) {
+    questionStartedAt += paused;
+  }
+  clock.value = Date.now();
+  if (aiHelperPausedAutoNext) {
+    aiHelperPausedAutoNext = false;
+    if (
+      !orbOpen.value
+      && state.value === 'running'
       && locked.value
       && index.value < questions.value.length - 1
       && settings.autoNext
@@ -519,6 +588,11 @@ function openDailyReport() {
 function backToScope() {
   cancelAutoNext();
   orbPausedAutoNext = false;
+  aiHelperOpen.value = false;
+  aiHelperOpenedAt = 0;
+  aiHelperPausedAutoNext = false;
+  emergencyMode.value = false;
+  emergencyPool.value = [];
   combo.value = 0;
   wrongStreak.value = 0;
   wrongPickedWord.value = null;
@@ -527,6 +601,19 @@ function backToScope() {
   resetSessionMistakes();
   stop();
   state.value = 'scope';
+}
+function refreshEmergencyPool(): WordItem[] {
+  if (!store.loaded) store.init();
+  const result = buildEmergencyKit({
+    words: words as WordItem[],
+    progress: store.progress,
+    mistakes: store.mistakes,
+    wrongCounts: store.wrongCounts,
+    confusables: store.confusables,
+    limit: emergencyLimit.value
+  });
+  emergencyPool.value = result.words;
+  return result.words;
 }
 let bgmReqSeq = 0;
 function triggerQuizBgm() {
@@ -551,12 +638,24 @@ function startQuiz() {
   triggerQuizBgm();
   resetSessionMistakes();
   orbPausedAutoNext = false;
+  aiHelperOpen.value = false;
+  aiHelperOpenedAt = 0;
+  aiHelperPausedAutoNext = false;
   combo.value = 0;
   wrongStreak.value = 0;
   wrongPickedWord.value = null;
   wrongPickedIsTwin.value = false;
-  const size = Math.min(selectedCount.value, pool.value.length);
-  questions.value = createQuizFrom(pool.value, size);
+  const sourcePool = emergencyMode.value ? refreshEmergencyPool() : pool.value;
+  const size = emergencyMode.value
+    ? (sourcePool.length ? Math.max(1, sourcePool.length) : 0)
+    : Math.min(selectedCount.value, sourcePool.length);
+  questions.value = createQuizFrom(sourcePool, size);
+  if (emergencyMode.value && !questions.value.length) {
+    emergencyMode.value = false;
+    state.value = 'scope';
+    uni.showToast({ title: '暂无可急救词条', icon: 'none' });
+    return;
+  }
   directionPlan.value = planDirections(directionMode.value, questions.value.length);
   index.value = 0;
   pickedId.value = null;
@@ -589,6 +688,9 @@ function setupQuestion() {
   wrongPickedWord.value = null;
   wrongPickedIsTwin.value = false;
   orbPausedAutoNext = false;
+  aiHelperOpen.value = false;
+  aiHelperOpenedAt = 0;
+  aiHelperPausedAutoNext = false;
   cancelAutoNext();
 }
 function answer(id: number) {
@@ -690,6 +792,9 @@ function nextQuestion() {
   if (!locked.value) return;
   cancelAutoNext();
   orbPausedAutoNext = false;
+  aiHelperOpen.value = false;
+  aiHelperOpenedAt = 0;
+  aiHelperPausedAutoNext = false;
   if (index.value >= questions.value.length - 1) {
     state.value = 'result';
     resetSessionMistakes();
@@ -717,13 +822,24 @@ function startClock() {
   stopClock();
   clock.value = Date.now();
   tickTimer = setInterval(() => {
-    if (!locked.value && !orbOpen.value) clock.value = Date.now();
+    if (!locked.value && !orbOpen.value && !aiHelperOpen.value) clock.value = Date.now();
   }, 1000);
 }
 function stopClock() {
   if (tickTimer) clearInterval(tickTimer);
   tickTimer = null;
 }
+onLoad((parameter) => {
+  if (!store.loaded) store.init();
+  if (parameter?.mode === 'emergency') {
+    emergencyMode.value = true;
+    emergencyLimit.value = normalizeEmergencyLimit(parameter?.limit);
+    startQuiz();
+  } else {
+    emergencyMode.value = false;
+    emergencyPool.value = [];
+  }
+});
 onShow(() => {
   reportDayKey.value = localDateKey();
   triggerQuizBgm();
@@ -733,6 +849,9 @@ onUnload(() => {
   orbPausedAutoNext = false;
   orbOpen.value = false;
   orbOpenedAt = 0;
+  aiHelperPausedAutoNext = false;
+  aiHelperOpen.value = false;
+  aiHelperOpenedAt = 0;
   resetSessionMistakes();
   if (collapseTimer) clearTimeout(collapseTimer);
   stopClock();
@@ -943,6 +1062,25 @@ onUnload(() => {
 .wrong-history-pill.is-watch { color: var(--text-secondary); background: var(--surface-soft); border-color: var(--line); }
 .wrong-history-pill.is-habitual { color: #c2410c; background: rgba(249, 115, 22, 0.16); border-color: rgba(249, 115, 22, 0.42); }
 .wrong-history-pill.is-nemesis { color: #c81e3a; background: rgba(235, 64, 92, 0.18); border-color: rgba(235, 64, 92, 0.48); font-weight: 760; }
+.ai-helper-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  height: 44rpx;
+  margin: 0;
+  padding: 0 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.30);
+  background: rgba(var(--accent-rgb), 0.11);
+  color: var(--accent-ink);
+  font-size: 20rpx;
+  font-weight: 680;
+  line-height: 44rpx;
+  white-space: nowrap;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.ai-helper-chip::after { border: 0; }
+.ai-helper-chip:active { transform: scale(0.95); opacity: 0.85; }
 .rare-alert {
   display: flex;
   flex-direction: column;

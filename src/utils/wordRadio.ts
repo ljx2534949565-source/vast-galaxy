@@ -1,6 +1,6 @@
 import type { WordItem } from '@/utils/quiz';
 
-export type RadioSource = 'lesson' | 'mistakes' | 'nemesis' | 'rare' | 'review';
+export type RadioSource = 'lesson' | 'mistakes' | 'nemesis' | 'rare' | 'review' | 'emergency';
 export type RadioLoopMode = 'loop' | 'once';
 export type RadioSleepTimer = 'off' | '10' | '20' | '30' | 'round';
 export type RadioPhase = 'idle' | 'en_speaking' | 'pause_recall' | 'zh_speaking' | 'gap';
@@ -30,7 +30,8 @@ export const RADIO_SOURCE_OPTIONS: ReadonlyArray<{ value: RadioSource; label: st
   { value: 'mistakes', label: '错题本' },
   { value: 'nemesis', label: '宿敌榜' },
   { value: 'rare', label: '低频词' },
-  { value: 'review', label: '到期复习' }
+  { value: 'review', label: '到期复习' },
+  { value: 'emergency', label: '考前急救' }
 ];
 
 const VALID_PAUSE = new Set<number>([1.5, 2.5, 4]);
@@ -88,6 +89,7 @@ export function buildRadioQueue(options: {
   nemesisWords: WordItem[];
   rareWords: WordItem[];
   dueWords: WordItem[];
+  emergencyWords?: WordItem[];
   shuffle?: boolean;
 }): WordItem[] {
   let raw: WordItem[];
@@ -113,6 +115,9 @@ export function buildRadioQueue(options: {
       break;
     case 'review':
       raw = options.dueWords;
+      break;
+    case 'emergency':
+      raw = options.emergencyWords ?? [];
       break;
     default:
       raw = [];

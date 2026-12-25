@@ -69,6 +69,37 @@
         </view>
         <text class="entry-arrow radio-entry-arrow">›</text>
       </button>
+      <view class="galaxy-hub">
+        <button class="starmap-entry glass-card fade-up" :aria-label="`打开浩瀚星河星图，已点亮 ${starSummary.litCount} 共 ${starSummary.totalCount} 颗星`" @click="openStarMap">
+          <view class="starmap-entry-icon">
+            <AppIcon name="sparkles" :size="24" />
+          </view>
+          <view class="starmap-entry-copy">
+            <view class="starmap-entry-head">
+              <text class="starmap-entry-title">浩瀚星河星图</text>
+              <text class="starmap-entry-tag">{{ starSummary.overallPercent }}%</text>
+            </view>
+            <view class="starmap-entry-desc">已点亮 {{ starSummary.litCount }}/{{ starSummary.totalCount }} 颗星 · 超新星 {{ starSummary.supernovaCount }} 颗</view>
+            <view class="starmap-entry-track" aria-hidden="true">
+              <view class="starmap-entry-fill" :style="{ transform: `scaleX(${starProgressRatio})` }" />
+            </view>
+          </view>
+          <text class="entry-arrow starmap-entry-arrow">›</text>
+        </button>
+        <button class="emergency-entry glass-card fade-up" aria-label="打开考前保命急救包" @click="openEmergency">
+          <view class="emergency-entry-icon">
+            <AppIcon name="target" :size="24" />
+          </view>
+          <view class="emergency-entry-copy">
+            <view class="emergency-entry-head">
+              <text class="emergency-entry-title">考前保命急救包</text>
+              <text class="emergency-entry-tag">急救</text>
+            </view>
+            <view class="emergency-entry-desc">多维紧迫度直击薄弱词 · 刷题/测验/电台</view>
+          </view>
+          <text class="entry-arrow emergency-entry-arrow">›</text>
+        </button>
+      </view>
       </view>
 
       <view class="home-block home-block-heatmap">
@@ -189,6 +220,7 @@ import { useLabStore } from '@/stores/lab';
 import { downloadBackup, importBackup } from '@/utils/storage';
 import { ASTRA_ROUND, CHUNK_SIZE, EPIC_UNITS, SCOPE_MODES, bestOf, doneCount, scopesOf, type ScopeMode } from '@/utils/scopes';
 import { buildDailyReport, computeStreak } from '@/utils/heatmap';
+import { buildStarMap } from '@/utils/starMap';
 import { getWordById } from '@/utils/wordLookup';
 import { pickCheerMessage, type CheerMessage } from '@/utils/cheer';
 import { playTapFeedback } from '@/utils/feedback';
@@ -321,6 +353,12 @@ const daysLeft = computed(() => {
 });
 
 const dailyReport = computed(() => buildDailyReport(store.dailyLog, todayKey.value, getWordById));
+const starSummary = computed(() => buildStarMap({ lessonBoard: store.lessonBoard, allWords: [] }).summary);
+const starProgressRatio = computed(() =>
+  starSummary.value.totalCount > 0
+    ? Math.max(0, Math.min(1, starSummary.value.litCount / starSummary.value.totalCount))
+    : 0
+);
 
 function maybeShowStreakCheer() {
   if (!settings.cheerEnabled) return;
@@ -383,6 +421,14 @@ function openReport() {
 function openRadio() {
   void playTapFeedback();
   uni.navigateTo({ url: '/pages/radio/radio' });
+}
+function openStarMap() {
+  void playTapFeedback();
+  uni.navigateTo({ url: '/pages/starmap/starmap' });
+}
+function openEmergency() {
+  void playTapFeedback();
+  uni.navigateTo({ url: '/pages/emergency/emergency' });
 }
 function openSettings() {
   uni.navigateTo({ url: '/pages/settings/settings' });
@@ -869,14 +915,189 @@ html.is-tablet.is-landscape .board-copy { display: none; }
 
 <style>
 .words-panel .radio-entry { box-sizing: border-box; }
+.words-panel .galaxy-hub {
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+  margin-top: 16rpx;
+}
+.words-panel .starmap-entry,
+.words-panel .emergency-entry {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 118rpx;
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 20rpx 26rpx;
+  text-align: left;
+  transition: transform 120ms ease;
+}
+.words-panel .starmap-entry::after,
+.words-panel .emergency-entry::after { border: 0; }
+.words-panel .starmap-entry:active,
+.words-panel .emergency-entry:active { transform: scale(.98); }
+.words-panel .starmap-entry {
+  --fade-delay: 420ms;
+  border-color: rgba(126, 168, 255, .36);
+  background:
+    radial-gradient(110% 140% at 0% 0%, rgba(96, 140, 255, .20), transparent 58%),
+    radial-gradient(90% 120% at 100% 100%, rgba(192, 132, 252, .16), transparent 62%),
+    linear-gradient(135deg, rgba(16, 28, 60, .20), var(--surface) 66%);
+}
+.words-panel .emergency-entry {
+  --fade-delay: 435ms;
+  border-color: rgba(235, 112, 92, .34);
+  background:
+    radial-gradient(110% 140% at 0% 0%, rgba(240, 118, 92, .18), transparent 58%),
+    linear-gradient(135deg, rgba(245, 164, 78, .12), var(--surface) 66%);
+}
+.words-panel .starmap-entry-icon,
+.words-panel .emergency-entry-icon {
+  width: 72rpx;
+  height: 72rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  border-radius: 22rpx;
+  color: #FFFFFF;
+}
+.words-panel .starmap-entry-icon {
+  background: linear-gradient(145deg, #5B8CFF, #A855F7);
+  box-shadow: 6rpx 8rpx 18rpx rgba(96, 140, 255, .34);
+}
+.words-panel .emergency-entry-icon {
+  background: linear-gradient(145deg, #F06272, #EA9248);
+  box-shadow: 6rpx 8rpx 18rpx rgba(236, 108, 104, .30);
+}
+.words-panel .starmap-entry-copy,
+.words-panel .emergency-entry-copy {
+  flex: 1;
+  min-width: 0;
+  margin-left: 22rpx;
+}
+.words-panel .starmap-entry-head,
+.words-panel .emergency-entry-head {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  min-width: 0;
+}
+.words-panel .starmap-entry-title,
+.words-panel .emergency-entry-title {
+  min-width: 0;
+  font-size: 29rpx;
+  font-weight: 740;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.words-panel .starmap-entry-tag,
+.words-panel .emergency-entry-tag {
+  flex: 0 0 auto;
+  padding: 3rpx 11rpx;
+  border-radius: 999rpx;
+  font-size: 18rpx;
+  font-weight: 740;
+  line-height: 1.25;
+}
+.words-panel .starmap-entry-tag {
+  border: 1rpx solid rgba(126, 168, 255, .42);
+  background: rgba(96, 140, 255, .16);
+  color: #4B74E6;
+  font-variant-numeric: tabular-nums;
+}
+.words-panel .emergency-entry-tag {
+  border: 1rpx solid rgba(235, 112, 92, .40);
+  background: rgba(235, 112, 92, .14);
+  color: #D14E5A;
+}
+.words-panel .starmap-entry-desc,
+.words-panel .emergency-entry-desc {
+  margin-top: 7rpx;
+  color: var(--text-secondary);
+  font-size: 21rpx;
+  line-height: 1.35;
+}
+.words-panel .starmap-entry-track {
+  height: 7rpx;
+  margin-top: 10rpx;
+  border-radius: 999rpx;
+  background: rgba(126, 168, 255, .18);
+  overflow: hidden;
+}
+.words-panel .starmap-entry-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #60A5FA, #C084FC, #FF9EC2);
+  transform-origin: left center;
+  transition: transform 420ms ease;
+}
+.words-panel .starmap-entry-arrow { color: #5B8CFF; }
+.words-panel .emergency-entry-arrow { color: #E25E66; }
+
+html[data-theme="dark"] .words-panel .starmap-entry,
+html.has-photo.photo-dark .words-panel .starmap-entry {
+  border-color: rgba(126, 168, 255, .34);
+  background:
+    radial-gradient(110% 140% at 0% 0%, rgba(96, 140, 255, .24), transparent 58%),
+    radial-gradient(90% 120% at 100% 100%, rgba(192, 132, 252, .18), transparent 62%),
+    linear-gradient(135deg, rgba(16, 28, 60, .46), var(--surface) 66%);
+}
+html[data-theme="dark"] .words-panel .starmap-entry-tag,
+html.has-photo.photo-dark .words-panel .starmap-entry-tag {
+  color: #A9D4FF;
+  background: rgba(96, 140, 255, .22);
+}
+html[data-theme="dark"] .words-panel .emergency-entry-tag,
+html.has-photo.photo-dark .words-panel .emergency-entry-tag {
+  color: #FFA69E;
+  background: rgba(240, 118, 92, .20);
+}
+html[data-theme="dark"] .words-panel .starmap-entry-arrow,
+html.has-photo.photo-dark .words-panel .starmap-entry-arrow { color: #9CC5FF; }
+html[data-theme="dark"] .words-panel .emergency-entry-arrow,
+html.has-photo.photo-dark .words-panel .emergency-entry-arrow { color: #FF9C90; }
+
 html.is-wide .words-panel .radio-entry { margin-top: 16rpx; min-height: 112rpx; }
+html.is-wide .words-panel .galaxy-hub { gap: 14rpx; margin-top: 14rpx; }
+html.is-wide .words-panel .starmap-entry,
+html.is-wide .words-panel .emergency-entry { min-height: 108rpx; padding: 18rpx 24rpx; }
+
 html.is-tablet.is-landscape .words-panel .radio-entry {
   margin-top: 14rpx;
   min-height: 100rpx;
   padding: 16rpx 24rpx;
 }
+html.is-tablet.is-landscape .words-panel .galaxy-hub {
+  gap: 12rpx;
+  margin-top: 12rpx;
+}
+html.is-tablet.is-landscape .words-panel .starmap-entry,
+html.is-tablet.is-landscape .words-panel .emergency-entry {
+  min-height: 98rpx;
+  padding: 15rpx 22rpx;
+}
+html.is-tablet.is-landscape .words-panel .starmap-entry-icon,
+html.is-tablet.is-landscape .words-panel .emergency-entry-icon {
+  width: 64rpx;
+  height: 64rpx;
+  border-radius: 20rpx;
+}
+
 html.glass-off .words-panel .radio-entry {
   background: var(--surface-strong);
   border-color: rgba(var(--accent-rgb), .36);
+}
+html.glass-off .words-panel .starmap-entry {
+  background: var(--surface-strong);
+  border-color: rgba(126, 168, 255, .42);
+}
+html.glass-off .words-panel .emergency-entry {
+  background: var(--surface-strong);
+  border-color: rgba(235, 112, 92, .40);
 }
 </style>

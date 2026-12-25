@@ -154,9 +154,19 @@
                   <text>Unit {{ item.word.unit }}</text>
                   <text>{{ sourceLabel(item.record.sources) }}</text>
                 </view>
-                <button class="remove-button" aria-label="移出错题本" @click="confirmRemove(item.word.id)">
-                  <AppIcon name="trash" :size="20" />
-                </button>
+                <view class="card-footer-actions">
+                  <button
+                    class="mistake-ai-btn"
+                    :aria-label="`AI 助记 ${item.word.word}`"
+                    @click.stop="openAiHelper(item.word)"
+                  >
+                    <AppIcon name="sparkles" :size="13" />
+                    <text class="mistake-ai-text">AI 助记</text>
+                  </button>
+                  <button class="remove-button" aria-label="移出错题本" @click="confirmRemove(item.word.id)">
+                    <AppIcon name="trash" :size="20" />
+                  </button>
+                </view>
               </view>
             </view>
           </view>
@@ -293,6 +303,12 @@
       :open="showStoryTheater"
       @close="showStoryTheater = false"
     />
+
+    <WordAiHelperModal
+      :open="aiHelperOpen"
+      :word="aiWord"
+      @close="aiHelperOpen = false"
+    />
   </view>
 </template>
 
@@ -301,6 +317,7 @@ import { computed, ref } from 'vue';
 import { onLoad, onShow } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
 import StoryTheaterModal from '@/components/StoryTheaterModal.vue';
+import WordAiHelperModal from '@/components/WordAiHelperModal.vue';
 import { getRareMeaning, getRareMeaningWords, type RareMeaningInfo } from '@/data/rareMeanings';
 import { useProgressStore } from '@/stores/progress';
 import { useTTS } from '@/composables/useTTS';
@@ -335,6 +352,8 @@ onShow(() => store.reload());
 const activeTab = ref<'mistakes' | 'confusables'>('mistakes');
 const sortMode = ref<'recent' | 'stubborn'>('recent');
 const showStoryTheater = ref(false);
+const aiHelperOpen = ref(false);
+const aiWord = ref<WordItem | null>(null);
 const rareCount = getRareMeaningWords().length;
 
 onLoad((query) => {
@@ -393,6 +412,11 @@ function startNemesis() { uni.navigateTo({ url: '/pages/study/study?mode=nemesis
 function startConfusables() { uni.navigateTo({ url: '/pages/study/study?mode=confusables' }); }
 function startRare() { uni.navigateTo({ url: '/pages/study/study?mode=rare' }); }
 function openRadioMistakes() { uni.navigateTo({ url: '/pages/radio/radio?source=mistakes' }); }
+
+function openAiHelper(word: WordItem) {
+  aiWord.value = word;
+  aiHelperOpen.value = true;
+}
 
 function confirmRemove(wordId: number) {
   uni.showModal({
@@ -713,6 +737,34 @@ function goBack() { uni.navigateBack({ delta: 1, fail: () => uni.reLaunch({ url:
   color: #b5243e;
 }
 
+.card-footer-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10rpx;
+}
+.mistake-ai-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5rpx;
+  height: 52rpx;
+  margin: 0;
+  padding: 0 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), .28);
+  background: rgba(var(--accent-rgb), .10);
+  color: var(--accent-ink);
+  line-height: 52rpx;
+  transition: transform 120ms ease, opacity 140ms ease;
+}
+.mistake-ai-btn::after { border: 0; }
+.mistake-ai-btn:active { transform: scale(.94); }
+.mistake-ai-text {
+  font-size: 19rpx;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .remove-button {
   flex: 0 0 auto;
   width: 58rpx;
@@ -991,6 +1043,12 @@ html.has-photo.photo-dark .mistakes-page .mistake-tool-btn.is-story {
   border-color: rgba(167, 139, 250, .40);
   background: rgba(139, 92, 246, .20);
   color: #ddd6fe;
+}
+html[data-theme="dark"] .mistakes-page .mistake-ai-btn,
+html.has-photo.photo-dark .mistakes-page .mistake-ai-btn {
+  border-color: rgba(var(--accent-rgb), .38);
+  background: rgba(var(--accent-rgb), .18);
+  color: var(--accent-ink);
 }
 
 html[data-theme="dark"] .mistakes-page .confusable-hero,

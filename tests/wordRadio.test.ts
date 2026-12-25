@@ -43,7 +43,8 @@ describe('wordRadio 偏好归一化', () => {
       'mistakes',
       'nemesis',
       'rare',
-      'review'
+      'review',
+      'emergency'
     ]);
   });
 
@@ -112,6 +113,28 @@ describe('buildRadioQueue 5 类词源队列构建', () => {
     const shuffled = buildRadioQueue({ ...base, source: 'lesson', allWords: src, shuffle: true });
     expect(shuffled.map((w) => w.id).sort((a, b) => a - b)).toEqual([1, 2, 3, 4]);
     expect(src.map((w) => w.id)).toEqual([1, 2, 3, 4]);
+  });
+
+  it('emergency 支持顺序保持、按 id 去重、乱序不改原数组与空回退', () => {
+    const emergencyInput = [allWords[3], allWords[0], allWords[3], allWords[2]];
+    const ordered = buildRadioQueue({
+      ...base,
+      source: 'emergency',
+      emergencyWords: emergencyInput
+    });
+    expect(ordered.map((w) => w.id)).toEqual([4, 1, 3]);
+
+    const shuffled = buildRadioQueue({
+      ...base,
+      source: 'emergency',
+      emergencyWords: emergencyInput,
+      shuffle: true
+    });
+    expect(shuffled.map((w) => w.id).sort((a, b) => a - b)).toEqual([1, 3, 4]);
+    expect(emergencyInput.map((w) => w.id)).toEqual([4, 1, 4, 3]);
+
+    expect(buildRadioQueue({ ...base, source: 'emergency' })).toEqual([]);
+    expect(buildRadioQueue({ ...base, source: 'emergency', emergencyWords: [] })).toEqual([]);
   });
 });
 

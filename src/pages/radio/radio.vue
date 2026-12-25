@@ -81,6 +81,26 @@
         </view>
       </view>
 
+      <!-- 考前急救档位切换（仅 source === 'emergency' 显示） -->
+      <view
+        v-if="selectedSource === 'emergency'"
+        class="radio-emergency-picker"
+        role="group"
+        aria-label="急救词量档位"
+      >
+        <text class="radio-emergency-label">急救词量</text>
+        <view class="radio-emergency-pills">
+          <button
+            v-for="limit in emergencyLimits"
+            :key="limit"
+            class="radio-mini-chip"
+            :class="{ on: emergencyLimit === limit }"
+            :aria-pressed="emergencyLimit === limit"
+            @click="selectEmergencyLimit(limit)"
+          >{{ limit }} 词</button>
+        </view>
+      </view>
+
       <!-- 折叠偏好面板 -->
       <view v-if="prefsOpen" class="radio-prefs glass-card">
         <view class="radio-pref-row">
@@ -350,6 +370,12 @@ import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
 import { applyBgmMood, setDuckVolume } from '@/utils/musicPlayer';
+import {
+  buildEmergencyKit,
+  EMERGENCY_LIMITS,
+  normalizeEmergencyLimit,
+  type EmergencyLimit
+} from '@/utils/emergencyKit';
 import type { WordItem } from '@/utils/quiz';
 import { getRadioPrefs, saveRadioPrefs } from '@/utils/storage';
 import {
@@ -372,6 +398,7 @@ const { speak, stop } = useTTS();
 
 const GAP_MS = 700;
 const sourceOptions = RADIO_SOURCE_OPTIONS;
+const emergencyLimits = EMERGENCY_LIMITS;
 const units = Array.from({ length: 10 }, (_, i) => i + 1);
 const repeatChoices = [1, 2] as const;
 const pauseChoices: ReadonlyArray<{ seconds: RadioPrefs['pauseSeconds']; label: string }> = [
@@ -389,6 +416,7 @@ const sleepChoices: ReadonlyArray<{ value: RadioPrefs['sleepTimer']; label: stri
 ];
 
 const selectedSource = ref<RadioSource>('lesson');
+const emergencyLimit = ref<EmergencyLimit>(100);
 const selectedUnit = ref(1);
 const selectedLesson = ref(1);
 const prefs = ref<RadioPrefs>({ ...DEFAULT_RADIO_PREFS });
@@ -785,6 +813,16 @@ function markAsMistake() {
 function rebuildQueue(keepPlaying = false) {
   const wasPlaying = keepPlaying && playing.value;
   stopEngine(true);
+  const emergencyWords = selectedSource.value === 'emergency'
+    ? buildEmergencyKit({
+        words: words as WordItem[],
+        progress: store.progress,
+        mistakes: store.mistakes,
+        wrongCounts: store.wrongCounts,
+        confusables: store.confusables,
+        limit: emergencyLimit.value
+      }).words
+    : undefined;
   queue.value = buildRadioQueue({
     source: selectedSource.value,
     lessonId: selectedLesson.value,
@@ -793,6 +831,7 @@ function rebuildQueue(keepPlaying = false) {
     nemesisWords: store.nemesisPool,
     rareWords: getRareMeaningWords(),
     dueWords: store.dueWords(),
+    emergencyWords,
     shuffle: prefs.value.shuffle
   });
   currentIndex.value = 0;
@@ -806,6 +845,12 @@ function selectSource(source: RadioSource) {
   if (selectedSource.value === source) return;
   selectedSource.value = source;
   rebuildQueue(false);
+}
+
+function selectEmergencyLimit(limit: EmergencyLimit) {
+  if (emergencyLimit.value === limit) return;
+  emergencyLimit.value = limit;
+  rebuildQueue(playing.value);
 }
 
 function selectUnit(unit: number) {
@@ -902,6 +947,7 @@ onLoad((params) => {
   const rawSource = String(params?.source || 'lesson');
   const validSource = sourceOptions.some((o) => o.value === rawSource);
   selectedSource.value = (validSource ? rawSource : 'lesson') as RadioSource;
+  emergencyLimit.value = normalizeEmergencyLimit(params?.limit);
 
   const defaultLesson = store.nextLessonToStudy() || 1;
   const paramLesson = Number(params?.lesson);
@@ -1039,6 +1085,28 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 10rpx;
+}
+
+.radio-emergency-picker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  flex-wrap: wrap;
+}
+
+.radio-emergency-label {
+  color: var(--text-secondary);
+  font-size: 21rpx;
+  font-weight: 680;
+  white-space: nowrap;
+}
+
+.radio-emergency-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
 }
 
 .radio-mini-chip {

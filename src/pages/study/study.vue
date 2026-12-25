@@ -134,6 +134,15 @@
                 class="wrong-history-pill"
                 :class="`is-${currentWrongBadge.level}`"
               >历史错 {{ currentWrongBadge.count }} 次</text>
+              <button
+                v-if="locked && current"
+                class="ai-helper-chip"
+                :aria-label="`打开 ${current.word} 的 AI 助记`"
+                @click.stop="openAiHelper"
+              >
+                <AppIcon name="sparkles" :size="13" />
+                <text>AI 助记</text>
+              </button>
             </view>
 
             <view v-if="currentRareMeaning" class="rare-alert" role="note" aria-label="僻义预警">
@@ -226,6 +235,12 @@
       @close="showReport = false"
     />
 
+    <WordAiHelperModal
+      :open="aiHelperOpen"
+      :word="current ?? null"
+      @close="closeAiHelper"
+    />
+
     <ConfirmDialog
       v-if="dialog"
       :model-value="true"
@@ -249,6 +264,7 @@ import ConfusableCompare from '@/components/ConfusableCompare.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import DailyReportModal from '@/components/DailyReportModal.vue';
 import SessionMistakeOrb from '@/components/SessionMistakeOrb.vue';
+import WordAiHelperModal from '@/components/WordAiHelperModal.vue';
 import words from '@/data/wordsData';
 import { getRareMeaning, getRareMeaningWords } from '@/data/rareMeanings';
 import { useLabStore } from '@/stores/lab';
@@ -259,6 +275,7 @@ import { moodForStudyMode } from '@/utils/bgmMood';
 import { applyBgmMood } from '@/utils/musicPlayer';
 import { isComboMilestone, pickCheerMessage, type CheerEvent, type CheerMessage } from '@/utils/cheer';
 import { buildConfusableChoices, isVisualTwin } from '@/utils/confusables';
+import { buildEmergencyKit, normalizeEmergencyLimit, type EmergencyLimit } from '@/utils/emergencyKit';
 import { buildDailyReport, localDateKey } from '@/utils/heatmap';
 import { distractors, shuffle, type WordItem } from '@/utils/quiz';
 import { getWordById } from '@/utils/wordLookup';
@@ -285,7 +302,8 @@ const settings = useSettingsStore();
 const lab = useLabStore();
 const { speak, stop } = useTTS();
 const letters = ['A', 'B', 'C', 'D', 'E'];
-const mode = ref<'review' | 'new' | 'mistakes' | 'nemesis' | 'confusables' | 'rare'>('review');
+const mode = ref<'review' | 'new' | 'mistakes' | 'nemesis' | 'confusables' | 'rare' | 'emergency'>('review');
+const emergencyLimit = ref<EmergencyLimit>(100);
 const MAX_CONFUSABLE_ROUND = 40;
 let confusableTwinMap = new Map<number, WordItem>();
 const selectedUnit = ref(1);
@@ -321,6 +339,9 @@ const sessionWrongWords = ref<SessionMistakeEntry[]>([]);
 const orbOpen = ref(false);
 let orbOpenedAt = 0;
 let orbPausedAutoNext = false;
+const aiHelperOpen = ref(false);
+let aiHelperOpenedAt = 0;
+let aiHelperPausedAutoNext = false;
 const guessUsed = ref(false);
 const pickerLocked = ref(false);
 const powder = ref(false);
@@ -562,7 +583,8 @@ const title = computed(() => {
     mistakes: '错题本专练',
     nemesis: '清剿宿敌',
     confusables: '易混双胞胎专练',
-    rare: '熟词僻义攻坚'
+    rare: '熟词僻义攻坚',
+    emergency: '考前保命急救'
   }[mode.value];
 });
 const subtitle = computed(() => {
@@ -570,6 +592,7 @@ const subtitle = computed(() => {
   if (mode.value === 'nemesis' && !answeredCount.value) return '按历史错次排序 · 集中清剿';
   if (mode.value === 'confusables' && !answeredCount.value) return '双胞胎同台 · 拼写眼力特训';
   if (mode.value === 'rare' && !answeredCount.value) return '避开熟义陷阱 · 专攻高频僻义';
+  if (mode.value === 'emergency' && !answeredCount.value) return `Top ${emergencyLimit.value} 高紧迫度词 · 保命优先`;
   return '每一次完成都值得肯定';
 });
 const emptyTitle = computed(() => {
@@ -578,6 +601,7 @@ const emptyTitle = computed(() => {
     if (mode.value === 'nemesis') return '本轮清剿完成';
     if (mode.value === 'confusables') return '本轮易混专练完成';
     if (mode.value === 'rare') return '本轮僻义攻坚完成';
+    if (mode.value === 'emergency') return '本轮急救完成';
     return astra ? 'Astra 一整轮完成' : `本 ${scopeLabel.value} 学习完成`;
   }
   if (mode.value === 'review') return '今天没有到期词汇';
@@ -585,6 +609,7 @@ const emptyTitle = computed(() => {
   if (mode.value === 'nemesis') return '暂无顽固错词';
   if (mode.value === 'confusables') return '暂无易混词对';
   if (mode.value === 'rare') return '暂无僻义词';
+  if (mode.value === 'emergency') return '暂无可急救词条';
   return astra ? 'Astra 已学完一轮' : `本 ${scopeLabel.value} 已学完`;
 });
 const emptyCopy = computed(() => {
@@ -592,12 +617,14 @@ const emptyCopy = computed(() => {
     if (mode.value === 'nemesis') return '本轮顽固词已过一遍；答错的词已记入错题本，随时可再来清剿。';
     if (mode.value === 'confusables') return '本轮易混词对已完成对照训练；再次选错仍会自动更新词对本。';
     if (mode.value === 'rare') return '本轮熟词僻义已过一遍；答错的词已记入错题本，建议结合语境巩固。';
+    if (mode.value === 'emergency') return '本轮高紧迫度急救词已过一遍；答错的词已记入错题本，考前随时可再刷。';
     return '答错的词已进入错题本，明天会再见到它们。';
   }
   if (historicBest.value !== null) return '这是上一次完成时留下的记录，可以随时重学。';
   if (mode.value === 'nemesis') return '正常刷词或做测验后出现错词，这里会按历史错次挑出顽固词供你清剿。';
   if (mode.value === 'confusables') return '刷题选错时会自动记录易混词对，积累后即可在这里同台对比专练。';
   if (mode.value === 'rare') return '当前词库暂未收录可练习的僻义词条。';
+  if (mode.value === 'emergency') return '当前词库暂未生成可用的考前急救词池。';
   if (currentScope.value?.mode === 'astra') return '这一轮是全词乱序，随时可以从头再来。';
   return `可以继续学下一个 ${scopeLabel.value}，或进行一次快速测验。`;
 });
@@ -684,7 +711,41 @@ function onMistakeOrbClose() {
   if (orbPausedAutoNext) {
     orbPausedAutoNext = false;
     if (
-      locked.value
+      !aiHelperOpen.value
+      && locked.value
+      && !isLast.value
+      && !!current.value
+      && settings.autoNext
+      && !guessUsed.value
+      && pickedId.value === current.value.id
+    ) {
+      scheduleAutoNext();
+    }
+  }
+}
+function openAiHelper() {
+  if (!locked.value || !current.value || aiHelperOpen.value) return;
+  if (autoPending.value) {
+    cancelAutoNext();
+    aiHelperPausedAutoNext = true;
+  }
+  aiHelperOpenedAt = Date.now();
+  aiHelperOpen.value = true;
+}
+function closeAiHelper() {
+  if (!aiHelperOpen.value) return;
+  const paused = aiHelperOpenedAt > 0 ? Math.max(0, Date.now() - aiHelperOpenedAt) : 0;
+  aiHelperOpenedAt = 0;
+  aiHelperOpen.value = false;
+  if (paused > 0 && questionStartedAt > 0 && !locked.value) {
+    questionStartedAt += paused;
+  }
+  clock.value = Date.now();
+  if (aiHelperPausedAutoNext) {
+    aiHelperPausedAutoNext = false;
+    if (
+      !orbOpen.value
+      && locked.value
       && !isLast.value
       && !!current.value
       && settings.autoNext
@@ -752,6 +813,9 @@ function setupOptions() {
   clock.value = questionStartedAt || clock.value;
   clearTimers();
   orbPausedAutoNext = false;
+  aiHelperOpen.value = false;
+  aiHelperOpenedAt = 0;
+  aiHelperPausedAutoNext = false;
   if (!word) resetSessionMistakes();
   pickedId.value = null;
   locked.value = false;
@@ -827,9 +891,18 @@ function buildQueue() {
             ? store.nemesisPool
             : mode.value === 'rare'
               ? getRareMeaningWords()
-              : scopePool(currentScope.value);
+              : mode.value === 'emergency'
+                ? buildEmergencyKit({
+                    words: words as WordItem[],
+                    progress: store.progress,
+                    mistakes: store.mistakes,
+                    wrongCounts: store.wrongCounts,
+                    confusables: store.confusables,
+                    limit: emergencyLimit.value
+                  }).words
+                : scopePool(currentScope.value);
   }
-  queue.value = mode.value === 'confusables' ? pool : shuffle(pool);
+  queue.value = mode.value === 'confusables' || mode.value === 'emergency' ? pool : shuffle(pool);
   directionPlan.value = planDirections(directionMode.value, queue.value.length);
   index.value = 0;
   celebrated.value = false;
@@ -1067,6 +1140,7 @@ function markGuess() {
   if (!word || !canGuess.value) return;
   cancelAutoNext();
   orbPausedAutoNext = false;
+  aiHelperPausedAutoNext = false;
   guessUsed.value = true;
   combo.value = 0;
   wrongStreak.value += 1;
@@ -1090,6 +1164,9 @@ function nextQuestion() {
   if (!locked.value) return;
   cancelAutoNext();
   orbPausedAutoNext = false;
+  aiHelperOpen.value = false;
+  aiHelperOpenedAt = 0;
+  aiHelperPausedAutoNext = false;
   index.value += 1;
   setupOptions();
   if (settings.autoSpeak && current.value && !isZh2En.value) {
@@ -1107,8 +1184,10 @@ onLoad((parameter) => {
     || requested === 'nemesis'
     || requested === 'confusables'
     || requested === 'rare'
+    || requested === 'emergency'
       ? requested
       : 'review';
+  emergencyLimit.value = normalizeEmergencyLimit(parameter?.limit);
   reportDayKey.value = localDateKey();
   pickerLocked.value = false;
   pickerOpen.value = false;
@@ -1147,9 +1226,9 @@ onLoad((parameter) => {
   skipNextShowBgm = true;
   syncStudyBgmMood();
   clock.value = Date.now();
-  // 只在"正在作答"且未展开本轮错词浮层时刷新
+  // 只在"正在作答"且未展开本轮错词浮层或 AI 助记弹窗时刷新
   tickTimer = setInterval(() => {
-    if (locked.value || orbOpen.value) return;
+    if (locked.value || orbOpen.value || aiHelperOpen.value) return;
     clock.value = Date.now();
   }, 1000);
 });
@@ -1159,16 +1238,17 @@ onHide(() => {
   // 后台不该替用户翻页，回来保持原题
   cancelAutoNext();
   orbPausedAutoNext = false;
+  aiHelperPausedAutoNext = false;
 });
 onShow(() => {
   reportDayKey.value = localDateKey();
   if (hiddenAt) {
     const hiddenDur = Math.max(0, Date.now() - hiddenAt);
     hiddenAt = 0;
-    // 浮层已展开时由 onMistakeOrbClose 统一补偿暂停时长，避免重复顺延
-    if (!orbOpen.value && questionStartedAt > 0 && !locked.value) questionStartedAt += hiddenDur;
+    // 浮层已展开时由对应 close 回调统一补偿暂停时长，避免重复顺延
+    if (!orbOpen.value && !aiHelperOpen.value && questionStartedAt > 0 && !locked.value) questionStartedAt += hiddenDur;
   }
-  if (!orbOpen.value) clock.value = Date.now();
+  if (!orbOpen.value && !aiHelperOpen.value) clock.value = Date.now();
   if (skipNextShowBgm) {
     skipNextShowBgm = false;
     return;
@@ -1180,6 +1260,9 @@ onUnload(() => {
   orbPausedAutoNext = false;
   orbOpen.value = false;
   orbOpenedAt = 0;
+  aiHelperPausedAutoNext = false;
+  aiHelperOpen.value = false;
+  aiHelperOpenedAt = 0;
   resetSessionMistakes();
   if (tickTimer) clearInterval(tickTimer);
   tickTimer = null;
@@ -1435,6 +1518,25 @@ onUnload(() => {
 .wrong-history-pill.is-watch { color: var(--text-secondary); background: var(--surface-soft); border-color: var(--line); }
 .wrong-history-pill.is-habitual { color: #c2410c; background: rgba(249, 115, 22, 0.16); border-color: rgba(249, 115, 22, 0.42); }
 .wrong-history-pill.is-nemesis { color: #c81e3a; background: rgba(235, 64, 92, 0.18); border-color: rgba(235, 64, 92, 0.48); font-weight: 760; }
+.ai-helper-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  height: 44rpx;
+  margin: 0;
+  padding: 0 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.30);
+  background: rgba(var(--accent-rgb), 0.11);
+  color: var(--accent-ink);
+  font-size: 20rpx;
+  font-weight: 680;
+  line-height: 44rpx;
+  white-space: nowrap;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.ai-helper-chip::after { border: 0; }
+.ai-helper-chip:active { transform: scale(0.95); opacity: 0.85; }
 .rare-alert {
   display: flex;
   flex-direction: column;

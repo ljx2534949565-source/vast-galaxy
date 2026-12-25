@@ -5,7 +5,7 @@
         <button class="icon-button" aria-label="返回" @click="goBack"><AppIcon name="back" :size="25" /></button>
         <view class="words-heading">
           <view class="top-title">看单词</view>
-          <view class="top-subtitle">{{ view === 'scope' ? '先选一课，再逐词查看' : `Lesson ${lesson} · ${pool.length} 词 · 只看不考` }}</view>
+          <view class="top-subtitle">{{ headerSubtitle }}</view>
         </view>
         <view class="words-top-actions">
           <button
@@ -17,7 +17,7 @@
             <text>磨耳朵</text>
           </button>
           <button
-            v-if="view === 'list'"
+            v-if="!isSearching && view === 'list'"
             class="shuffle-button"
             :class="{ on: shuffled }"
             :aria-label="shuffled ? '切回按顺序排列' : '随机打乱顺序'"
@@ -29,8 +29,146 @@
         </view>
       </view>
 
+      <!-- 跨单元全局搜索框（支持英文前缀/子串或中文释义） -->
+      <view class="search-bar glass-card">
+        <view class="search-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-3.8-3.8" />
+          </svg>
+        </view>
+        <input
+          v-model="searchQuery"
+          class="search-input"
+          type="text"
+          confirm-type="search"
+          :placeholder="`搜索英文或中文释义（全库 ${totalWordCount} 词）`"
+          aria-label="跨单元全局搜索单词"
+        />
+        <button
+          v-if="searchQuery"
+          class="search-clear"
+          aria-label="清空搜索"
+          @click="clearSearch"
+        >
+          <AppIcon name="close" :size="14" />
+        </button>
+      </view>
+
+      <!-- 全局搜索结果视图 -->
+      <view v-if="isSearching" class="word-browser search-browser">
+        <view class="search-status glass-card">
+          <view class="search-status-copy">
+            <text class="search-status-title">全库匹配 {{ searchResults.length }} 词</text>
+            <text class="search-status-sub">
+              {{ maskMode !== 'none' ? '轻点词行临时揭晓，再点恢复遮挡' : `跨全部 ${totalWordCount} 词实时匹配 · 按相关度排序` }}
+            </text>
+          </view>
+          <button class="search-exit-btn" @click="clearSearch">返回词表</button>
+        </view>
+
+        <view class="words-controls search-controls">
+          <view class="mask-pills" role="group" aria-label="遮挡自测模式">
+            <button
+              v-for="opt in MASK_MODE_OPTIONS"
+              :key="opt.value"
+              class="control-pill mask-pill"
+              :class="{ on: maskMode === opt.value }"
+              :aria-pressed="maskMode === opt.value"
+              @click="setMaskMode(opt.value)"
+            >
+              {{ opt.label }}
+            </button>
+          </view>
+        </view>
+
+        <view class="word-sheet">
+          <view
+            v-for="(row, index) in searchRows"
+            :key="row.word.id"
+            class="word-row"
+            :class="{
+              'has-rare': !!row.rare,
+              'is-expanded': row.rare && expandedRareId === row.word.id,
+              'is-maskable': maskMode !== 'none',
+              'is-revealed': isRowRevealed(row.word.id)
+            }"
+            @click="onRowTap(row)"
+          >
+            <text class="row-no serif">{{ index + 1 }}</text>
+            <view class="row-copy">
+              <view class="row-head">
+                <view
+                  class="row-mask-wrap row-en-wrap"
+                  :class="{ 'is-masked': isEnMasked(row.word.id) }"
+                >
+                  <view class="row-mask-content row-en-content">
+                    <text class="row-word serif">{{ row.word.word }}</text>
+                    <text v-if="row.word.phonetic" class="row-phonetic serif">{{ row.word.phonetic }}</text>
+                  </view>
+                  <view v-if="maskMode === 'en'" class="mask-cover" aria-hidden="true">
+                    <text class="mask-cover-text">轻点揭晓</text>
+                  </view>
+                </view>
+                <text class="row-loc-badge">{{ formatWordLoc(row.word) }}</text>
+                <text v-if="row.rare" class="row-rare-badge">僻义</text>
+                <text
+                  v-if="row.badge.level !== 'none'"
+                  class="row-wrong-badge"
+                  :class="`is-${row.badge.level}`"
+                >
+                  {{ row.badge.label }}
+                </text>
+              </view>
+              <view
+                class="row-mask-wrap row-meaning-wrap"
+                :class="{ 'is-masked': isZhMasked(row.word.id) }"
+              >
+                <view class="row-mask-content">
+                  <view class="row-meaning">
+                    <text v-if="row.word.pos" class="row-pos">{{ row.word.pos }}</text>{{ row.word.meaning }}
+                  </view>
+                  <view v-if="row.rare" class="row-rare-box">
+                    <view class="row-rare-line" @click.stop="onRareLineTap(row.word.id)">
+                      <text class="row-rare-label">考研常考：</text>
+                      <text class="row-rare-highlight">{{ row.rare.highlight }}</text>
+                      <text class="row-rare-toggle">{{ expandedRareId === row.word.id ? '收起' : '避坑' }}</text>
+                    </view>
+                    <view v-if="expandedRareId === row.word.id" class="row-rare-detail">
+                      熟义：{{ row.rare.common }} → 考研常考：{{ row.rare.highlight }} · {{ row.rare.tip }}
+                    </view>
+                  </view>
+                </view>
+                <view v-if="maskMode === 'zh'" class="mask-cover" aria-hidden="true">
+                  <text class="mask-cover-text">轻点揭晓</text>
+                </view>
+              </view>
+            </view>
+            <view class="row-actions">
+              <button
+                class="row-sound"
+                :aria-label="`播放 ${row.word.word} 发音`"
+                @click.stop="playWord(row.word.word)"
+              >
+                <AppIcon name="volume" :size="19" />
+              </button>
+              <button
+                class="row-ai-btn"
+                :aria-label="`AI 助记 ${row.word.word}`"
+                @click.stop="openAiHelper(row.word)"
+              >
+                <AppIcon name="sparkles" :size="13" />
+                <text class="row-ai-text">AI 助记</text>
+              </button>
+            </view>
+          </view>
+          <view v-if="!searchRows.length" class="row-empty">全库未找到与「{{ trimmedQuery }}」匹配的单词</view>
+        </view>
+        <view class="footer-note">清空搜索框即可无缝回到原 Unit / Lesson 视图</view>
+      </view>
+
       <!-- 从首页进入先选范围；只保留 Lesson 粒度，一次查看一课 -->
-      <template v-if="view === 'scope'">
+      <template v-else-if="view === 'scope'">
         <view class="scope-card glass-card fade-up">
           <view class="scope-head">
             <view>
@@ -160,6 +298,18 @@
               只看僻义词
             </button>
           </view>
+          <view class="mask-pills" role="group" aria-label="遮挡自测模式">
+            <button
+              v-for="opt in MASK_MODE_OPTIONS"
+              :key="opt.value"
+              class="control-pill mask-pill"
+              :class="{ on: maskMode === opt.value }"
+              :aria-pressed="maskMode === opt.value"
+              @click="setMaskMode(opt.value)"
+            >
+              {{ opt.label }}
+            </button>
+          </view>
         </view>
 
         <view class="word-sheet fade-up">
@@ -167,15 +317,30 @@
             v-for="(row, index) in displayRows"
             :key="row.word.id"
             class="word-row"
-            :class="{ 'has-rare': !!row.rare, 'is-expanded': row.rare && expandedRareId === row.word.id }"
-            @click="row.rare && toggleRareDetail(row.word.id)"
+            :class="{
+              'has-rare': !!row.rare,
+              'is-expanded': row.rare && expandedRareId === row.word.id,
+              'is-maskable': maskMode !== 'none',
+              'is-revealed': isRowRevealed(row.word.id)
+            }"
+            @click="onRowTap(row)"
           >
             <text class="row-no serif">{{ index + 1 }}</text>
             <view class="row-copy">
               <view class="row-head">
-                <text class="row-word serif">{{ row.word.word }}</text>
+                <view
+                  class="row-mask-wrap row-en-wrap"
+                  :class="{ 'is-masked': isEnMasked(row.word.id) }"
+                >
+                  <view class="row-mask-content row-en-content">
+                    <text class="row-word serif">{{ row.word.word }}</text>
+                    <text v-if="row.word.phonetic" class="row-phonetic serif">{{ row.word.phonetic }}</text>
+                  </view>
+                  <view v-if="maskMode === 'en'" class="mask-cover" aria-hidden="true">
+                    <text class="mask-cover-text">轻点揭晓</text>
+                  </view>
+                </view>
                 <text v-if="row.rare" class="row-rare-badge">僻义</text>
-                <text v-if="row.word.phonetic" class="row-phonetic serif">{{ row.word.phonetic }}</text>
                 <text
                   v-if="row.badge.level !== 'none'"
                   class="row-wrong-badge"
@@ -184,23 +349,47 @@
                   {{ row.badge.label }}
                 </text>
               </view>
-              <view class="row-meaning">
-                <text v-if="row.word.pos" class="row-pos">{{ row.word.pos }}</text>{{ row.word.meaning }}
-              </view>
-              <view v-if="row.rare" class="row-rare-box">
-                <view class="row-rare-line">
-                  <text class="row-rare-label">考研常考：</text>
-                  <text class="row-rare-highlight">{{ row.rare.highlight }}</text>
-                  <text class="row-rare-toggle">{{ expandedRareId === row.word.id ? '收起' : '避坑' }}</text>
+              <view
+                class="row-mask-wrap row-meaning-wrap"
+                :class="{ 'is-masked': isZhMasked(row.word.id) }"
+              >
+                <view class="row-mask-content">
+                  <view class="row-meaning">
+                    <text v-if="row.word.pos" class="row-pos">{{ row.word.pos }}</text>{{ row.word.meaning }}
+                  </view>
+                  <view v-if="row.rare" class="row-rare-box">
+                    <view class="row-rare-line" @click.stop="onRareLineTap(row.word.id)">
+                      <text class="row-rare-label">考研常考：</text>
+                      <text class="row-rare-highlight">{{ row.rare.highlight }}</text>
+                      <text class="row-rare-toggle">{{ expandedRareId === row.word.id ? '收起' : '避坑' }}</text>
+                    </view>
+                    <view v-if="expandedRareId === row.word.id" class="row-rare-detail">
+                      熟义：{{ row.rare.common }} → 考研常考：{{ row.rare.highlight }} · {{ row.rare.tip }}
+                    </view>
+                  </view>
                 </view>
-                <view v-if="expandedRareId === row.word.id" class="row-rare-detail">
-                  熟义：{{ row.rare.common }} → 考研常考：{{ row.rare.highlight }} · {{ row.rare.tip }}
+                <view v-if="maskMode === 'zh'" class="mask-cover" aria-hidden="true">
+                  <text class="mask-cover-text">轻点揭晓</text>
                 </view>
               </view>
             </view>
-            <button class="row-sound" aria-label="播放发音" @click.stop="playWord(row.word.word)">
-              <AppIcon name="volume" :size="20" />
-            </button>
+            <view class="row-actions">
+              <button
+                class="row-sound"
+                :aria-label="`播放 ${row.word.word} 发音`"
+                @click.stop="playWord(row.word.word)"
+              >
+                <AppIcon name="volume" :size="19" />
+              </button>
+              <button
+                class="row-ai-btn"
+                :aria-label="`AI 助记 ${row.word.word}`"
+                @click.stop="openAiHelper(row.word)"
+              >
+                <AppIcon name="sparkles" :size="13" />
+                <text class="row-ai-text">AI 助记</text>
+              </button>
+            </view>
           </view>
           <view v-if="!displayRows.length" class="row-empty">{{ emptyText }}</view>
         </view>
@@ -208,13 +397,20 @@
         <view class="footer-note fade-up">支持按顺序 / 乱序 / 错次浏览；退出再进来会恢复默认顺序</view>
       </view>
     </view>
+
+    <WordAiHelperModal
+      :open="aiHelperOpen"
+      :word="aiWord"
+      @close="aiHelperOpen = false"
+    />
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { onBackPress, onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
+import WordAiHelperModal from '@/components/WordAiHelperModal.vue';
 import { getRareMeaning, getRareMeaningWords, hasRareMeaning, type RareMeaningInfo } from '@/data/rareMeanings';
 import wordsData from '@/data/wordsData';
 import { useLabStore } from '@/stores/lab';
@@ -224,6 +420,7 @@ import { useTTS } from '@/composables/useTTS';
 import { applyBgmMood } from '@/utils/musicPlayer';
 import { shuffle, type WordItem } from '@/utils/quiz';
 import { LESSONS_PER_UNIT, UNIT_COUNT } from '@/utils/scopes';
+import { MASK_MODE_OPTIONS, searchWords, type MaskMode } from '@/utils/wordSearch';
 import { getStubbornBadge, sortByWrongCount, type StubbornBadge } from '@/utils/wrongStats';
 
 const store = useProgressStore();
@@ -269,6 +466,7 @@ interface WordRowView {
 }
 
 const units = Array.from({ length: UNIT_COUNT }, (_, index) => index + 1);
+const totalWordCount = wordsData.length;
 const rareCount = getRareMeaningWords().length;
 const view = ref<'scope' | 'list'>('scope');
 const lesson = ref(1);
@@ -276,13 +474,35 @@ const sortMode = ref<SortMode>('order');
 const onlyWrong = ref(false);
 const onlyRare = ref(false);
 const expandedRareId = ref<number | null>(null);
+const searchQuery = ref('');
+const maskMode = ref<MaskMode>('none');
+const revealedIds = ref<Set<number>>(new Set());
+const aiHelperOpen = ref(false);
+const aiWord = ref<WordItem | null>(null);
 const shuffled = computed(() => sortMode.value === 'shuffle');
 /** 乱序只在按下按钮时算一次，滚动、点喇叭都不会把顺序打乱 */
 const shuffledPool = ref<WordItem[]>([]);
 
+const trimmedQuery = computed(() => searchQuery.value.trim());
+const isSearching = computed(() => trimmedQuery.value.length > 0);
+const searchResults = computed<WordItem[]>(() => (
+  isSearching.value ? searchWords(wordsData, trimmedQuery.value) : []
+));
+const searchRows = computed<WordRowView[]>(() => (
+  searchResults.value.map((word) => ({
+    word,
+    badge: getStubbornBadge(store.wrongCountOf(word.id)),
+    rare: getRareMeaning(word.word)
+  }))
+));
+
 const activeUnit = computed(() => Math.ceil(lesson.value / LESSONS_PER_UNIT));
 const lessons = computed(() => lessonsOf(activeUnit.value));
 const pool = computed(() => wordsData.filter((word) => word.lesson === lesson.value));
+const headerSubtitle = computed(() => {
+  if (isSearching.value) return `全库搜索 · 匹配 ${searchResults.value.length} 词`;
+  return view.value === 'scope' ? '先选一课，再逐词查看' : `Lesson ${lesson.value} · ${pool.value.length} 词 · 只看不考`;
+});
 const mistakeIdSet = computed(() => new Set(store.mistakes.map((item) => item.wordId)));
 const sortLabel = computed(() => {
   if (sortMode.value === 'shuffle') return '随机顺序';
@@ -327,17 +547,91 @@ const displayRows = computed<WordRowView[]>(() => (
   }))
 ));
 
+function clearRevealed() {
+  if (revealedIds.value.size > 0) {
+    revealedIds.value = new Set();
+  }
+}
+
+watch(searchQuery, () => {
+  clearRevealed();
+  expandedRareId.value = null;
+});
+
+function clearSearch() {
+  searchQuery.value = '';
+  clearRevealed();
+  expandedRareId.value = null;
+}
+
+function setMaskMode(next: MaskMode) {
+  if (maskMode.value === next) return;
+  maskMode.value = next;
+  clearRevealed();
+}
+
+function isRowRevealed(wordId: number) {
+  return revealedIds.value.has(wordId);
+}
+
+function isEnMasked(wordId: number) {
+  return maskMode.value === 'en' && !revealedIds.value.has(wordId);
+}
+
+function isZhMasked(wordId: number) {
+  return maskMode.value === 'zh' && !revealedIds.value.has(wordId);
+}
+
+function toggleReveal(wordId: number) {
+  const next = new Set(revealedIds.value);
+  if (next.has(wordId)) {
+    next.delete(wordId);
+  } else {
+    next.add(wordId);
+  }
+  revealedIds.value = next;
+}
+
+function formatWordLoc(word: WordItem) {
+  return word.lesson ? `U${word.unit}·L${word.lesson}` : `U${word.unit}`;
+}
+
+function onRowTap(row: WordRowView) {
+  if (maskMode.value !== 'none') {
+    toggleReveal(row.word.id);
+    return;
+  }
+  if (row.rare) {
+    toggleRareDetail(row.word.id);
+  }
+}
+
+function onRareLineTap(wordId: number) {
+  if (maskMode.value === 'zh' && !revealedIds.value.has(wordId)) {
+    toggleReveal(wordId);
+    return;
+  }
+  toggleRareDetail(wordId);
+}
+
+function openAiHelper(word: WordItem) {
+  aiWord.value = word;
+  aiHelperOpen.value = true;
+}
+
 function lessonsOf(unit: number) {
   return Array.from({ length: LESSONS_PER_UNIT }, (_, offset) => (unit - 1) * LESSONS_PER_UNIT + offset + 1);
 }
 
 function selectUnit(unit: number) {
+  clearRevealed();
   selectLesson((unit - 1) * LESSONS_PER_UNIT + 1);
 }
 
 function selectLesson(next: number) {
   lesson.value = next;
   expandedRareId.value = null;
+  clearRevealed();
   if (sortMode.value === 'shuffle') shuffledPool.value = shuffle(pool.value);
 }
 
@@ -372,6 +666,7 @@ function resetBrowseState() {
   onlyRare.value = false;
   expandedRareId.value = null;
   shuffledPool.value = [];
+  clearRevealed();
 }
 
 function openWords() {
@@ -411,6 +706,10 @@ function openRadio() {
 }
 
 function goBack() {
+  if (isSearching.value) {
+    clearSearch();
+    return;
+  }
   if (view.value === 'list') {
     backToScope();
     return;
@@ -431,6 +730,10 @@ onLoad((query) => {
 });
 
 onBackPress(() => {
+  if (isSearching.value) {
+    clearSearch();
+    return true;
+  }
   if (view.value !== 'list') return false;
   backToScope();
   return true;
@@ -442,6 +745,95 @@ onUnload(() => stop());
 <style scoped>
 .words-heading { flex: 1; min-width: 0; margin-left: 22rpx; }
 .words-heading .top-title { font-size: 30rpx; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 跨单元全局搜索栏（轻量玻璃） */
+.search-bar {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  margin-bottom: 18rpx;
+  padding: 0 18rpx 0 22rpx;
+  height: 76rpx;
+  border-radius: 22rpx;
+}
+.search-icon {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  opacity: .78;
+}
+.search-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  background: transparent;
+  color: var(--text);
+  font-size: 24rpx;
+  border: 0;
+  outline: none;
+}
+.search-clear {
+  flex: 0 0 auto;
+  width: 44rpx;
+  height: 44rpx;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999rpx;
+  border: 0;
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  transition: transform 120ms ease, opacity 140ms ease;
+}
+.search-clear::after { border: 0; }
+.search-clear:active { transform: scale(.9); }
+
+.search-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  margin-bottom: 16rpx;
+  padding: 20rpx 24rpx;
+}
+.search-status-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+.search-status-title {
+  color: var(--text);
+  font-size: 26rpx;
+  font-weight: 740;
+}
+.search-status-sub {
+  color: var(--text-secondary);
+  font-size: 20rpx;
+  line-height: 1.4;
+}
+.search-exit-btn {
+  flex: 0 0 auto;
+  height: 52rpx;
+  margin: 0;
+  padding: 0 18rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), .32);
+  background: rgba(var(--accent-rgb), .12);
+  color: var(--accent-ink);
+  font-size: 20rpx;
+  font-weight: 700;
+  line-height: 52rpx;
+  transition: transform 120ms ease, opacity 140ms ease;
+}
+.search-exit-btn::after { border: 0; }
+.search-exit-btn:active { transform: scale(.95); }
+.search-controls { justify-content: flex-start; }
 
 /* 范围选择：与快速测验同一套排版，但这里是单选，一课对应一张词表 */
 .scope-card { padding: 28rpx 24rpx 24rpx; }
@@ -589,7 +981,14 @@ onUnload(() => stop());
   margin-bottom: 18rpx;
 }
 .sort-pills,
-.filter-pills { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10rpx; }
+.filter-pills,
+.mask-pills { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10rpx; }
+.mask-pill.on {
+  border-color: transparent;
+  background: linear-gradient(135deg, #4f6ef7, #7c5ce6);
+  color: #ffffff;
+  box-shadow: 4rpx 6rpx 16rpx rgba(79, 110, 247, .24);
+}
 .control-pill {
   height: 54rpx;
   margin: 0;
@@ -643,10 +1042,80 @@ onUnload(() => stop());
 .word-row:first-child { border-top: 0; }
 .word-row.has-rare { cursor: pointer; }
 .word-row.has-rare:active { background: rgba(245, 179, 54, .06); }
+.word-row.is-maskable { cursor: pointer; }
+.word-row.is-maskable:active { background: rgba(var(--accent-rgb), .05); }
 .row-no { flex: 0 0 48rpx; color: var(--text-secondary); font-size: 20rpx; opacity: .7; text-align: right; }
 .row-copy { flex: 1; min-width: 0; }
-.row-head { display: flex; align-items: baseline; gap: 10rpx 12rpx; flex-wrap: wrap; }
+.row-head { display: flex; align-items: center; gap: 8rpx 10rpx; flex-wrap: wrap; }
+.row-en-content { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 6rpx 10rpx; }
 .row-word { font-size: 34rpx; font-weight: 640; }
+.row-loc-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), .26);
+  background: rgba(var(--accent-rgb), .10);
+  color: var(--accent-ink);
+  font-size: 17rpx;
+  font-weight: 700;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 静态半透明遮罩层：纯 GPU opacity 切换，无模糊补间动画 */
+.row-mask-wrap {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+}
+.row-meaning-wrap {
+  display: block;
+  width: 100%;
+  margin-top: 6rpx;
+}
+.row-mask-content {
+  opacity: 1;
+  transition: opacity 150ms ease;
+  will-change: opacity;
+}
+.row-mask-wrap.is-masked .row-mask-content {
+  opacity: 0;
+  pointer-events: none;
+}
+.row-en-wrap.is-masked {
+  min-width: 176rpx;
+  min-height: 46rpx;
+}
+.row-meaning-wrap.is-masked {
+  min-height: 48rpx;
+}
+.mask-cover {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 16rpx;
+  border-radius: 12rpx;
+  border: 1rpx dashed rgba(var(--accent-rgb), .38);
+  background: var(--surface-soft);
+  color: var(--accent-ink);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+  will-change: opacity;
+}
+.row-mask-wrap.is-masked .mask-cover {
+  opacity: 1;
+}
+.mask-cover-text {
+  font-size: 19rpx;
+  font-weight: 680;
+  letter-spacing: 1rpx;
+  white-space: nowrap;
+}
 .row-rare-badge {
   display: inline-flex;
   align-items: center;
@@ -687,7 +1156,7 @@ onUnload(() => stop());
   border-color: rgba(215, 76, 100, .38);
   color: #b5243e;
 }
-.row-meaning { margin-top: 6rpx; color: var(--text-secondary); font-size: 23rpx; line-height: 1.45; word-break: break-word; }
+.row-meaning { color: var(--text-secondary); font-size: 23rpx; line-height: 1.45; word-break: break-word; }
 .row-pos { margin-right: 6rpx; color: var(--accent-ink); font-size: 20rpx; font-weight: 700; }
 
 .row-rare-box { margin-top: 8rpx; }
@@ -726,9 +1195,36 @@ onUnload(() => stop());
   word-break: break-word;
 }
 
-.row-sound { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; width: 60rpx; height: 60rpx; margin: 0; padding: 0; border-radius: 18rpx; border: 1rpx solid var(--line); background: var(--surface-soft); color: var(--text-secondary); }
+.row-actions {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8rpx;
+}
+.row-sound { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; width: 56rpx; height: 56rpx; margin: 0; padding: 0; border-radius: 16rpx; border: 1rpx solid var(--line); background: var(--surface-soft); color: var(--text-secondary); transition: transform 120ms ease; }
 .row-sound::after { border: 0; }
 .row-sound:active { transform: scale(.94); }
+.row-ai-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4rpx;
+  margin: 0;
+  padding: 6rpx 12rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), .30);
+  background: rgba(var(--accent-rgb), .12);
+  color: var(--accent-ink);
+  line-height: 1.2;
+  transition: transform 120ms ease, opacity 140ms ease;
+}
+.row-ai-btn::after { border: 0; }
+.row-ai-btn:active { transform: scale(.94); }
+.row-ai-text {
+  font-size: 18rpx;
+  font-weight: 700;
+  white-space: nowrap;
+}
 .row-empty { padding: 40rpx; color: var(--text-secondary); font-size: 23rpx; text-align: center; }
 
 .footer-note { margin-top: 24rpx; color: var(--text-secondary); font-size: 20rpx; text-align: center; }
@@ -763,6 +1259,25 @@ html[data-theme="dark"] .words-page .filter-pill.is-rare.on,
 html.has-photo.photo-dark .words-page .filter-pill.is-rare.on {
   background: linear-gradient(135deg, #f2b441, #e8972c);
   color: #1c1917;
+}
+html[data-theme="dark"] .words-page .mask-pill.on,
+html.has-photo.photo-dark .words-page .mask-pill.on {
+  background: linear-gradient(135deg, #748ffc, #9775fa);
+  color: #111827;
+}
+html[data-theme="dark"] .words-page .mask-cover,
+html.has-photo.photo-dark .words-page .mask-cover {
+  border-color: rgba(var(--accent-rgb), .46);
+  background: rgba(30, 38, 56, .88);
+  color: var(--accent-ink);
+}
+html[data-theme="dark"] .words-page .row-loc-badge,
+html.has-photo.photo-dark .words-page .row-loc-badge,
+html[data-theme="dark"] .words-page .row-ai-btn,
+html.has-photo.photo-dark .words-page .row-ai-btn {
+  border-color: rgba(var(--accent-rgb), .38);
+  background: rgba(var(--accent-rgb), .18);
+  color: var(--accent-ink);
 }
 
 html[data-theme="dark"] .words-page .rare-banner,
@@ -805,13 +1320,17 @@ html.has-photo.photo-dark .words-page .row-rare-label {
 }
 
 html.glass-off .words-page .word-sheet,
-html.glass-off .words-page .rare-banner {
+html.glass-off .words-page .rare-banner,
+html.glass-off .words-page .search-bar,
+html.glass-off .words-page .search-status {
   background-color: var(--surface);
   background-image: none;
 }
 
 html.is-wide .words-page .words-heading { margin-left: 28rpx; }
 html.is-wide .words-page .words-heading .top-title { font-size: 38rpx; }
+html.is-wide .words-page .search-bar,
+html.is-wide .words-page .search-status,
 html.is-wide .words-page .scope-card,
 html.is-wide .words-page .rare-banner,
 html.is-wide .words-page .words-controls,
