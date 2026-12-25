@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import {
+  buildDailyReport,
   buildHeatmapGrid,
   computeStreak,
+  formatDailyReportText,
   heatmapLevelOf,
   localDateKey,
   type DailyStudyLog
 } from '@/utils/heatmap';
+import type { WordItem } from '@/utils/quiz';
 
 function entry(studied: number, correct = studied, nemesisCleared = 0): DailyStudyLog {
   return {
@@ -289,5 +292,133 @@ describe('dailyLog 存储清洗、Store 记账防重复与备份导入导出', (
     });
     storage.importBackup(legacyBackup);
     expect(storage.getDailyLog()).toEqual({});
+  });
+
+  it('recordDailyAnswer 与 adjustDailyGuess 维护 maxCombo 与 wrongWords，且 sanitizeDailyLog 边界清洗并支持备份往返', async () => {
+    const { useProgressStore } = await import('@/stores/progress');
+    const storage = await import('@/utils/storage');
+    const store = useProgressStore();
+    store.init();
+
+    const d = new Date(2026, 11, 25, 20, 0, 0);
+    store.recordDailyAnswer({ correct: true, combo: 1, date: d });
+    store.recordDailyAnswer({ correct: true, combo: 2, date: d });
+    store.recordDailyAnswer({ correct: false, combo: 0, wordId: 101, date: d });
+    store.recordDailyAnswer({ correct: true, combo: 1, date: d });
+    // 答对后改判「我蒙的」：studied 不重复 +1，wordId=101 进入 wrongWords
+    store.adjustDailyGuess({ wasNemesisCleared: false, wordId: 101, date: d });
+    store.recordDailyAnswer({ correct: false, wordId: 202, date: d });
+
+    expect(store.dailyLog['2026-12-25']).toEqual({
+      studied: 5,
+      correct: 2,
+      wrong: 3,
+      nemesisCleared: 0,
+      maxCombo: 2,
+      wrongWords: { '101': 2, '202': 1 }
+    });
+
+    // sanitizeDailyLog 对 maxCombo 与 wrongWords 做边界与脏键清洗
+    const sanitized = storage.sanitizeDailyLog({
+      '2026-12-25': {
+        studied: 5,
+        correct: 3,
+        wrong: 2,
+        nemesisCleared: 0,
+        maxCombo: 99,
+        wrongWords: { '101': 2, '0': 3, bad: 1, '202': -1, '303': 1.5 }
+      }
+    });
+    expect(sanitized['2026-12-25']).toEqual({
+      studied: 5,
+      correct: 3,
+      wrong: 2,
+      nemesisCleared: 0,
+      maxCombo: 3,
+      wrongWords: { '101': 2 }
+    });
+
+    // 备份往返保留 maxCombo 与 wrongWords
+    const exported = storage.exportBackup();
+    bucket.clear();
+    storage.importBackup(exported);
+    expect(storage.getDailyLog()['2026-12-25']).toEqual({
+      studied: 5,
+      correct: 2,
+      wrong: 3,
+      nemesisCleared: 0,
+      maxCombo: 2,
+      wrongWords: { '101': 2, '202': 1 }
+    });
+  });
+
+  it('buildDailyReport 与 formatDailyReportText 正确生成 Top 3 最坑词与分享文本', () => {
+    const dict = new Map<number, WordItem>([
+      [1, { id: 1, word: 'adapt', phonetic: '', pos: 'v.', meaning: '适应', unit: 1 }],
+      [2, { id: 2, word: 'adopt', phonetic: '', pos: 'v.', meaning: '采纳', unit: 1 }],
+      [3, { id: 3, word: 'adept', phonetic: '', pos: 'adj.', meaning: '熟练的', unit: 1 }],
+      [4, { id: 4, word: 'apart', phonetic: '', pos: 'adv.', meaning: '分离', unit: 1 }]
+    ]);
+    const log: Record<string, DailyStudyLog> = {
+      '2026-12-24': entry(30, 27, 1),
+      '2026-12-25': {
+        studied: 40,
+        correct: 34,
+        wrong: 6,
+        nemesisCleared: 2,
+        maxCombo: 12,
+        wrongWords: { '1': 1, '2': 4, '3': 2, '4': 3 }
+      }
+    };
+
+    const report = buildDailyReport(log, '2026-12-25', (id) => dict.get(id));
+    expect(report.date).toBe('2026-12-25');
+    expect(report.dateLabel).toBe('12月25日');
+    expect(report.studied).toBe(40);
+    expect(report.correct).toBe(34);
+    expect(report.wrong).toBe(6);
+    expect(report.accuracy).toBe(85);
+    expect(report.maxCombo).toBe(12);
+    expect(report.nemesisCleared).toBe(2);
+    expect(report.currentStreak).toBe(2);
+    expect(report.worstWords.map((w) => [w.word.word, w.wrongCount])).toEqual([
+      ['adopt', 4],
+      ['apart', 3],
+      ['adept', 2]
+    ]);
+    expect(report.summary.length).toBeGreaterThan(0);
+
+    const text = formatDailyReportText(report, 120);
+    expect(text).toContain('12月25日');
+    expect(text).toContain('120 天');
+    expect(text).toContain('85%');
+    expect(text).toContain('adopt');
+    expect(text).toContain('apart');
+    expect(text).toContain('adept');
+  });
+
+  it('首题答对后改判「我蒙的」时 maxCombo 同步收紧归零，避免 0% 正确率却有连击的矛盾', async () => {
+    const { useProgressStore } = await import('@/stores/progress');
+    const storage = await import('@/utils/storage');
+    const store = useProgressStore();
+    store.init();
+
+    const d = new Date(2026, 11, 26, 10, 0, 0);
+    store.recordDailyAnswer({ correct: true, combo: 1, wordId: 101, date: d });
+    expect(store.dailyLog['2026-12-26'].maxCombo).toBe(1);
+
+    store.adjustDailyGuess({ wasNemesisCleared: false, wordId: 101, date: d });
+    expect(store.dailyLog['2026-12-26']).toEqual({
+      studied: 1,
+      correct: 0,
+      wrong: 1,
+      nemesisCleared: 0,
+      wrongWords: { '101': 1 }
+    });
+    expect(storage.getDailyLog()['2026-12-26'].maxCombo).toBeUndefined();
+
+    const report = buildDailyReport(store.dailyLog, '2026-12-26');
+    expect(report.accuracy).toBe(0);
+    expect(report.maxCombo).toBe(0);
   });
 });

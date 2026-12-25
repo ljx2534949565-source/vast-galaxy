@@ -1,6 +1,7 @@
 <template>
   <view class="page">
     <view v-if="feedback" :key="feedbackKey" class="screen-feedback" :class="feedback" aria-hidden="true" />
+    <CheerBanner :message="cheerMessage" />
     <view class="page-content">
       <view class="top-bar">
         <button class="icon-button" aria-label="返回" @click="goBack"><AppIcon name="back" :size="25" /></button>
@@ -135,6 +136,22 @@
               >历史错 {{ currentWrongBadge.count }} 次</text>
             </view>
 
+            <view v-if="currentRareMeaning" class="rare-alert" role="note" aria-label="僻义预警">
+              <view class="rare-alert-head">
+                <text class="rare-badge">僻义预警</text>
+                <text class="rare-pair">熟义：{{ currentRareMeaning.common }} → 考研常考：{{ currentRareMeaning.highlight }}</text>
+              </view>
+              <text class="rare-tip">{{ currentRareMeaning.tip }}</text>
+            </view>
+
+            <view v-if="locked && wrongPickedWord && current" class="confusable-slot">
+              <ConfusableCompare
+                :target="current"
+                :picked="wrongPickedWord"
+                :visual-twin="wrongPickedIsTwin"
+              />
+            </view>
+
             <view v-if="autoPending" class="auto-next" @click="cancelAutoNext">
               <view class="auto-next-track"><view class="auto-next-fill" /></view>
               <text class="auto-next-copy">即将进入下一题 · 点击暂停</text>
@@ -190,6 +207,7 @@
         <button v-if="mode === 'new' && canSwitchScope" class="secondary-button empty-action" @click="openScopePicker">
           换一个 {{ scopeLabel }}
         </button>
+        <button class="secondary-button empty-action" @click="openDailyReport">查看今日战报</button>
         <button class="secondary-button empty-action" @click="goBack">返回首页</button>
       </view>
     </view>
@@ -199,6 +217,13 @@
       :wrong-counts="store.wrongCounts"
       @open="onMistakeOrbOpen"
       @close="onMistakeOrbClose"
+    />
+
+    <DailyReportModal
+      :open="showReport"
+      :report="dailyReport"
+      :days-left="daysLeft"
+      @close="showReport = false"
     />
 
     <ConfirmDialog
@@ -219,12 +244,21 @@
 import { computed, ref, watch } from 'vue';
 import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
+import CheerBanner from '@/components/CheerBanner.vue';
+import ConfusableCompare from '@/components/ConfusableCompare.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
+import DailyReportModal from '@/components/DailyReportModal.vue';
 import SessionMistakeOrb from '@/components/SessionMistakeOrb.vue';
+import words from '@/data/wordsData';
+import { getRareMeaning, getRareMeaningWords } from '@/data/rareMeanings';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
 import { useTTS } from '@/composables/useTTS';
+import { isComboMilestone, pickCheerMessage, type CheerEvent, type CheerMessage } from '@/utils/cheer';
+import { buildConfusableChoices, isVisualTwin } from '@/utils/confusables';
+import { buildDailyReport, localDateKey } from '@/utils/heatmap';
 import { distractors, shuffle, type WordItem } from '@/utils/quiz';
+import { getWordById } from '@/utils/wordLookup';
 import { playCelebrateFeedback, playCorrectFeedback, playCorrectSound, playTapFeedback, playWrongFeedback, playWrongSound } from '@/utils/feedback';
 import { RANK_MIN_ANSWERS, RANK_MIN_ACCURACY, isCelebrationRank, paceForRound } from '@/utils/pace';
 import { clearSessionMistakes, recordSessionMistake, type SessionMistakeEntry } from '@/utils/sessionMistakes';
@@ -247,7 +281,9 @@ const store = useProgressStore();
 const settings = useSettingsStore();
 const { speak, stop } = useTTS();
 const letters = ['A', 'B', 'C', 'D', 'E'];
-const mode = ref<'review' | 'new' | 'mistakes' | 'nemesis'>('review');
+const mode = ref<'review' | 'new' | 'mistakes' | 'nemesis' | 'confusables' | 'rare'>('review');
+const MAX_CONFUSABLE_ROUND = 40;
+let confusableTwinMap = new Map<number, WordItem>();
 const selectedUnit = ref(1);
 const selectedLesson = ref(1);
 /** 当前背诵块：课 / Unit / Chunk / Epic / Astra 统一用它描述 */
@@ -268,6 +304,14 @@ const note = ref('');
 const noteTone = ref<'' | 'correct' | 'wrong'>('');
 const nemesisDefeated = ref(false);
 let lastAnswerWasNemesisCleared = false;
+const wrongPickedWord = ref<WordItem | null>(null);
+const wrongPickedIsTwin = ref(false);
+const combo = ref(0);
+const wrongStreak = ref(0);
+const showReport = ref(false);
+const reportDayKey = ref(localDateKey());
+const cheerMessage = ref<CheerMessage | null>(null);
+let lastCheerText = '';
 /** 仅存于本轮内存的错词记录，绝不持久化 */
 const sessionWrongWords = ref<SessionMistakeEntry[]>([]);
 const orbOpen = ref(false);
@@ -304,6 +348,24 @@ const currentWrongBadge = computed(() => {
   const badge = getStubbornBadge(store.wrongCountOf(current.value.id));
   return badge.level === 'none' ? null : badge;
 });
+const currentRareMeaning = computed(() => (locked.value && current.value ? getRareMeaning(current.value.word) : null));
+function examDayOf(year: number) {
+  const saturdays: number[] = [];
+  for (let day = 1; day <= 31; day++) {
+    const date = new Date(year, 11, day);
+    if (date.getMonth() !== 11) break;
+    if (date.getDay() === 6) saturdays.push(day);
+  }
+  return new Date(year, 11, saturdays[saturdays.length - 2] ?? 19);
+}
+const daysLeft = computed(() => {
+  const [year, month, day] = reportDayKey.value.split('-').map(Number);
+  const today = new Date(year, (month || 1) - 1, day || 1);
+  let target = examDayOf(today.getFullYear());
+  if (today.getTime() > target.getTime()) target = examDayOf(today.getFullYear() + 1);
+  return Math.round((target.getTime() - today.getTime()) / 86400000);
+});
+const dailyReport = computed(() => buildDailyReport(store.dailyLog, reportDayKey.value, getWordById));
 const isLast = computed(() => index.value >= queue.value.length - 1);
 const canGuess = computed(() => locked.value && !guessUsed.value && !!current.value && pickedId.value === current.value.id);
 /** 错题本里现有多少条：结算页只在有错题时给入口 */
@@ -463,31 +525,48 @@ const nextScopeLabel = computed(() => {
 });
 const title = computed(() => {
   if (mode.value === 'new') return currentScope.value?.name ?? '学新词';
-  return { review: '今日复习', new: '', mistakes: '错题本专练', nemesis: '清剿宿敌' }[mode.value];
+  return {
+    review: '今日复习',
+    new: '',
+    mistakes: '错题本专练',
+    nemesis: '清剿宿敌',
+    confusables: '易混双胞胎专练',
+    rare: '熟词僻义攻坚'
+  }[mode.value];
 });
 const subtitle = computed(() => {
   if (current.value) return hintText.value;
   if (mode.value === 'nemesis' && !answeredCount.value) return '按历史错次排序 · 集中清剿';
+  if (mode.value === 'confusables' && !answeredCount.value) return '双胞胎同台 · 拼写眼力特训';
+  if (mode.value === 'rare' && !answeredCount.value) return '避开熟义陷阱 · 专攻高频僻义';
   return '每一次完成都值得肯定';
 });
 const emptyTitle = computed(() => {
   const astra = currentScope.value?.mode === 'astra';
   if (answeredCount.value || historicBest.value !== null) {
     if (mode.value === 'nemesis') return '本轮清剿完成';
+    if (mode.value === 'confusables') return '本轮易混专练完成';
+    if (mode.value === 'rare') return '本轮僻义攻坚完成';
     return astra ? 'Astra 一整轮完成' : `本 ${scopeLabel.value} 学习完成`;
   }
   if (mode.value === 'review') return '今天没有到期词汇';
   if (mode.value === 'mistakes') return '错题本已经清空';
   if (mode.value === 'nemesis') return '暂无顽固错词';
+  if (mode.value === 'confusables') return '暂无易混词对';
+  if (mode.value === 'rare') return '暂无僻义词';
   return astra ? 'Astra 已学完一轮' : `本 ${scopeLabel.value} 已学完`;
 });
 const emptyCopy = computed(() => {
   if (answeredCount.value) {
     if (mode.value === 'nemesis') return '本轮顽固词已过一遍；答错的词已记入错题本，随时可再来清剿。';
+    if (mode.value === 'confusables') return '本轮易混词对已完成对照训练；再次选错仍会自动更新词对本。';
+    if (mode.value === 'rare') return '本轮熟词僻义已过一遍；答错的词已记入错题本，建议结合语境巩固。';
     return '答错的词已进入错题本，明天会再见到它们。';
   }
   if (historicBest.value !== null) return '这是上一次完成时留下的记录，可以随时重学。';
   if (mode.value === 'nemesis') return '正常刷词或做测验后出现错词，这里会按历史错次挑出顽固词供你清剿。';
+  if (mode.value === 'confusables') return '刷题选错时会自动记录易混词对，积累后即可在这里同台对比专练。';
+  if (mode.value === 'rare') return '当前词库暂未收录可练习的僻义词条。';
   if (currentScope.value?.mode === 'astra') return '这一轮是全词乱序，随时可以从头再来。';
   return `可以继续学下一个 ${scopeLabel.value}，或进行一次快速测验。`;
 });
@@ -594,6 +673,44 @@ function scheduleAutoNext() {
     nextQuestion();
   }, AUTO_NEXT_MS);
 }
+function triggerCheer(event: CheerEvent) {
+  const msg = pickCheerMessage(
+    event,
+    {
+      cheerEnabled: settings.cheerEnabled,
+      cheerStyle: settings.cheerStyle,
+      cheerCustom: settings.cheerCustom
+    },
+    lastCheerText
+  );
+  if (!msg) return;
+  lastCheerText = msg.text;
+  cheerMessage.value = msg;
+}
+function openDailyReport() {
+  reportDayKey.value = localDateKey();
+  showReport.value = true;
+}
+function buildConfusableQueue(): { pool: WordItem[]; twinMap: Map<number, WordItem> } {
+  const twinMap = new Map<number, WordItem>();
+  const pool: WordItem[] = [];
+  const seen = new Set<number>();
+  for (const pair of store.confusableWords) {
+    const entries: Array<[WordItem, WordItem]> = [
+      [pair.wordA, pair.wordB],
+      [pair.wordB, pair.wordA]
+    ];
+    for (const [target, twin] of entries) {
+      if (pool.length >= MAX_CONFUSABLE_ROUND) break;
+      if (seen.has(target.id)) continue;
+      seen.add(target.id);
+      twinMap.set(target.id, twin);
+      pool.push(target);
+    }
+    if (pool.length >= MAX_CONFUSABLE_ROUND) break;
+  }
+  return { pool: shuffle(pool), twinMap };
+}
 function setupOptions() {
   const word = queue.value[index.value];
   questionKey.value += 1;
@@ -614,8 +731,18 @@ function setupOptions() {
   noteTone.value = '';
   nemesisDefeated.value = false;
   lastAnswerWasNemesisCleared = false;
+  wrongPickedWord.value = null;
+  wrongPickedIsTwin.value = false;
   guessUsed.value = false;
-  options.value = word ? shuffle([word, ...distractors(word, 4)]) : [];
+  const twin = mode.value === 'confusables' && word ? confusableTwinMap.get(word.id) : undefined;
+  options.value = word
+    ? shuffle([
+        word,
+        ...(twin
+          ? buildConfusableChoices(word, twin, words as WordItem[], 4)
+          : distractors(word, 4))
+      ])
+    : [];
 }
 function clearTimers() {
   if (settleTimer) clearTimeout(settleTimer);
@@ -649,15 +776,29 @@ function buildQueue() {
   if (!store.loaded) store.init();
   resetSessionMistakes();
   orbPausedAutoNext = false;
-  const pool =
-    mode.value === 'review'
-      ? store.dueWords()
-      : mode.value === 'mistakes'
-        ? store.mistakeWords()
-        : mode.value === 'nemesis'
-          ? store.nemesisPool
-          : scopePool(currentScope.value);
-  queue.value = shuffle(pool);
+  combo.value = 0;
+  wrongStreak.value = 0;
+  wrongPickedWord.value = null;
+  wrongPickedIsTwin.value = false;
+  let pool: WordItem[];
+  if (mode.value === 'confusables') {
+    const built = buildConfusableQueue();
+    confusableTwinMap = built.twinMap;
+    pool = built.pool;
+  } else {
+    confusableTwinMap = new Map<number, WordItem>();
+    pool =
+      mode.value === 'review'
+        ? store.dueWords()
+        : mode.value === 'mistakes'
+          ? store.mistakeWords()
+          : mode.value === 'nemesis'
+            ? store.nemesisPool
+            : mode.value === 'rare'
+              ? getRareMeaningWords()
+              : scopePool(currentScope.value);
+  }
+  queue.value = mode.value === 'confusables' ? pool : shuffle(pool);
   directionPlan.value = planDirections(directionMode.value, queue.value.length);
   index.value = 0;
   celebrated.value = false;
@@ -799,6 +940,18 @@ function answer(option: WordItem) {
     correctCount.value += 1;
     // 只有答对才进均速样本：答错那次的时间既不吞掉，也不拉低均值
     correctMs.value += spent;
+    combo.value += 1;
+    wrongStreak.value = 0;
+    wrongPickedWord.value = null;
+    wrongPickedIsTwin.value = false;
+  } else {
+    combo.value = 0;
+    wrongStreak.value += 1;
+    if (option.id !== word.id) {
+      const record = store.recordConfusion(word.id, option.id);
+      wrongPickedWord.value = option;
+      wrongPickedIsTwin.value = record ? record.visualTwin : isVisualTwin(word.word, option.word);
+    }
   }
   feedback.value = correct ? 'feedback-correct' : 'feedback-wrong';
   feedbackKey.value += 1;
@@ -809,7 +962,12 @@ function answer(option: WordItem) {
       : `正确答案是「${answerOf(word, activeDirection.value)}」`;
   noteTone.value = correct ? 'correct' : 'wrong';
   store.gradeWord(word.id, correct ? 'known' : 'forgot');
-  store.recordDailyAnswer({ correct, isNemesisCleared });
+  store.recordDailyAnswer({
+    correct,
+    isNemesisCleared,
+    combo: correct ? combo.value : 0,
+    wordId: word.id
+  });
   if (correct) {
     // 先给触感再改状态：原生 bridge 只是一次 postMessage，开销可忽略；
     // 放在渲染前，触感才和爆散同时到达（之前延后 30ms 反而错位）
@@ -832,7 +990,17 @@ function answer(option: WordItem) {
     settled.value = true;
   }
   // 最后一题答完就结算，不依赖用户再点一次「完成本块」
-  if (mode.value === 'new' && index.value >= queue.value.length - 1) finalizeScope();
+  let isNewRecord = false;
+  if (mode.value === 'new' && index.value >= queue.value.length - 1) isNewRecord = finalizeScope();
+  if (isNewRecord) {
+    triggerCheer({ kind: 'record' });
+  } else if (showNemesisDefeated) {
+    triggerCheer({ kind: 'nemesis', word: word.word });
+  } else if (correct && isComboMilestone(combo.value)) {
+    triggerCheer({ kind: 'combo', combo: combo.value });
+  } else if (!correct && wrongStreak.value % 3 === 0) {
+    triggerCheer({ kind: 'stumble', word: word.word });
+  }
 }
 
 /**
@@ -840,14 +1008,14 @@ function answer(option: WordItem) {
  * 口径与页面上显示的「答对均速」保持一致——否则卡片上的秒数和答题时看到的对不上。
  * key 带粒度前缀，所以课 / Unit / Chunk / Epic / Astra 的成绩互不干扰。
  */
-function finalizeScope() {
+function finalizeScope(): boolean {
   const scope = currentScope.value;
-  if (!scope) return;
-  if (answeredCount.value < 3 || correctCount.value === 0) return;
+  if (!scope) return false;
+  if (answeredCount.value < 3 || correctCount.value === 0) return false;
   const avg = correctMs.value / correctCount.value / 1000;
   // 称号一起存下来：首页进度格里那个小圆点读的就是它，不用二次推算
   const rank = pace.value ? { title: pace.value.title, dot: pace.value.dot } : undefined;
-  store.recordScopeTime(scope.key, avg, queue.value.length, {
+  const isNewRecord = store.recordScopeTime(scope.key, avg, queue.value.length, {
     correct: correctCount.value,
     answered: answeredCount.value,
     avg: Math.round(avg * 1000) / 1000,
@@ -855,6 +1023,7 @@ function finalizeScope() {
     at: Date.now()
   }, rank);
   pendingCelebration.value = showCelebration.value;
+  return isNewRecord;
 }
 /** 点提示行即取消这次自动翻页，停在本题看答案 */
 function cancelAutoNext() {
@@ -868,8 +1037,12 @@ function markGuess() {
   cancelAutoNext();
   orbPausedAutoNext = false;
   guessUsed.value = true;
+  combo.value = 0;
+  wrongStreak.value += 1;
+  wrongPickedWord.value = null;
+  wrongPickedIsTwin.value = false;
   store.guessWord(word.id);
-  store.adjustDailyGuess({ wasNemesisCleared: lastAnswerWasNemesisCleared });
+  store.adjustDailyGuess({ wasNemesisCleared: lastAnswerWasNemesisCleared, wordId: word.id });
   lastAnswerWasNemesisCleared = false;
   nemesisDefeated.value = false;
   sessionWrongWords.value = recordSessionMistake(sessionWrongWords.value, word);
@@ -877,6 +1050,9 @@ function markGuess() {
   noteTone.value = 'wrong';
   feedback.value = 'feedback-wrong';
   feedbackKey.value += 1;
+  if (wrongStreak.value % 3 === 0) {
+    triggerCheer({ kind: 'stumble', word: word.word });
+  }
   uni.showToast({ title: '已加入错题本', icon: 'none', duration: 1200 });
 }
 function nextQuestion() {
@@ -894,7 +1070,15 @@ function nextQuestion() {
 
 onLoad((parameter) => {
   const requested = parameter?.mode;
-  mode.value = requested === 'new' || requested === 'mistakes' || requested === 'nemesis' ? requested : 'review';
+  mode.value =
+    requested === 'new'
+    || requested === 'mistakes'
+    || requested === 'nemesis'
+    || requested === 'confusables'
+    || requested === 'rare'
+      ? requested
+      : 'review';
+  reportDayKey.value = localDateKey();
   pickerLocked.value = false;
   pickerOpen.value = false;
   if (mode.value === 'new') {
@@ -942,6 +1126,7 @@ onHide(() => {
   orbPausedAutoNext = false;
 });
 onShow(() => {
+  reportDayKey.value = localDateKey();
   if (hiddenAt) {
     const hiddenDur = Math.max(0, Date.now() - hiddenAt);
     hiddenAt = 0;
@@ -1005,8 +1190,10 @@ onUnload(() => {
 .stage-col-prompt .prompt { order: 1; }
 .stage-col-answer .option-list { order: 2; }
 .stage-col-answer .answer-feedback { order: 3; }
-.stage-col-answer .auto-next, .stage-col-answer .action-row { order: 4; }
-.stage-col-prompt .pace-card { order: 5; }
+.stage-col-answer .rare-alert { order: 4; }
+.stage-col-answer .confusable-slot { order: 5; }
+.stage-col-answer .auto-next, .stage-col-answer .action-row { order: 6; }
+.stage-col-prompt .pace-card { order: 7; }
 .stage-progress { height: 6rpx; margin: 0 10rpx 24rpx; border-radius: 8rpx; background: var(--surface-soft); overflow: hidden; }
 .stage-progress > view { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 300ms ease; }
 .prompt {
@@ -1208,6 +1395,41 @@ onUnload(() => {
 .wrong-history-pill.is-watch { color: var(--text-secondary); background: var(--surface-soft); border-color: var(--line); }
 .wrong-history-pill.is-habitual { color: #c2410c; background: rgba(249, 115, 22, 0.16); border-color: rgba(249, 115, 22, 0.42); }
 .wrong-history-pill.is-nemesis { color: #c81e3a; background: rgba(235, 64, 92, 0.18); border-color: rgba(235, 64, 92, 0.48); font-weight: 760; }
+.rare-alert {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+  margin-top: 12rpx;
+  padding: 16rpx 20rpx;
+  border-radius: 20rpx;
+  border: 1rpx solid rgba(217, 119, 6, 0.4);
+  background: linear-gradient(135deg, rgba(254, 243, 199, 0.78), rgba(253, 230, 138, 0.56));
+  color: #78350f;
+  text-align: left;
+  box-shadow: 0 8rpx 20rpx -14rpx rgba(180, 83, 9, 0.35);
+  animation: reveal-slide-in 220ms cubic-bezier(.22, .86, .32, 1) both;
+}
+.rare-alert-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8rpx 12rpx; }
+.rare-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3rpx 12rpx;
+  border-radius: 999rpx;
+  background: rgba(217, 119, 6, 0.18);
+  border: 1rpx solid rgba(217, 119, 6, 0.36);
+  color: #92400e;
+  font-size: 18rpx;
+  font-weight: 760;
+  letter-spacing: 0.5rpx;
+  white-space: nowrap;
+}
+.rare-pair { flex: 1; min-width: 0; font-size: 22rpx; font-weight: 700; line-height: 1.45; color: #78350f; }
+.rare-tip { font-size: 21rpx; line-height: 1.5; color: #92400e; }
+.confusable-slot { margin-top: 12rpx; }
+@keyframes reveal-slide-in {
+  from { opacity: 0; transform: translate3d(0, 10rpx, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
 .pace-card { display: flex; align-items: center; gap: 22rpx; margin-top: 32rpx; padding: 22rpx 24rpx 20rpx; border-radius: 24rpx; border: 1rpx solid var(--line); background: var(--surface-strong); box-shadow: 0 10rpx 26rpx var(--shadow-dark); }
 .pace-cell { display: flex; flex-direction: column; gap: 6rpx; min-width: 0; }
 .pace-label { color: var(--text-secondary); font-size: 20rpx; font-weight: 600; letter-spacing: 1.5rpx; }
@@ -1358,7 +1580,7 @@ html.is-wide .empty-state { margin-top: 8vh; max-width: 760px; margin-left: auto
 }
 @media (prefers-reduced-motion: reduce) {
   .screen-feedback { display: none; }
-  .prompt, .option { animation: none; }
+  .prompt, .option, .rare-alert { animation: none; }
   .option.is-powder { opacity: 0; }
   .confetti { display: none; }
   .celebrate-title { animation: none; }
@@ -1377,5 +1599,37 @@ html.has-photo.photo-dark .wrong-history-pill.is-nemesis {
   color: #ff8ea1;
   background: rgba(239, 83, 111, 0.26);
   border-color: rgba(255, 112, 136, 0.56);
+}
+html[data-theme="dark"] .rare-alert,
+html.has-photo.photo-dark .rare-alert {
+  border-color: rgba(245, 158, 11, 0.46);
+  background: linear-gradient(135deg, rgba(120, 53, 15, 0.52), rgba(146, 64, 14, 0.34));
+  color: #fef3c7;
+  box-shadow: 0 10rpx 24rpx -14rpx rgba(0, 0, 0, 0.46);
+}
+html[data-theme="dark"] .rare-badge,
+html.has-photo.photo-dark .rare-badge {
+  background: rgba(245, 158, 11, 0.26);
+  border-color: rgba(251, 191, 36, 0.48);
+  color: #fde68a;
+}
+html[data-theme="dark"] .rare-pair,
+html.has-photo.photo-dark .rare-pair {
+  color: #fef3c7;
+}
+html[data-theme="dark"] .rare-tip,
+html.has-photo.photo-dark .rare-tip {
+  color: #fde68a;
+}
+html.glass-off .rare-alert {
+  background: #fef3c7;
+  border-color: #d97706;
+  box-shadow: none;
+}
+html.glass-off[data-theme="dark"] .rare-alert,
+html.glass-off.has-photo.photo-dark .rare-alert {
+  background: #451a03;
+  border-color: #f59e0b;
+  box-shadow: none;
 }
 </style>

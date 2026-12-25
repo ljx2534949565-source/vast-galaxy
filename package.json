@@ -1,6 +1,6 @@
 {
   "name": "kaoyan-memory",
-  "version": "5.7.0",
+  "version": "5.8.0",
   "private": true,
   "type": "module",
   "description": "全离线考研词汇记忆应用",

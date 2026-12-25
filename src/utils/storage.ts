@@ -3,6 +3,14 @@ import { ACCENT_THEME_DEFAULT, normalizeAccentTheme, type AccentThemeName } from
 import { DEFAULT_DIRECTION, normalizeDirection, type DirectionMode } from './direction';
 import { scopesOf } from './scopes';
 import type { DailyStudyLog } from './heatmap';
+import {
+  DEFAULT_CHEER_CUSTOM,
+  normalizeCheerCustom,
+  normalizeCheerStyle,
+  type CheerCustomLines,
+  type CheerStyle
+} from './cheer';
+import { confusablePairKey, type ConfusablePairRecord } from './confusables';
 
 import { mapWordIdV1ToV2 } from '@/data/wordIdMapV1ToV2';
 
@@ -13,6 +21,7 @@ export const STORAGE_KEYS = {
   mistakes: 'ky_v1_mistakes',
   wrongCounts: 'ky_v1_wrong_counts',
   dailyLog: 'ky_v1_daily_log',
+  confusables: 'ky_v1_confusables',
   settings: 'ky_v1_settings',
   background: 'ky_v1_background',
   wallpapers: 'ky_v1_wallpapers',
@@ -162,6 +171,12 @@ export interface Settings {
   wrongSound: string;
   /** 背诵方向：英→中 / 中→英 / 随机 */
   direction: DirectionMode;
+  /** 学习应援浮层总开关（默认开启，仅明确 false 关闭） */
+  cheerEnabled: boolean;
+  /** 学习应援风格 */
+  cheerStyle: CheerStyle;
+  /** 自定义应援台词 */
+  cheerCustom: CheerCustomLines;
   /**
    * 实验性功能总开关。关闭时不渲染底部功能栏，
    * 设置页里由它衍生出来的选项（联网 / AI 接入 / 音乐曲库）一起隐藏。
@@ -178,6 +193,7 @@ export interface BackupPayload {
     mistakes: MistakeItem[];
     wrongCounts?: Record<string, number>;
     dailyLog?: Record<string, DailyStudyLog>;
+    confusables?: ConfusablePairRecord[];
     settings: Settings;
     lessonTimes?: Record<string, LessonTimeRecord>;
   };
@@ -198,6 +214,9 @@ const defaultSettings = (): Settings => ({
   correctSound: 'warm_pop',
   wrongSound: 'muted_double',
   direction: DEFAULT_DIRECTION,
+  cheerEnabled: true,
+  cheerStyle: 'catgirl',
+  cheerCustom: { ...DEFAULT_CHEER_CUSTOM },
   experimental: false
 });
 export function normalizeGlassMode(value: unknown): GlassMode {
@@ -361,7 +380,12 @@ export function sanitizeDailyLog(value: unknown): Record<string, DailyStudyLog> 
     const correct = Math.min(toNonNegInt(entry.correct), studied);
     const wrong = Math.min(toNonNegInt(entry.wrong), Math.max(0, studied - correct));
     const nemesisCleared = Math.min(toNonNegInt(entry.nemesisCleared), correct);
-    clean[key] = { studied, correct, wrong, nemesisCleared };
+    const item: DailyStudyLog = { studied, correct, wrong, nemesisCleared };
+    const maxCombo = Math.min(toNonNegInt(entry.maxCombo), correct);
+    if (maxCombo > 0) item.maxCombo = maxCombo;
+    const wrongWords = sanitizeWrongCounts(entry.wrongWords);
+    if (Object.keys(wrongWords).length > 0) item.wrongWords = wrongWords;
+    clean[key] = item;
   }
   return clean;
 }
@@ -372,6 +396,111 @@ export function getDailyLog(): Record<string, DailyStudyLog> {
 
 export function saveDailyLog(log: Record<string, DailyStudyLog>): void {
   write(STORAGE_KEYS.dailyLog, sanitizeDailyLog(log));
+}
+
+/** 清洗易混词对账本：确保 wordIdA < wordIdB、count >= 1、key 规范化并合并重复项。 */
+export function sanitizeConfusables(value: unknown): ConfusablePairRecord[] {
+  if (!Array.isArray(value)) return [];
+  const merged = new Map<string, ConfusablePairRecord>();
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const candidate = raw as Partial<ConfusablePairRecord>;
+    const idA = candidate.wordIdA;
+    const idB = candidate.wordIdB;
+    const count = candidate.count;
+    if (
+      typeof idA !== 'number' || !Number.isInteger(idA) || idA < 1 ||
+      typeof idB !== 'number' || !Number.isInteger(idB) || idB < 1 ||
+      idA === idB
+    ) {
+      continue;
+    }
+    if (typeof count !== 'number' || !Number.isInteger(count) || count < 1) continue;
+    const wordIdA = Math.min(idA, idB);
+    const wordIdB = Math.max(idA, idB);
+    const key = confusablePairKey(wordIdA, wordIdB);
+    const lastConfusedAt = typeof candidate.lastConfusedAt === 'number' && Number.isFinite(candidate.lastConfusedAt) && candidate.lastConfusedAt > 0
+      ? Math.floor(candidate.lastConfusedAt)
+      : 0;
+    const visualTwin = candidate.visualTwin === true;
+    const existing = merged.get(key);
+    if (existing) {
+      existing.count += count;
+      existing.lastConfusedAt = Math.max(existing.lastConfusedAt, lastConfusedAt);
+      existing.visualTwin = existing.visualTwin || visualTwin;
+    } else {
+      merged.set(key, {
+        key,
+        wordIdA,
+        wordIdB,
+        count,
+        lastConfusedAt,
+        visualTwin
+      });
+    }
+  }
+  return [...merged.values()];
+}
+
+/** 将 v1 易混词对重映射到 v2：映射后若 a === b 或脏 ID 则丢弃，同 key 合并。 */
+export function migrateConfusablesV1ToV2(
+  list: ConfusablePairRecord[],
+  mapper: (oldId: number) => number | null = mapWordIdV1ToV2
+): ConfusablePairRecord[] {
+  const merged = new Map<string, ConfusablePairRecord>();
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    if (
+      typeof item.wordIdA !== 'number' || !Number.isInteger(item.wordIdA) || item.wordIdA < 1 ||
+      typeof item.wordIdB !== 'number' || !Number.isInteger(item.wordIdB) || item.wordIdB < 1
+    ) {
+      continue;
+    }
+    const count = typeof item.count === 'number' && Number.isInteger(item.count) && item.count >= 1
+      ? item.count
+      : 0;
+    if (count < 1) continue;
+    const mappedA = mapper(item.wordIdA);
+    const mappedB = mapper(item.wordIdB);
+    if (
+      mappedA === null || !Number.isInteger(mappedA) || mappedA < 1 ||
+      mappedB === null || !Number.isInteger(mappedB) || mappedB < 1 ||
+      mappedA === mappedB
+    ) {
+      continue;
+    }
+    const wordIdA = Math.min(mappedA, mappedB);
+    const wordIdB = Math.max(mappedA, mappedB);
+    const key = confusablePairKey(wordIdA, wordIdB);
+    const lastConfusedAt = typeof item.lastConfusedAt === 'number' && Number.isFinite(item.lastConfusedAt) && item.lastConfusedAt > 0
+      ? Math.floor(item.lastConfusedAt)
+      : 0;
+    const visualTwin = item.visualTwin === true;
+    const existing = merged.get(key);
+    if (existing) {
+      existing.count += count;
+      existing.lastConfusedAt = Math.max(existing.lastConfusedAt, lastConfusedAt);
+      existing.visualTwin = existing.visualTwin || visualTwin;
+    } else {
+      merged.set(key, {
+        key,
+        wordIdA,
+        wordIdB,
+        count,
+        lastConfusedAt,
+        visualTwin
+      });
+    }
+  }
+  return [...merged.values()];
+}
+
+export function getConfusables(): ConfusablePairRecord[] {
+  return sanitizeConfusables(read<unknown>(STORAGE_KEYS.confusables, []));
+}
+
+export function saveConfusables(list: ConfusablePairRecord[]): void {
+  write(STORAGE_KEYS.confusables, sanitizeConfusables(list));
 }
 
 function chunkRecordFits(key: string): boolean {
@@ -511,6 +640,10 @@ export function getSettings(): Settings {
     wrongSound: value.wrongSound === 'soft_wood_tap' ? 'soft_wood_tap' : 'muted_double',
     // 同理：老存档没有方向字段，默认「看英文选中文」，保持原来的习惯
     direction: normalizeDirection(value.direction),
+    // 应援默认开启：只有明确 false 才关闭
+    cheerEnabled: value.cheerEnabled !== false,
+    cheerStyle: normalizeCheerStyle(value.cheerStyle),
+    cheerCustom: normalizeCheerCustom(value.cheerCustom),
     // 实验性功能默认关：这是新东西，不该在升级后自己冒出来
     experimental: value.experimental === true
   };
@@ -812,6 +945,10 @@ export function migrateSchema(): void {
     if (Object.keys(wrongCounts).length > 0) {
       saveWrongCounts(migrateWrongCountsV1ToV2(wrongCounts));
     }
+    const confusables = getConfusables();
+    if (confusables.length > 0) {
+      saveConfusables(migrateConfusablesV1ToV2(confusables));
+    }
     const rawTimes = read<Record<string, LessonTimeRecord>>(STORAGE_KEYS.lessonTime, {});
     if (rawTimes && typeof rawTimes === 'object' && !Array.isArray(rawTimes) && Object.keys(rawTimes).length > 0) {
       const cleaned: Record<string, LessonTimeRecord> = {};
@@ -862,6 +999,7 @@ export function initStorage(): void {
     write(STORAGE_KEYS.wrongCounts, seedWrongCountsFromLegacy(getProgress(), getMistakes()));
   }
   writeIfEmpty(STORAGE_KEYS.dailyLog, {});
+  writeIfEmpty(STORAGE_KEYS.confusables, []);
   writeIfEmpty(STORAGE_KEYS.settings, defaultSettings());
   writeIfEmpty(STORAGE_KEYS.lessonTime, {});
 }
@@ -903,6 +1041,7 @@ export function exportBackup(): string {
       mistakes: getMistakes(),
       wrongCounts: getWrongCounts(),
       dailyLog: getDailyLog(),
+      confusables: getConfusables(),
       settings: getSettings(),
       lessonTimes: getLessonTimes()
     }
@@ -953,6 +1092,12 @@ export function importBackup(json: string): { progressCount: number; mistakeCoun
     : seedWrongCountsFromLegacy(progress, mistakes);
   saveWrongCounts(wrongCounts);
   saveDailyLog(sanitizeDailyLog(parsed.data.dailyLog));
+  const confusables = parsed.data.confusables !== undefined
+    ? (needsV1ToV2
+      ? migrateConfusablesV1ToV2(sanitizeConfusables(parsed.data.confusables))
+      : sanitizeConfusables(parsed.data.confusables))
+    : [];
+  saveConfusables(confusables);
   saveSettings({
     // 恢复备份时把主题也带回来；备份里没有这一项就沿用本机当前的档位
     theme: parsed.data.settings?.theme === undefined ? current.theme : normalizeTheme(parsed.data.settings.theme),
@@ -977,6 +1122,15 @@ export function importBackup(json: string): { progressCount: number; mistakeCoun
     wrongSound: parsed.data.settings?.wrongSound === 'soft_wood_tap' ? 'soft_wood_tap'
       : parsed.data.settings?.wrongSound === 'muted_double' ? 'muted_double' : current.wrongSound,
     direction: normalizeDirection(parsed.data.settings?.direction),
+    cheerEnabled: parsed.data.settings?.cheerEnabled === undefined
+      ? current.cheerEnabled
+      : parsed.data.settings.cheerEnabled !== false,
+    cheerStyle: parsed.data.settings?.cheerStyle === undefined
+      ? current.cheerStyle
+      : normalizeCheerStyle(parsed.data.settings.cheerStyle),
+    cheerCustom: parsed.data.settings?.cheerCustom === undefined
+      ? { ...current.cheerCustom }
+      : normalizeCheerCustom(parsed.data.settings.cheerCustom),
     // 备份里带了实验开关就照它，没带就沿用本机当前状态
     experimental: parsed.data.settings?.experimental === undefined
       ? current.experimental

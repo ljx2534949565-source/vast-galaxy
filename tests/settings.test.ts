@@ -461,3 +461,70 @@ describe('切换下一题自动朗读设置', () => {
     expect(getSettings().autoSpeak).toBe(false);
   });
 });
+
+describe('学习应援设置（cheerEnabled / cheerStyle / cheerCustom）', () => {
+  beforeEach(() => {
+    bucket.clear();
+  });
+
+  it('默认值：开启 + catgirl + 空自定义台词', () => {
+    const s = getSettings();
+    expect(s.cheerEnabled).toBe(true);
+    expect(s.cheerStyle).toBe('catgirl');
+    expect(s.cheerCustom).toEqual({ combo: '', record: '', stumble: '', streak: '' });
+  });
+
+  it('保存后能完整读回，仅明确 false 才关闭，脏值兜底', () => {
+    saveSettings({
+      ...getSettings(),
+      cheerEnabled: false,
+      cheerStyle: 'coach',
+      cheerCustom: { combo: '冲啊', record: '新高', stumble: '稳住', streak: '坚持' }
+    });
+    const saved = getSettings();
+    expect(saved.cheerEnabled).toBe(false);
+    expect(saved.cheerStyle).toBe('coach');
+    expect(saved.cheerCustom).toEqual({ combo: '冲啊', record: '新高', stumble: '稳住', streak: '坚持' });
+
+    bucket.set('ky_v1_settings', {
+      cheerEnabled: 'off',
+      cheerStyle: 'invalid',
+      cheerCustom: { combo: 'ok', record: 42 }
+    });
+    const dirty = getSettings();
+    expect(dirty.cheerEnabled).toBe(true);
+    expect(dirty.cheerStyle).toBe('catgirl');
+    expect(dirty.cheerCustom).toEqual({ combo: 'ok', record: '', stumble: '', streak: '' });
+  });
+
+  it('导入导出备份正确往返保留应援配置，老备份缺失时沿用本机', () => {
+    saveSettings({
+      ...getSettings(),
+      cheerEnabled: false,
+      cheerStyle: 'custom',
+      cheerCustom: { combo: '线1\n线2', record: '破啦', stumble: '没事', streak: '第{streak}天' }
+    });
+    const exported = exportBackup();
+    bucket.clear();
+    importBackup(exported);
+    const restored = getSettings();
+    expect(restored.cheerEnabled).toBe(false);
+    expect(restored.cheerStyle).toBe('custom');
+    expect(restored.cheerCustom).toEqual({
+      combo: '线1\n线2',
+      record: '破啦',
+      stumble: '没事',
+      streak: '第{streak}天'
+    });
+
+    const legacy = JSON.parse(exported);
+    delete legacy.data.settings.cheerEnabled;
+    delete legacy.data.settings.cheerStyle;
+    delete legacy.data.settings.cheerCustom;
+    importBackup(JSON.stringify(legacy));
+    const afterLegacy = getSettings();
+    expect(afterLegacy.cheerEnabled).toBe(false);
+    expect(afterLegacy.cheerStyle).toBe('custom');
+    expect(afterLegacy.cheerCustom.combo).toBe('线1\n线2');
+  });
+});

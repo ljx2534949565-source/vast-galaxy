@@ -4,14 +4,22 @@ import type { WordItem } from '@/utils/quiz';
 import { localDateKey, type DailyStudyLog } from '@/utils/heatmap';
 import { addLocalDays, createCard, isDue, reviewByGrade, type Grade, type Sm2Card } from '@/utils/sm2';
 import { buildBoard, scopeKey, type ScopeCell, type ScopeMode } from '@/utils/scopes';
-import { wordById } from '@/utils/wordLookup';
+import { getWordById, wordById } from '@/utils/wordLookup';
 import { getWantedWords } from '@/utils/wrongStats';
 import {
+  confusablePairKey,
+  isVisualTwin,
+  recordConfusablePair,
+  type ConfusablePairRecord
+} from '@/utils/confusables';
+import {
+  getConfusables,
   getDailyLog,
   getLessonTimes,
   getMistakes,
   getProgress,
   getWrongCounts,
+  saveConfusables,
   saveDailyLog,
   saveLessonTimes,
   saveMistakes,
@@ -33,6 +41,8 @@ export const useProgressStore = defineStore('progress', {
     wrongCounts: {} as Record<string, number>,
     /** 按本地 YYYY-MM-DD 聚合的每日学习日志 */
     dailyLog: {} as Record<string, DailyStudyLog>,
+    /** 易混词对账本（无向唯一 key `${minId}:${maxId}`） */
+    confusables: [] as ConfusablePairRecord[],
     /** 每个背诵块的历史最快平均用时（秒/题），key 是 lesson:1 / unit:3 / chunk:2 / epic:1 / astra:1 */
     scopeTimes: {} as Record<string, LessonTimeRecord>,
     /**
@@ -94,6 +104,21 @@ export const useProgressStore = defineStore('progress', {
     },
     nemesisPool(): WordItem[] {
       return this.wantedWords(30);
+    },
+    confusablePairs(): ConfusablePairRecord[] {
+      return [...this.confusables].sort(
+        (a, b) => (b.count - a.count) || (b.lastConfusedAt - a.lastConfusedAt)
+      );
+    },
+    confusableWords(): Array<ConfusablePairRecord & { wordA: WordItem; wordB: WordItem }> {
+      const result: Array<ConfusablePairRecord & { wordA: WordItem; wordB: WordItem }> = [];
+      for (const pair of this.confusablePairs) {
+        const wordA = wordById.get(pair.wordIdA);
+        const wordB = wordById.get(pair.wordIdB);
+        if (!wordA || !wordB) continue;
+        result.push({ ...pair, wordA, wordB });
+      }
+      return result;
     }
   },
   actions: {
@@ -108,6 +133,7 @@ export const useProgressStore = defineStore('progress', {
           ? seedWrongCountsFromLegacy(this.progress, this.mistakes)
           : {});
       this.dailyLog = getDailyLog();
+      this.confusables = getConfusables();
       this.loaded = true;
     },
     reload() {
@@ -145,20 +171,44 @@ export const useProgressStore = defineStore('progress', {
       this.mistakes = this.mistakes.filter((item) => item.wordId !== wordId);
       saveMistakes(this.mistakes);
     },
-    recordDailyAnswer(payload: { correct: boolean; isNemesisCleared?: boolean; date?: Date | number }) {
+    recordDailyAnswer(payload: {
+      correct: boolean;
+      isNemesisCleared?: boolean;
+      combo?: number;
+      wordId?: number;
+      date?: Date | number;
+    }) {
       const key = localDateKey(payload.date);
       const prev = this.dailyLog[key] || { studied: 0, correct: 0, wrong: 0, nemesisCleared: 0 };
+      const studied = prev.studied + 1;
       const next: DailyStudyLog = {
-        studied: prev.studied + 1,
+        studied,
         correct: prev.correct + (payload.correct ? 1 : 0),
         wrong: prev.wrong + (payload.correct ? 0 : 1),
         nemesisCleared: prev.nemesisCleared + (payload.correct && payload.isNemesisCleared ? 1 : 0)
       };
+      const prevMaxCombo = prev.maxCombo || 0;
+      const candidateCombo = typeof payload.combo === 'number' && Number.isFinite(payload.combo) && payload.combo > 0
+        ? Math.floor(payload.combo)
+        : 0;
+      const maxCombo = Math.min(Math.max(prevMaxCombo, candidateCombo), next.correct);
+      if (maxCombo > 0) next.maxCombo = maxCombo;
+
+      const hasPrevWrongWords = !!prev.wrongWords && Object.keys(prev.wrongWords).length > 0;
+      if (!payload.correct && typeof payload.wordId === 'number' && Number.isInteger(payload.wordId) && payload.wordId >= 1) {
+        const wrongWords = { ...(prev.wrongWords || {}) };
+        const wk = String(payload.wordId);
+        wrongWords[wk] = (wrongWords[wk] || 0) + 1;
+        next.wrongWords = wrongWords;
+      } else if (hasPrevWrongWords) {
+        next.wrongWords = { ...prev.wrongWords };
+      }
+
       this.dailyLog = { ...this.dailyLog, [key]: next };
       saveDailyLog(this.dailyLog);
     },
     /** 答对后又点「我蒙的」：把当天该题从 correct 改判为 wrong，不重复累加 studied。 */
-    adjustDailyGuess(payload: { wasNemesisCleared?: boolean; date?: Date | number } = {}) {
+    adjustDailyGuess(payload: { wasNemesisCleared?: boolean; wordId?: number; date?: Date | number } = {}) {
       const key = localDateKey(payload.date);
       const prev = this.dailyLog[key] || { studied: 0, correct: 0, wrong: 0, nemesisCleared: 0 };
       const correct = Math.max(0, prev.correct - 1);
@@ -168,8 +218,41 @@ export const useProgressStore = defineStore('progress', {
         wrong: Math.min(prev.wrong + 1, Math.max(0, prev.studied - correct)),
         nemesisCleared: Math.max(0, prev.nemesisCleared - (payload.wasNemesisCleared ? 1 : 0))
       };
+      const maxCombo = Math.min(prev.maxCombo || 0, next.correct);
+      if (maxCombo > 0) {
+        next.maxCombo = maxCombo;
+      }
+      const hasPrevWrongWords = !!prev.wrongWords && Object.keys(prev.wrongWords).length > 0;
+      if (typeof payload.wordId === 'number' && Number.isInteger(payload.wordId) && payload.wordId >= 1) {
+        const wrongWords = { ...(prev.wrongWords || {}) };
+        const wk = String(payload.wordId);
+        wrongWords[wk] = (wrongWords[wk] || 0) + 1;
+        next.wrongWords = wrongWords;
+      } else if (hasPrevWrongWords) {
+        next.wrongWords = { ...prev.wrongWords };
+      }
       this.dailyLog = { ...this.dailyLog, [key]: next };
       saveDailyLog(this.dailyLog);
+    },
+    recordConfusion(targetWordId: number, pickedWordId: number): ConfusablePairRecord | null {
+      if (
+        !Number.isInteger(targetWordId) || targetWordId < 1 ||
+        !Number.isInteger(pickedWordId) || pickedWordId < 1 ||
+        targetWordId === pickedWordId
+      ) {
+        return null;
+      }
+      const wordA = getWordById(targetWordId);
+      const wordB = getWordById(pickedWordId);
+      const visualTwin = wordA && wordB ? isVisualTwin(wordA.word, wordB.word) : false;
+      this.confusables = recordConfusablePair(this.confusables, targetWordId, pickedWordId, visualTwin);
+      saveConfusables(this.confusables);
+      const key = confusablePairKey(targetWordId, pickedWordId);
+      return this.confusables.find((item) => item.key === key) || null;
+    },
+    removeConfusablePair(key: string) {
+      this.confusables = this.confusables.filter((item) => item.key !== key);
+      saveConfusables(this.confusables);
     },
     guessWord(wordId: number): Sm2Card {
       const key = String(wordId);

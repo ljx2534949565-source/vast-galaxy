@@ -38,7 +38,13 @@
       </view>
 
       <view class="home-block home-block-today">
-      <view class="section-title">今日学习</view>
+      <view class="section-head">
+        <view class="section-title">今日学习</view>
+        <button class="report-pill" aria-label="查看今日战报" @click="openReport">
+          <AppIcon name="sparkles" :size="15" />
+          <text class="report-pill-text">今日战报</text>
+        </button>
+      </view>
       <view class="entry-list">
         <button v-for="entry in entries" :key="entry.key" class="entry glass-card fade-up" @click="openEntry(entry.key)">
           <view class="entry-icon" :class="entry.key"><AppIcon :name="entry.icon" :size="26" /></view>
@@ -152,19 +158,27 @@
         <button v-else class="primary-button" :disabled="!backupText.trim()" @click="confirmImport">确认导入</button>
       </view>
     </view>
+    <DailyReportModal :open="showReport" :report="dailyReport" :days-left="daysLeft" @close="showReport = false" />
+    <CheerBanner :message="cheerMessage" />
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { onShow } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
 import StudyHeatmap from '@/components/StudyHeatmap.vue';
+import DailyReportModal from '@/components/DailyReportModal.vue';
+import CheerBanner from '@/components/CheerBanner.vue';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
 import { useLabStore } from '@/stores/lab';
 import { downloadBackup, importBackup } from '@/utils/storage';
 import { ASTRA_ROUND, CHUNK_SIZE, EPIC_UNITS, SCOPE_MODES, bestOf, doneCount, scopesOf, type ScopeMode } from '@/utils/scopes';
+import { buildDailyReport, computeStreak } from '@/utils/heatmap';
+import { getWordById } from '@/utils/wordLookup';
+import { pickCheerMessage, type CheerMessage } from '@/utils/cheer';
+import { playTapFeedback } from '@/utils/feedback';
 import { APP_VERSION } from '@/config/app';
 
 const store = useProgressStore();
@@ -173,10 +187,13 @@ const lab = useLabStore();
 lab.init();
 const version = APP_VERSION;
 const showBackup = ref(false);
+const showReport = ref(false);
+const cheerMessage = ref<CheerMessage | null>(null);
 const backupMode = ref<'export' | 'import'>('export');
 const backupText = ref('');
 /** 同一个卡片上切换背诵粒度，每个粒度的成绩各存各的 */
 const MODE_KEY = 'ky_v1_scope_mode';
+const CHEER_STREAK_DAY_KEY = 'ky_v1_cheer_streak_day';
 const mode = ref<ScopeMode>(readMode());
 function readMode(): ScopeMode {
   try {
@@ -290,10 +307,45 @@ const daysLeft = computed(() => {
   return Math.round((target.getTime() - today.getTime()) / 86400000);
 });
 
+const dailyReport = computed(() => buildDailyReport(store.dailyLog, todayKey.value, getWordById));
+
+function maybeShowStreakCheer() {
+  if (!settings.cheerEnabled) return;
+  const streak = computeStreak(store.dailyLog, todayKey.value).currentStreak;
+  if (streak < 3) return;
+  try {
+    if (String(uni.getStorageSync(CHEER_STREAK_DAY_KEY) || '') === todayKey.value) return;
+  } catch {
+    return;
+  }
+  const msg = pickCheerMessage(
+    { kind: 'streak', streak },
+    {
+      cheerEnabled: settings.cheerEnabled,
+      cheerStyle: settings.cheerStyle,
+      cheerCustom: settings.cheerCustom
+    }
+  );
+  if (!msg) return;
+  cheerMessage.value = msg;
+  try {
+    uni.setStorageSync(CHEER_STREAK_DAY_KEY, todayKey.value);
+  } catch {
+    // 写入失败不影响本次展示
+  }
+}
+
+onMounted(() => {
+  todayKey.value = dayKey(new Date());
+  if (!store.loaded) store.init();
+  maybeShowStreakCheer();
+});
+
 onShow(() => {
   todayKey.value = dayKey(new Date());
   if (!store.loaded) store.init();
   else store.reload();
+  maybeShowStreakCheer();
 });
 
 const statCards = computed(() => [
@@ -311,6 +363,10 @@ const entries = computed(() => [
   { key: 'quiz', title: '快速测验', description: '10 / 20 / 30 题自由挑战', icon: 'quiz' }
 ]);
 
+function openReport() {
+  void playTapFeedback();
+  showReport.value = true;
+}
 function openSettings() {
   uni.navigateTo({ url: '/pages/settings/settings' });
 }
@@ -383,6 +439,28 @@ function confirmImport() {
 .stat-value { font-size: 37rpx; font-weight: 700; }
 .stat-label { margin-top: 8rpx; color: var(--text-secondary); font-size: 20rpx; white-space: nowrap; }
 .stat-dot { width: 8rpx; height: 8rpx; margin: 14rpx auto 0; border-radius: 50%; }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; margin: 38rpx 0 20rpx; }
+.section-head .section-title { margin: 0; }
+.report-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+  margin: 0;
+  padding: 10rpx 20rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.34);
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.16), rgba(var(--accent-2-rgb), 0.12));
+  color: var(--accent-ink);
+  font-size: 22rpx;
+  font-weight: 720;
+  line-height: 1.25;
+  box-shadow: 0 6rpx 16rpx -8rpx var(--glow), inset 0 1rpx 0 var(--glass-sheen);
+  transition: transform 120ms ease;
+}
+.report-pill::after { border: 0; }
+.report-pill:active { transform: scale(.95); }
+.report-pill-text { line-height: 1.25; }
 .entry-list { display: flex; flex-direction: column; gap: 18rpx; }
 .entry { width: 100%; min-height: 128rpx; display: flex; align-items: center; padding: 22rpx 26rpx; text-align: left; transition: transform 120ms ease; }
 .entry:active { transform: scale(.98); }
@@ -677,6 +755,8 @@ html.is-wide .home-block-heatmap :deep(.hm-weeks) {
 html.is-wide .entry-list { gap: 16rpx; }
 html.is-wide .entry { min-height: 118rpx; }
 html.is-wide .section-title { margin-top: 26rpx; }
+html.is-wide .section-head { margin-top: 26rpx; }
+html.is-wide .section-head .section-title { margin-top: 0; }
 /* 40 格在平板上不该固定 5 列：宽度够就自动多排几列，格子不会被拉成条 */
 html.is-wide .grid-lesson,
 html.is-wide .grid-unit { grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); }
@@ -708,6 +788,8 @@ html.is-tablet.is-landscape .progress-track { margin-top: 12rpx; }
 html.is-tablet.is-landscape .countdown { padding-top: 20rpx; padding-bottom: 20rpx; }
 html.is-tablet.is-landscape .stat-card { padding: 18rpx 10rpx; }
 html.is-tablet.is-landscape .section-title { margin-top: 22rpx; }
+html.is-tablet.is-landscape .section-head { margin-top: 22rpx; }
+html.is-tablet.is-landscape .section-head .section-title { margin-top: 0; }
 html.is-tablet.is-landscape .entry { min-height: 104rpx; }
 /* 横屏时右栏够宽，进度格再密一点，40 格尽量一屏看完 */
 html.is-tablet.is-landscape .board-grid { gap: 10rpx; margin-top: 18rpx; }

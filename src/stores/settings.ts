@@ -32,6 +32,13 @@ import {
 } from '@/utils/accentTheme';
 import { setHapticEnabled, setSoundEnabled, setSoundChoice } from '@/utils/feedback';
 import { DEFAULT_DIRECTION, flipDirection, type DirectionMode } from '@/utils/direction';
+import {
+  DEFAULT_CHEER_CUSTOM,
+  normalizeCheerCustom,
+  normalizeCheerStyle,
+  type CheerCustomLines,
+  type CheerStyle
+} from '@/utils/cheer';
 
 function systemTheme(): 'light' | 'dark' {
   // #ifdef H5
@@ -180,6 +187,12 @@ export const useSettingsStore = defineStore('settings', {
     wrongSound: 'muted_double' as string,
     /** 背诵方向：en2zh / zh2en / random（学习页与测验页的三档拨杆） */
     direction: DEFAULT_DIRECTION as DirectionMode,
+    /** 学习应援浮层开关（默认开） */
+    cheerEnabled: true,
+    /** 学习应援风格 */
+    cheerStyle: 'catgirl' as CheerStyle,
+    /** 自定义应援台词 */
+    cheerCustom: { ...DEFAULT_CHEER_CUSTOM } as CheerCustomLines,
     /** 实验性功能总开关：控制底部功能栏与设置里的实验选项是否出现 */
     experimental: false
   }),
@@ -201,6 +214,9 @@ export const useSettingsStore = defineStore('settings', {
       this.correctSound = saved.correctSound;
       this.wrongSound = saved.wrongSound;
       this.direction = saved.direction;
+      this.cheerEnabled = saved.cheerEnabled;
+      this.cheerStyle = saved.cheerStyle;
+      this.cheerCustom = { ...saved.cheerCustom };
       this.experimental = saved.experimental === true;
       setHapticEnabled(this.haptic);
       setSoundEnabled(this.sound);
@@ -236,6 +252,9 @@ export const useSettingsStore = defineStore('settings', {
         correctSound: this.correctSound,
         wrongSound: this.wrongSound,
         direction: this.direction,
+        cheerEnabled: this.cheerEnabled,
+        cheerStyle: this.cheerStyle,
+        cheerCustom: { ...this.cheerCustom },
         experimental: this.experimental
       });
     },
@@ -533,6 +552,18 @@ export const useSettingsStore = defineStore('settings', {
       this.direction = direction;
       this.persist();
     },
+    setCheerEnabled(on: boolean) {
+      this.cheerEnabled = on === true;
+      this.persist();
+    },
+    setCheerStyle(style: CheerStyle) {
+      this.cheerStyle = normalizeCheerStyle(style);
+      this.persist();
+    },
+    setCheerCustom(custom: CheerCustomLines) {
+      this.cheerCustom = normalizeCheerCustom(custom);
+      this.persist();
+    },
     /** 实验性功能：关掉时不做任何清理，AI 配置与曲库原样留着，下次打开还在 */
     setExperimental(on: boolean) {
       this.experimental = on === true;
@@ -557,6 +588,9 @@ export const useSettingsStore = defineStore('settings', {
       this.correctSound = saved.correctSound;
       this.wrongSound = saved.wrongSound;
       this.direction = saved.direction;
+      this.cheerEnabled = saved.cheerEnabled;
+      this.cheerStyle = saved.cheerStyle;
+      this.cheerCustom = { ...saved.cheerCustom };
       this.experimental = saved.experimental === true;
       setHapticEnabled(this.haptic);
       setSoundEnabled(this.sound);

@@ -1,8 +1,31 @@
+import type { WordItem } from './quiz';
+
 export interface DailyStudyLog {
   studied: number;
   correct: number;
   wrong: number;
   nemesisCleared: number;
+  maxCombo?: number;
+  wrongWords?: Record<string, number>;
+}
+
+export interface DailyReportWorstWord {
+  word: WordItem;
+  wrongCount: number;
+}
+
+export interface DailyReport {
+  date: string;
+  dateLabel: string;
+  studied: number;
+  correct: number;
+  wrong: number;
+  accuracy: number | null;
+  maxCombo: number;
+  nemesisCleared: number;
+  currentStreak: number;
+  worstWords: DailyReportWorstWord[];
+  summary: string;
 }
 
 export type HeatmapLevel = 0 | 1 | 2 | 3 | 4;
@@ -263,4 +286,102 @@ export function computeStreak(
       prevAvg
     }
   };
+}
+
+function buildDailySummary(report: Omit<DailyReport, 'summary'>): string {
+  if (report.studied <= 0) {
+    return '今天还没有开背，哪怕先过 10 个词，也能把节奏接起来。';
+  }
+  const acc = report.accuracy ?? 0;
+  if (report.nemesisCleared > 0 && acc >= 85) {
+    return `状态拉满！正确率 ${acc}%，还亲手斩杀了 ${report.nemesisCleared} 个宿敌词。`;
+  }
+  if (report.maxCombo >= 10) {
+    return `手感火热，最高连对 ${report.maxCombo} 题，继续保持考场专注力！`;
+  }
+  if (acc >= 90) {
+    return `稳得惊人！今日正确率高达 ${acc}%，基础越打越牢。`;
+  }
+  if (acc >= 75) {
+    return `稳扎稳打完成了 ${report.studied} 词，明天把今日错词再过一遍更扎实。`;
+  }
+  return `今天成功排雷 ${report.wrong} 个薄弱词，现在暴露的问题都是考场白捡的分。`;
+}
+
+/**
+ * 构建指定日期的每日战报数据，用于弹窗卡片展示与文本分享。
+ */
+export function buildDailyReport(
+  log: Record<string, DailyStudyLog>,
+  todayKey: string,
+  lookup?: (id: number) => WordItem | undefined
+): DailyReport {
+  const parsedDate = parseDateKey(todayKey);
+  const dateLabel = parsedDate
+    ? `${parsedDate.getMonth() + 1}月${parsedDate.getDate()}日`
+    : todayKey;
+
+  const raw = log[todayKey];
+  const studied = toNonNegInt(raw?.studied);
+  const correct = Math.min(toNonNegInt(raw?.correct), studied);
+  const wrong = Math.min(toNonNegInt(raw?.wrong), Math.max(0, studied - correct));
+  const nemesisCleared = Math.min(toNonNegInt(raw?.nemesisCleared), correct);
+  const maxCombo = Math.min(toNonNegInt(raw?.maxCombo), correct);
+  const accuracy = studied > 0 ? Math.round((correct / studied) * 100) : null;
+  const currentStreak = computeStreak(log, todayKey).currentStreak;
+
+  const worstWords: DailyReportWorstWord[] = [];
+  if (lookup && raw?.wrongWords && typeof raw.wrongWords === 'object' && !Array.isArray(raw.wrongWords)) {
+    for (const [idKey, countRaw] of Object.entries(raw.wrongWords)) {
+      if (!/^[1-9]\d*$/.test(idKey)) continue;
+      if (typeof countRaw !== 'number' || !Number.isInteger(countRaw) || countRaw <= 0) continue;
+      const word = lookup(Number(idKey));
+      if (!word) continue;
+      worstWords.push({ word, wrongCount: countRaw });
+    }
+    worstWords.sort((a, b) => (b.wrongCount - a.wrongCount) || (a.word.id - b.word.id));
+  }
+  const topWorst = worstWords.slice(0, 3);
+
+  const partial: Omit<DailyReport, 'summary'> = {
+    date: todayKey,
+    dateLabel,
+    studied,
+    correct,
+    wrong,
+    accuracy,
+    maxCombo,
+    nemesisCleared,
+    currentStreak,
+    worstWords: topWorst
+  };
+
+  return {
+    ...partial,
+    summary: buildDailySummary(partial)
+  };
+}
+
+/**
+ * 将每日战报格式化为便于复制/打卡分享的纯文本。
+ */
+export function formatDailyReportText(report: DailyReport, daysLeft: number): string {
+  const safeDays = Number.isFinite(daysLeft) ? Math.max(0, Math.floor(daysLeft)) : 0;
+  const accText = report.accuracy === null ? '--' : `${report.accuracy}%`;
+  const lines: string[] = [
+    `【考研背单词战报 · ${report.dateLabel}】`,
+    `距考研还有 ${safeDays} 天 | 连续打卡 ${report.currentStreak} 天`,
+    `今日刷词：${report.studied}（对 ${report.correct} / 错 ${report.wrong}，正确率 ${accText}）`,
+    `最高连对：${report.maxCombo} | 斩杀宿敌：${report.nemesisCleared}`
+  ];
+
+  if (report.worstWords.length > 0) {
+    lines.push('今日最坑词：');
+    for (const item of report.worstWords) {
+      lines.push(`- ${item.word.word}（错 ${item.wrongCount} 次）${item.word.meaning}`);
+    }
+  }
+
+  lines.push(report.summary);
+  return lines.join('\n');
 }

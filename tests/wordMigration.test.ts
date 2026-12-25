@@ -391,4 +391,44 @@ describe('migrateSchema 幂等性 / importBackup 版本区分 / 越界 chunk 清
     // 越界 chunk:6 仍被清洗
     expect(Object.keys(storage.getLessonTimes())).toEqual(['chunk:5']);
   });
+
+  it('migrateConfusablesV1ToV2 丢弃合并到同词的 pair、合并同 key 并随 v1 备份自动迁移', async () => {
+    const storage = await loadStorageWithTestMocks();
+    // 测试映射表：1 -> 10, 2 -> 10, 5 -> 3, 10 -> 99
+    const migrated = storage.migrateConfusablesV1ToV2(
+      [
+        // 1 与 2 都映射到 10 -> 自动丢弃
+        { key: '1:2', wordIdA: 1, wordIdB: 2, count: 4, lastConfusedAt: 9000, visualTwin: true },
+        // (1, 5) -> (3, 10) 与 (2, 5) -> (3, 10) 合并
+        { key: '1:5', wordIdA: 1, wordIdB: 5, count: 2, lastConfusedAt: 1000, visualTwin: false },
+        { key: '2:5', wordIdA: 2, wordIdB: 5, count: 3, lastConfusedAt: 5000, visualTwin: true },
+        // 脏 ID 丢弃
+        { key: '1:9999', wordIdA: 1, wordIdB: 9999, count: 5, lastConfusedAt: 3000, visualTwin: true }
+      ],
+      (oldId) => ({ 1: 10, 2: 10, 5: 3 }[oldId] ?? null)
+    );
+    expect(migrated).toEqual([
+      { key: '3:10', wordIdA: 3, wordIdB: 10, count: 5, lastConfusedAt: 5000, visualTwin: true }
+    ]);
+
+    const v1Backup = JSON.stringify({
+      app: 'kaoyan-memory',
+      schemaVersion: 1,
+      exportedAt: '2026-02-01T00:00:00.000Z',
+      data: {
+        progress: {},
+        mistakes: [],
+        confusables: [
+          { key: '1:2', wordIdA: 1, wordIdB: 2, count: 2, lastConfusedAt: 100, visualTwin: true },
+          { key: '1:5', wordIdA: 1, wordIdB: 5, count: 1, lastConfusedAt: 200, visualTwin: false },
+          { key: '2:5', wordIdA: 2, wordIdB: 5, count: 4, lastConfusedAt: 600, visualTwin: true }
+        ],
+        settings: {}
+      }
+    });
+    storage.importBackup(v1Backup);
+    expect(storage.getConfusables()).toEqual([
+      { key: '3:10', wordIdA: 3, wordIdB: 10, count: 5, lastConfusedAt: 600, visualTwin: true }
+    ]);
+  });
 });
