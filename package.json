@@ -11,6 +11,7 @@
     "test:watch": "vitest",
     "cap:sync": "npm run build:h5 && cap sync android",
     "build:apk": "npm run cap:sync && cd android && ./gradlew assembleDebug --no-daemon",
+    "build:release": "npm run cap:sync && cd android && ./gradlew assembleRelease --no-daemon",
     "words:check": "node scripts/expandWords.mjs --check"
   },
   "dependencies": {

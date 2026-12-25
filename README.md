@@ -50,7 +50,7 @@ npm run build:h5     # 构建 H5 产物，输出到 dist/build/h5
 
 想打出安卓 APK，见 [构建说明](./BUILD.md)。
 
-也可以直接点 GitHub 页面上的 **Actions → Build Android APK → Run workflow**，构建完成后在 Artifacts 里下载 `app-debug`，解压得到 `app-debug.apk`。
+也可以直接点 GitHub 页面上的 **Actions → Build Android APK → Run workflow**，构建完成后在 Artifacts 里下载 `app-release`，解压得到签名过的 `app-release.apk`（首次使用需按 [构建说明](./BUILD.md) 配置签名 Secrets）。
 
 ## ❓ 常见问题
 
