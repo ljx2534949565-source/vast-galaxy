@@ -46,4 +46,9 @@ applyVersion('src/config/app.ts', [
   [/APP_BUILD = '[^']+'/, `APP_BUILD = '${buildDate}'`]
 ]);
 
+applyVersion('README.md', [
+  [/badge\/version-\d+\.\d+\.\d+-blue/, `badge/version-${version}-blue`],
+  [/- 版本：\d+\.\d+\.\d+（versionCode \d+）/, `- 版本：${version}（versionCode ${versionCode}）`]
+]);
+
 console.log(`版本已统一为 ${version}（versionCode ${versionCode}）`);
