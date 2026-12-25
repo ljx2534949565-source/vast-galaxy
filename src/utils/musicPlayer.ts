@@ -8,6 +8,7 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { MusicTrack } from '@/utils/music';
 import { playModeFromCode, PLAY_MODE_CODE, type PlayMode } from '@/utils/playMode';
+import { resolveMoodSwitch, type BgmMood } from '@/utils/bgmMood';
 
 export type { PlayMode } from '@/utils/playMode';
 
@@ -88,6 +89,10 @@ let h5Mode: PlayMode = 'order';
 let h5State: PlayerState = { ...emptyPlayerState };
 /** H5 也保留当前列表，让悬浮球双击下一曲在调试端走完整条真实交互链。 */
 let h5Tracks: MusicTrack[] = [];
+/** 最近一次成功提交播放的曲目列表，供按 index 反查当前 trackId */
+let lastPlayedTracks: MusicTrack[] = [];
+/** H5 音量比例（0..1），新建 <audio> 时沿用 */
+let h5Volume = 1;
 const h5StateListeners = new Set<(state: PlayerState) => void>();
 
 function updateH5State(next: PlayerState): PlayerState {
@@ -128,6 +133,7 @@ function ensureH5Audio(): HTMLAudioElement {
   if (h5Audio) return h5Audio;
   const audio = new Audio();
   audio.preload = 'auto';
+  audio.volume = h5Volume;
   h5Audio = audio;
   for (const event of ['timeupdate', 'loadedmetadata', 'durationchange', 'play', 'pause', 'ended']) {
     audio.addEventListener(event, syncH5Progress);
@@ -196,11 +202,14 @@ export function readH5AudioLevel(): AudioLevelSample {
 /** 开始播放一组曲目，从 startIndex 起 */
 export async function playTracks(tracks: MusicTrack[], startIndex: number): Promise<PlayerState> {
   if (nativePlayerAvailable()) {
-    const payload = tracks
-      .filter((track): track is MusicTrack & { uri: string } => typeof track.uri === 'string' && track.uri.length > 0)
+    const playableTracks = tracks
+      .filter((track): track is MusicTrack & { uri: string } => typeof track.uri === 'string' && track.uri.length > 0);
+    const payload = playableTracks
       .map((track) => ({ uri: track.uri, name: track.name, duration: track.duration || 0 }));
     if (!payload.length) throw new Error('这些曲目没有可读取的文件位置，请重新扫描');
-    return normalizeState(await MusicPlayer.play({ tracks: payload, startIndex }));
+    const nextState = normalizeState(await MusicPlayer.play({ tracks: payload, startIndex }));
+    lastPlayedTracks = [...playableTracks];
+    return nextState;
   }
   // H5 兜底：播放选中的一首，同时记住列表供上一曲 / 下一曲使用
   const target = tracks[startIndex];
@@ -211,6 +220,7 @@ export async function playTracks(tracks: MusicTrack[], startIndex: number): Prom
   audio.src = target.uri;
   setupH5Analyser();
   await audio.play();
+  lastPlayedTracks = [...tracks];
   return updateH5State({
     playing: true,
     index: startIndex,
@@ -281,6 +291,7 @@ export async function getPlayerState(): Promise<PlayerState> {
 export async function stopPlayback(): Promise<void> {
   if (nativePlayerAvailable()) {
     await MusicPlayer.stop();
+    lastPlayedTracks = [];
     return;
   }
   if (h5Audio) {
@@ -289,7 +300,81 @@ export async function stopPlayback(): Promise<void> {
   }
   currentIndex = -1;
   h5Tracks = [];
+  lastPlayedTracks = [];
   updateH5State({ ...emptyPlayerState });
+}
+
+/** 从播放状态与当前曲库反查正在播放的曲目 ID（优先最近播放列表下标，其次标题兜底）。 */
+export function currentTrackIdOf(state: PlayerState, availableTracks: MusicTrack[]): string | null {
+  if (state.index >= 0 && state.index < lastPlayedTracks.length) {
+    const candidate = lastPlayedTracks[state.index];
+    if (candidate && (!state.title || candidate.name === state.title)) {
+      return candidate.id;
+    }
+  }
+  if (state.title) {
+    const hit = availableTracks.find((track) => track.name === state.title);
+    if (hit) return hit.id;
+  }
+  return null;
+}
+
+/** 临时调节播放音量比例（0..1），异常静默不打断主流程。 */
+export async function setDuckVolume(ratio: number): Promise<void> {
+  const volume = Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 1;
+  h5Volume = volume;
+  if (nativePlayerAvailable()) {
+    try {
+      await MusicPlayer.setVolume({ volume });
+    } catch {
+      // 原生调节失败不影响背词或播音
+    }
+    return;
+  }
+  if (h5Audio) {
+    try {
+      h5Audio.volume = volume;
+    } catch {
+      // 忽略浏览器限制
+    }
+  }
+}
+
+/** 根据目标学习心情自动切歌；遵守防打扰原则且异常绝不抛错打断刷词。 */
+export async function applyBgmMood(
+  targetMood: BgmMood,
+  options: {
+    enabled: boolean;
+    chillIds: string[];
+    hypeIds: string[];
+    availableTracks: MusicTrack[];
+  }
+): Promise<{ switched: boolean; mood: BgmMood; trackName?: string }> {
+  try {
+    const state = await getPlayerState();
+    const currentTrackId = currentTrackIdOf(state, options.availableTracks);
+    const decision = resolveMoodSwitch({
+      enabled: options.enabled,
+      targetMood,
+      isPlaying: state.playing,
+      currentTrackId,
+      currentTrackTitle: state.title || null,
+      chillIds: options.chillIds,
+      hypeIds: options.hypeIds,
+      availableTracks: options.availableTracks
+    });
+    if (!decision.shouldSwitch || decision.startIndex < 0) {
+      return { switched: false, mood: targetMood };
+    }
+    await playTracks(decision.pool, decision.startIndex);
+    return {
+      switched: true,
+      mood: targetMood,
+      trackName: decision.targetTrack?.name
+    };
+  } catch {
+    return { switched: false, mood: targetMood };
+  }
 }
 
 /** 订阅播放状态；H5 也同步给独立悬浮球，保证预览行为与真机一致。 */

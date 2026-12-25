@@ -528,3 +528,105 @@ describe('学习应援设置（cheerEnabled / cheerStyle / cheerCustom）', () =
     expect(afterLegacy.cheerCustom.combo).toBe('线1\n线2');
   });
 });
+
+describe('BGM 心情自动切换设置与 store 动作', () => {
+  beforeEach(() => {
+    bucket.clear();
+  });
+
+  it('默认值：关闭 + 空曲目池', () => {
+    const s = getSettings();
+    expect(s.bgmAutoSwitch).toBe(false);
+    expect(s.bgmChillIds).toEqual([]);
+    expect(s.bgmHypeIds).toEqual([]);
+  });
+
+  it('保存后读回并对字符串数组去重清洗', () => {
+    bucket.set('ky_v1_settings', {
+      bgmAutoSwitch: 'yes',
+      bgmChillIds: ['c1', ' c1 ', '', 123, 'c2'],
+      bgmHypeIds: ['h1', null, 'h2', 'h1']
+    });
+    const dirty = getSettings();
+    expect(dirty.bgmAutoSwitch).toBe(false);
+    expect(dirty.bgmChillIds).toEqual(['c1', 'c2']);
+    expect(dirty.bgmHypeIds).toEqual(['h1', 'h2']);
+
+    saveSettings({
+      ...dirty,
+      bgmAutoSwitch: true,
+      bgmChillIds: ['c1', 'c2'],
+      bgmHypeIds: ['h1']
+    });
+    const saved = getSettings();
+    expect(saved.bgmAutoSwitch).toBe(true);
+    expect(saved.bgmChillIds).toEqual(['c1', 'c2']);
+    expect(saved.bgmHypeIds).toEqual(['h1']);
+  });
+
+  it('导出与导入备份正确往返保留 bgmAutoSwitch / bgmChillIds / bgmHypeIds', () => {
+    saveSettings({
+      ...getSettings(),
+      bgmAutoSwitch: true,
+      bgmChillIds: ['c1', 'c2'],
+      bgmHypeIds: ['h1']
+    });
+    const exported = exportBackup();
+    bucket.clear();
+    importBackup(exported);
+    const restored = getSettings();
+    expect(restored.bgmAutoSwitch).toBe(true);
+    expect(restored.bgmChillIds).toEqual(['c1', 'c2']);
+    expect(restored.bgmHypeIds).toEqual(['h1']);
+
+    const legacy = JSON.parse(exported);
+    delete legacy.data.settings.bgmAutoSwitch;
+    delete legacy.data.settings.bgmChillIds;
+    delete legacy.data.settings.bgmHypeIds;
+    importBackup(JSON.stringify(legacy));
+    const afterLegacy = getSettings();
+    expect(afterLegacy.bgmAutoSwitch).toBe(true);
+    expect(afterLegacy.bgmChillIds).toEqual(['c1', 'c2']);
+    expect(afterLegacy.bgmHypeIds).toEqual(['h1']);
+  });
+
+  it('toggleTrackMood 支持单选、双选与独立取消及 pruneBgmMoodIds 清理', async () => {
+    const { createPinia, setActivePinia } = await import('pinia');
+    const { useSettingsStore } = await import('@/stores/settings');
+    setActivePinia(createPinia());
+    const store = useSettingsStore();
+
+    store.setBgmAutoSwitch(true);
+    expect(store.bgmAutoSwitch).toBe(true);
+    expect(getSettings().bgmAutoSwitch).toBe(true);
+
+    // 单选舒缓
+    store.toggleTrackMood('t1', 'chill');
+    expect(store.bgmChillIds).toEqual(['t1']);
+    expect(store.bgmHypeIds).toEqual([]);
+
+    // 再点燃曲：支持双选，两池互不清空
+    store.toggleTrackMood('t1', 'hype');
+    expect(store.bgmChillIds).toEqual(['t1']);
+    expect(store.bgmHypeIds).toEqual(['t1']);
+
+    // 独立取消舒缓，燃曲保留
+    store.toggleTrackMood('t1', 'chill');
+    expect(store.bgmChillIds).toEqual([]);
+    expect(store.bgmHypeIds).toEqual(['t1']);
+
+    // 再点燃曲则完全取消
+    store.toggleTrackMood('t1', 'hype');
+    expect(store.bgmChillIds).toEqual([]);
+    expect(store.bgmHypeIds).toEqual([]);
+
+    store.toggleTrackMood('c_keep', 'chill');
+    store.toggleTrackMood('c_drop', 'chill');
+    store.toggleTrackMood('h_drop', 'hype');
+    store.pruneBgmMoodIds(new Set(['c_keep']));
+    expect(store.bgmChillIds).toEqual(['c_keep']);
+    expect(store.bgmHypeIds).toEqual([]);
+    expect(getSettings().bgmChillIds).toEqual(['c_keep']);
+    expect(getSettings().bgmHypeIds).toEqual([]);
+  });
+});

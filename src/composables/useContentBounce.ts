@@ -142,10 +142,10 @@ function keyboardOpen(): boolean {
     && document.documentElement.classList.contains('keyboard-open');
 }
 
-/** 悬浮球、回看浮层与独立可滚弹窗遮罩自己独占整段触摸；全局回弹在捕获阶段也不能抢这趟手势。 */
+/** 悬浮球、回看浮层、独立可滚弹窗遮罩与暗夜屏保自己独占整段触摸；全局回弹在捕获阶段也不能抢这趟手势。 */
 function isMusicOrbTouch(event: TouchEvent): boolean {
   const target = event.target;
-  return target instanceof Element && target.closest('.music-orb, .session-mistake-root, .daily-report-mask') !== null;
+  return target instanceof Element && target.closest('.music-orb, .session-mistake-root, .daily-report-mask, .story-theater-mask, .radio-sleep-shield') !== null;
 }
 
 function buildHosts() {

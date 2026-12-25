@@ -7,16 +7,26 @@
           <view class="top-title">看单词</view>
           <view class="top-subtitle">{{ view === 'scope' ? '先选一课，再逐词查看' : `Lesson ${lesson} · ${pool.length} 词 · 只看不考` }}</view>
         </view>
-        <button
-          v-if="view === 'list'"
-          class="shuffle-button"
-          :class="{ on: shuffled }"
-          :aria-label="shuffled ? '切回按顺序排列' : '随机打乱顺序'"
-          @click="toggleShuffle"
-        >
-          <AppIcon name="shuffle" :size="19" />
-          <text>{{ shuffled ? '随机中' : '乱序' }}</text>
-        </button>
+        <view class="words-top-actions">
+          <button
+            class="radio-link-button"
+            aria-label="打开听词电台磨耳朵"
+            @click="openRadio"
+          >
+            <AppIcon name="music" :size="17" />
+            <text>磨耳朵</text>
+          </button>
+          <button
+            v-if="view === 'list'"
+            class="shuffle-button"
+            :class="{ on: shuffled }"
+            :aria-label="shuffled ? '切回按顺序排列' : '随机打乱顺序'"
+            @click="toggleShuffle"
+          >
+            <AppIcon name="shuffle" :size="19" />
+            <text>{{ shuffled ? '随机中' : '乱序' }}</text>
+          </button>
+        </view>
       </view>
 
       <!-- 从首页进入先选范围；只保留 Lesson 粒度，一次查看一课 -->
@@ -207,17 +217,48 @@ import { onBackPress, onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
 import { getRareMeaning, getRareMeaningWords, hasRareMeaning, type RareMeaningInfo } from '@/data/rareMeanings';
 import wordsData from '@/data/wordsData';
+import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
+import { useSettingsStore } from '@/stores/settings';
 import { useTTS } from '@/composables/useTTS';
+import { applyBgmMood } from '@/utils/musicPlayer';
 import { shuffle, type WordItem } from '@/utils/quiz';
 import { LESSONS_PER_UNIT, UNIT_COUNT } from '@/utils/scopes';
 import { getStubbornBadge, sortByWrongCount, type StubbornBadge } from '@/utils/wrongStats';
 
 const store = useProgressStore();
+const settings = useSettingsStore();
+const lab = useLabStore();
 const { speak, stop } = useTTS();
+let bgmReqSeq = 0;
+let skipNextShowBgm = false;
+function triggerWordsBgm() {
+  const seq = ++bgmReqSeq;
+  lab.init();
+  void applyBgmMood('chill', {
+    enabled: settings.bgmAutoSwitch,
+    chillIds: settings.bgmChillIds,
+    hypeIds: settings.bgmHypeIds,
+    availableTracks: lab.music.tracks
+  }).then((res) => {
+    if (seq !== bgmReqSeq || !res.switched) return;
+    uni.showToast({
+      title: '已切换至舒缓歌单',
+      icon: 'none',
+      duration: 1500
+    });
+  });
+}
 // 直接从 H5 深链进入时，应用启动初始化可能还没执行到这里
 if (!store.loaded) store.init();
-onShow(() => store.reload());
+onShow(() => {
+  store.reload();
+  if (skipNextShowBgm) {
+    skipNextShowBgm = false;
+    return;
+  }
+  triggerWordsBgm();
+});
 
 type SortMode = 'order' | 'shuffle' | 'wrong';
 
@@ -361,6 +402,14 @@ function startRarePractice() {
   uni.navigateTo({ url: '/pages/study/study?mode=rare' });
 }
 
+function openRadio() {
+  if (onlyRare.value) {
+    uni.navigateTo({ url: '/pages/radio/radio?source=rare' });
+    return;
+  }
+  uni.navigateTo({ url: `/pages/radio/radio?source=lesson&lesson=${lesson.value}` });
+}
+
 function goBack() {
   if (view.value === 'list') {
     backToScope();
@@ -377,6 +426,8 @@ onLoad((query) => {
   // 首页不带 lesson 参数，因此一定先出现范围卡；显式深链仍可直接打开指定一课
   view.value = hasLesson ? 'list' : 'scope';
   resetBrowseState();
+  skipNextShowBgm = true;
+  triggerWordsBgm();
 });
 
 onBackPress(() => {
@@ -462,12 +513,31 @@ onUnload(() => stop());
   line-height: 1.35;
 }
 
+/* 顶栏右侧操作区：听词电台 + 乱序 */
+.words-top-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10rpx;
+}
+.radio-link-button {
+  display: flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 6rpx;
+  height: 56rpx; margin: 0; padding: 0 16rpx; border-radius: 18rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), .32); background: rgba(var(--accent-rgb), .12);
+  color: var(--accent-ink); font-size: 21rpx; font-weight: 660; line-height: 56rpx;
+  white-space: nowrap;
+  transition: opacity 150ms ease, transform 120ms ease;
+}
+.radio-link-button::after { border: 0; }
+.radio-link-button:active { transform: scale(.96); }
+
 /* 右上角那颗乱序按钮 */
 .shuffle-button {
   display: flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 6rpx;
-  height: 56rpx; margin: 0; padding: 0 18rpx; border-radius: 18rpx;
+  height: 56rpx; margin: 0; padding: 0 16rpx; border-radius: 18rpx;
   border: 1rpx solid var(--line); background: var(--surface-soft);
   color: var(--text-secondary); font-size: 21rpx; line-height: 56rpx;
+  white-space: nowrap;
   transition: background 180ms ease, color 180ms ease, transform 120ms ease;
 }
 .shuffle-button::after { border: 0; }

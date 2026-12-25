@@ -240,3 +240,14 @@ export function formatModelSize(bytes: number): string {
   const mb = bytes / (1024 * 1024);
   return `${mb.toFixed(0)} MB`;
 }
+
+/**
+ * 全应用共享的本地模型串行互斥锁。
+ * 保证 AI 面板、小剧场等调用方绝不并发冲撞原生 JNI llama.cpp。
+ */
+let localTail: Promise<unknown> = Promise.resolve();
+export function runLocalExclusive<T>(task: () => Promise<T>): Promise<T> {
+  const run = localTail.then(task, task);
+  localTail = run.then(() => undefined, () => undefined);
+  return run;
+}

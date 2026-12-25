@@ -82,6 +82,22 @@
           <text class="rare-entry-cta">去攻坚</text>
         </button>
 
+        <!-- 轻量直达工具条：错题磨耳朵 + 魔性串词小剧场 -->
+        <view class="mistake-tools fade-up" :class="{ 'is-single': !canOpenStoryTheater }">
+          <button class="mistake-tool-btn is-radio" @click="openRadioMistakes">
+            <AppIcon name="music" :size="18" />
+            <text class="mistake-tool-text">错题磨耳朵</text>
+          </button>
+          <button
+            v-if="canOpenStoryTheater"
+            class="mistake-tool-btn is-story"
+            @click="showStoryTheater = true"
+          >
+            <AppIcon name="sparkles" :size="18" />
+            <text class="mistake-tool-text">用错词编小剧场</text>
+          </button>
+        </view>
+
         <view v-if="items.length" class="mistakes-content">
           <view class="practice-card glass-card">
             <view>
@@ -272,6 +288,11 @@
         </view>
       </view>
     </view>
+
+    <StoryTheaterModal
+      :open="showStoryTheater"
+      @close="showStoryTheater = false"
+    />
   </view>
 </template>
 
@@ -279,6 +300,7 @@
 import { computed, ref } from 'vue';
 import { onLoad, onShow } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
+import StoryTheaterModal from '@/components/StoryTheaterModal.vue';
 import { getRareMeaning, getRareMeaningWords, type RareMeaningInfo } from '@/data/rareMeanings';
 import { useProgressStore } from '@/stores/progress';
 import { useTTS } from '@/composables/useTTS';
@@ -312,6 +334,7 @@ onShow(() => store.reload());
 
 const activeTab = ref<'mistakes' | 'confusables'>('mistakes');
 const sortMode = ref<'recent' | 'stubborn'>('recent');
+const showStoryTheater = ref(false);
 const rareCount = getRareMeaningWords().length;
 
 onLoad((query) => {
@@ -322,6 +345,7 @@ onLoad((query) => {
 
 const wantedSummary = computed(() => summarizeWanted(store.wrongCounts));
 const nemesisPoolCount = computed(() => store.nemesisPool.length);
+const canOpenStoryTheater = computed(() => items.value.length > 0 || wantedSummary.value.totalWrongWords > 0);
 
 const items = computed<MistakeEntry[]>(() => {
   const entries: MistakeEntry[] = [];
@@ -368,6 +392,7 @@ function startPractice() { uni.navigateTo({ url: '/pages/study/study?mode=mistak
 function startNemesis() { uni.navigateTo({ url: '/pages/study/study?mode=nemesis' }); }
 function startConfusables() { uni.navigateTo({ url: '/pages/study/study?mode=confusables' }); }
 function startRare() { uni.navigateTo({ url: '/pages/study/study?mode=rare' }); }
+function openRadioMistakes() { uni.navigateTo({ url: '/pages/radio/radio?source=mistakes' }); }
 
 function confirmRemove(wordId: number) {
   uni.showModal({
@@ -535,6 +560,51 @@ function goBack() { uni.navigateBack({ delta: 1, fail: () => uni.reLaunch({ url:
   font-size: 20rpx;
   font-weight: 700;
   line-height: 1.35;
+}
+
+/* 错题磨耳朵 & 魔性串词小剧场工具条 */
+.mistake-tools {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14rpx;
+  margin-bottom: 20rpx;
+}
+.mistake-tools.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+.mistake-tool-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10rpx;
+  height: 76rpx;
+  margin: 0;
+  padding: 0 20rpx;
+  border-radius: 22rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 23rpx;
+  font-weight: 700;
+  line-height: 1.2;
+  transition: transform 120ms ease, opacity 160ms ease;
+}
+.mistake-tool-btn::after { border: 0; }
+.mistake-tool-btn:active { transform: scale(.97); }
+.mistake-tool-btn.is-radio {
+  border-color: rgba(var(--accent-rgb), .32);
+  background: rgba(var(--accent-rgb), .12);
+  color: var(--accent-ink);
+}
+.mistake-tool-btn.is-story {
+  border-color: rgba(139, 92, 246, .34);
+  background: rgba(139, 92, 246, .12);
+  color: #6d28d9;
+}
+.mistake-tool-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .practice-card { padding: 28rpx; }
@@ -915,6 +985,12 @@ html.has-photo.photo-dark .mistakes-page .ghost-button {
   border-color: rgba(245, 189, 86, .36);
   background: rgba(245, 189, 86, .14);
   color: #fcd88f;
+}
+html[data-theme="dark"] .mistakes-page .mistake-tool-btn.is-story,
+html.has-photo.photo-dark .mistakes-page .mistake-tool-btn.is-story {
+  border-color: rgba(167, 139, 250, .40);
+  background: rgba(139, 92, 246, .20);
+  color: #ddd6fe;
 }
 
 html[data-theme="dark"] .mistakes-page .confusable-hero,

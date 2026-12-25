@@ -26,6 +26,34 @@
          常驻同屏。每张卡片自己管状态、自己带「开始对话」按钮，点谁就进谁的对话。 -->
     <view v-if="view === 'models'" class="page-content model-home">
 
+      <!-- ── 魔性串词小剧场 快捷启动卡 ── -->
+      <view
+        class="glass-card ai-story-card fade-up"
+        role="button"
+        tabindex="0"
+        aria-label="打开魔性串词小剧场"
+        @click="openStoryTheater"
+        @keydown.enter.prevent="openStoryTheater"
+        @keydown.space.prevent="openStoryTheater"
+      >
+        <view class="ai-story-icon">
+          <AppIcon name="sparkles" :size="20" />
+        </view>
+        <view class="ai-story-body">
+          <view class="ai-story-head">
+            <text class="ai-story-title">魔性串词小剧场</text>
+            <text class="ai-story-count" :class="{ 'is-zero': storyWrongCount === 0 }">
+              {{ storyWrongCount > 0 ? `可串 ${storyWrongCount} 个错词` : '暂无错词 · 可随机串记' }}
+            </text>
+          </view>
+          <text class="ai-story-desc">把易错词编成上头短剧，点词查义点读</text>
+        </view>
+        <view class="ai-story-cta">
+          <text>开演</text>
+          <AppIcon name="send" :size="14" />
+        </view>
+      </view>
+
       <!-- ── 上：云端模型卡片 ── -->
       <view class="glass-card provider-card cloud-provider fade-up">
         <view class="provider-head">
@@ -235,6 +263,8 @@
 
     <AiSetupDialog v-model="setupOpen" :start="setupStart" @local="onLocal" @saved="onSaved" />
 
+    <StoryTheaterModal :open="showStoryTheater" @close="showStoryTheater = false" />
+
     <ConfirmDialog
       v-if="clearOpen"
       :model-value="true"
@@ -278,6 +308,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import AiSetupDialog from '@/components/AiSetupDialog.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
+import StoryTheaterModal from '@/components/StoryTheaterModal.vue';
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { getWordById } from '@/utils/wordLookup';
@@ -295,9 +326,10 @@ import {
   type ChatTurn
 } from '@/utils/chat';
 import { playTapFeedback } from '@/utils/feedback';
+import { localDateKey } from '@/utils/heatmap';
 import { renderMarkdown } from '@/utils/markdown';
 import { cancelCloudStream, streamChat } from '@/utils/cloudStream';
-import { deleteStoredModel, formatModelSize, generate, generateStream as localGenerateStream, listStoredModels, loadModel, pickModel as pickModelFile, modelStatus, unloadModel, type StoredModel } from '@/utils/localModel';
+import { deleteStoredModel, formatModelSize, generate, generateStream as localGenerateStream, listStoredModels, loadModel, pickModel as pickModelFile, modelStatus, runLocalExclusive, unloadModel, type StoredModel } from '@/utils/localModel';
 
 const lab = useLabStore();
 const progress = useProgressStore();
@@ -322,6 +354,30 @@ const setupOpen = ref(false);
 const setupStart = ref<'plan' | 'key' | 'warn'>('plan');
 const clearOpen = ref(false);
 const unloadOpen = ref(false);
+const showStoryTheater = ref(false);
+
+const storyWrongCount = computed(() => {
+  const ids = new Set<string>();
+  const todayWrong = progress.dailyLog[localDateKey()]?.wrongWords;
+  if (todayWrong && typeof todayWrong === 'object') {
+    for (const [id, count] of Object.entries(todayWrong)) {
+      if (Number(count) > 0 && id) ids.add(String(id));
+    }
+  }
+  for (const item of progress.mistakes) {
+    if (item && item.wordId != null) ids.add(String(item.wordId));
+  }
+  for (const [id, count] of Object.entries(progress.wrongCounts)) {
+    if (Number(count) > 0 && id) ids.add(String(id));
+  }
+  return ids.size;
+});
+
+function openStoryTheater() {
+  void playTapFeedback();
+  stopSpeaking();
+  showStoryTheater.value = true;
+}
 
 /* ── 本地模型：加载 / 开关 / 状态 ── */
 const loadingModel = ref(false);
@@ -771,16 +827,6 @@ async function ask(text: string) {
   void generateFollowUpsFor(lab.chat.length - 1);
 }
 
-/* ── 本地推理串行锁 ──
- * 原生层所有 generate 共用一个单线程 worker，localToken 事件是全局广播的。
- * 同一时刻只能有一个生成任务在跑，否则追问和主回答的增量会串台。 */
-let localGenChain: Promise<unknown> = Promise.resolve();
-function runLocalExclusive<T>(task: () => Promise<T>): Promise<T> {
-  const result = localGenChain.then(task, task);
-  localGenChain = result.catch(() => undefined);
-  return result;
-}
-
 /* ── 追问建议：每轮回答落盘后，后台让当前模型猜两条用户可能接着问的话 ──
  * 不阻塞对话：answer 完成后才发起，失败就静默不显示。
  * followUpSeq 防止用户连续提问时，旧一轮的追问结果覆盖到新一轮气泡上。 */
@@ -1013,6 +1059,7 @@ function onScroll() {
 let removeSystemBack: (() => void) | null = null;
 
 onMounted(() => {
+  if (!progress.loaded) progress.init();
   window.addEventListener('keyboardchange', onKeyboardChange);
   window.addEventListener('scroll', onScroll, { passive: true });
   readScroll();
@@ -1547,5 +1594,104 @@ html.is-wide .suggest { display: grid; grid-template-columns: repeat(2, minmax(0
 html.is-wide .suggest-title { grid-column: 1 / -1; }
 @media (max-width: 360px) {
   .bubble { max-width: 82%; }
+}
+
+/* ── 魔性串词小剧场 快捷启动卡 ── */
+.ai-story-card {
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+  padding: 24rpx 26rpx;
+  cursor: pointer;
+  border-color: rgba(var(--accent-rgb), .28);
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), .12), var(--surface) 64%);
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.ai-story-card:active {
+  transform: scale(.988);
+  opacity: .92;
+}
+.ai-story-icon {
+  flex: none;
+  width: 68rpx;
+  height: 68rpx;
+  border-radius: 20rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+  box-shadow: 0 8rpx 20rpx var(--glow);
+}
+.ai-story-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+.ai-story-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+.ai-story-title {
+  color: var(--text);
+  font-size: 27rpx;
+  font-weight: 780;
+  line-height: 1.3;
+}
+.ai-story-count {
+  padding: 3rpx 12rpx;
+  border-radius: 999rpx;
+  background: rgba(var(--accent-rgb), .16);
+  color: var(--accent-ink);
+  font-size: 18rpx;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.ai-story-count.is-zero {
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+}
+.ai-story-desc {
+  color: var(--text-secondary);
+  font-size: 20rpx;
+  line-height: 1.45;
+}
+.ai-story-cta {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  padding: 12rpx 20rpx;
+  border-radius: 999rpx;
+  background: var(--surface-strong);
+  border: 1rpx solid rgba(var(--accent-rgb), .32);
+  color: var(--accent-ink);
+  font-size: 21rpx;
+  font-weight: 750;
+  line-height: 1.2;
+}
+</style>
+
+<style>
+html[data-theme="dark"] .ai-story-card,
+html.has-photo.photo-dark .ai-story-card {
+  border-color: rgba(var(--accent-rgb), .4);
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), .22), var(--surface) 66%);
+}
+html[data-theme="dark"] .ai-story-cta,
+html.has-photo.photo-dark .ai-story-cta {
+  background: rgba(var(--accent-rgb), .2);
+  border-color: rgba(var(--accent-rgb), .45);
+}
+html.glass-off .ai-story-card {
+  background: var(--surface-strong);
+  border-color: var(--line);
+}
+html.is-wide .ai-story-card {
+  padding: 28rpx 32rpx;
 }
 </style>

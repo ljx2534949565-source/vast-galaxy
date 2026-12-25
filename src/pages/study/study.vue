@@ -251,9 +251,12 @@ import DailyReportModal from '@/components/DailyReportModal.vue';
 import SessionMistakeOrb from '@/components/SessionMistakeOrb.vue';
 import words from '@/data/wordsData';
 import { getRareMeaning, getRareMeaningWords } from '@/data/rareMeanings';
+import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
 import { useTTS } from '@/composables/useTTS';
+import { moodForStudyMode } from '@/utils/bgmMood';
+import { applyBgmMood } from '@/utils/musicPlayer';
 import { isComboMilestone, pickCheerMessage, type CheerEvent, type CheerMessage } from '@/utils/cheer';
 import { buildConfusableChoices, isVisualTwin } from '@/utils/confusables';
 import { buildDailyReport, localDateKey } from '@/utils/heatmap';
@@ -279,6 +282,7 @@ import { ASTRA_ROUND, CHUNK_SIZE, EPIC_UNITS, LESSONS_PER_UNIT, SCOPE_MODES, par
 
 const store = useProgressStore();
 const settings = useSettingsStore();
+const lab = useLabStore();
 const { speak, stop } = useTTS();
 const letters = ['A', 'B', 'C', 'D', 'E'];
 const mode = ref<'review' | 'new' | 'mistakes' | 'nemesis' | 'confusables' | 'rare'>('review');
@@ -341,6 +345,33 @@ let autoNextTimer: ReturnType<typeof setTimeout> | null = null;
 let questionStartedAt = 0;
 let hiddenAt = 0;
 let tickTimer: ReturnType<typeof setInterval> | null = null;
+let bgmReqSeq = 0;
+let skipNextShowBgm = false;
+let studyLoaded = false;
+let lastBgmMode: string | null = null;
+function syncStudyBgmMood() {
+  const seq = ++bgmReqSeq;
+  lab.init();
+  const mood = moodForStudyMode(mode.value);
+  void applyBgmMood(mood, {
+    enabled: settings.bgmAutoSwitch,
+    chillIds: settings.bgmChillIds,
+    hypeIds: settings.bgmHypeIds,
+    availableTracks: lab.music.tracks
+  }).then((res) => {
+    if (seq !== bgmReqSeq || !res.switched) return;
+    uni.showToast({
+      title: mood === 'hype' ? '已切换至燃曲歌单' : '已切换至舒缓歌单',
+      icon: 'none',
+      duration: 1500
+    });
+  });
+}
+watch(mode, (next) => {
+  if (!studyLoaded || next === lastBgmMode) return;
+  lastBgmMode = next;
+  syncStudyBgmMood();
+});
 const pickerOpen = ref(false);
 const current = computed(() => queue.value[index.value] as WordItem | undefined);
 const currentWrongBadge = computed(() => {
@@ -1111,6 +1142,10 @@ onLoad((parameter) => {
     }
   }
   buildQueue();
+  studyLoaded = true;
+  lastBgmMode = mode.value;
+  skipNextShowBgm = true;
+  syncStudyBgmMood();
   clock.value = Date.now();
   // 只在"正在作答"且未展开本轮错词浮层时刷新
   tickTimer = setInterval(() => {
@@ -1134,6 +1169,11 @@ onShow(() => {
     if (!orbOpen.value && questionStartedAt > 0 && !locked.value) questionStartedAt += hiddenDur;
   }
   if (!orbOpen.value) clock.value = Date.now();
+  if (skipNextShowBgm) {
+    skipNextShowBgm = false;
+    return;
+  }
+  syncStudyBgmMood();
 });
 onUnload(() => {
   clearTimers();

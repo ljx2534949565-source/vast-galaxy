@@ -245,9 +245,11 @@ import { buildDailyReport, localDateKey } from '@/utils/heatmap';
 import { createQuizFrom, type QuizQuestion, type WordItem } from '@/utils/quiz';
 import { getWordById } from '@/utils/wordLookup';
 import { getQuizLessons, saveQuizLessons } from '@/utils/storage';
+import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
 import { useTTS } from '@/composables/useTTS';
+import { applyBgmMood } from '@/utils/musicPlayer';
 import { playCorrectFeedback, playCorrectSound, playTapFeedback, playWrongFeedback, playWrongSound } from '@/utils/feedback';
 import { RANK_MIN_ANSWERS, RANK_MIN_ACCURACY, paceForRound } from '@/utils/pace';
 import { clearSessionMistakes, recordSessionMistake, type SessionMistakeEntry } from '@/utils/sessionMistakes';
@@ -268,6 +270,7 @@ import { scrollPageTop } from '@/utils/scroll';
 
 const store = useProgressStore();
 const settings = useSettingsStore();
+const lab = useLabStore();
 const { speak, stop } = useTTS();
 // 直接从 H5 深链进来时 onLaunch 可能还没跑完，这里补一次
 if (!store.loaded) store.init();
@@ -525,8 +528,27 @@ function backToScope() {
   stop();
   state.value = 'scope';
 }
+let bgmReqSeq = 0;
+function triggerQuizBgm() {
+  const seq = ++bgmReqSeq;
+  lab.init();
+  void applyBgmMood('hype', {
+    enabled: settings.bgmAutoSwitch,
+    chillIds: settings.bgmChillIds,
+    hypeIds: settings.bgmHypeIds,
+    availableTracks: lab.music.tracks
+  }).then((res) => {
+    if (seq !== bgmReqSeq || !res.switched) return;
+    uni.showToast({
+      title: '已切换至燃曲歌单',
+      icon: 'none',
+      duration: 1500
+    });
+  });
+}
 function startQuiz() {
   if (!store.loaded) store.init();
+  triggerQuizBgm();
   resetSessionMistakes();
   orbPausedAutoNext = false;
   combo.value = 0;
@@ -704,6 +726,7 @@ function stopClock() {
 }
 onShow(() => {
   reportDayKey.value = localDateKey();
+  triggerQuizBgm();
 });
 onUnload(() => {
   cancelAutoNext();

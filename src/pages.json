@@ -48,6 +48,13 @@
         "navigationBarTitleText": "本地模型部署",
         "navigationStyle": "custom"
       }
+    },
+    {
+      "path": "pages/radio/radio",
+      "style": {
+        "navigationBarTitleText": "听词电台",
+        "navigationStyle": "custom"
+      }
     }
   ],
   "globalStyle": {

@@ -79,10 +79,12 @@ public class MusicPlayerPlugin extends Plugin implements Player.Listener {
     private static final long DUCK_RESTORE_DELAY_MS = 900L;
 
     private ExoPlayer player;
+    /** 外部显式设置的基准音量（如听词电台闪避压低）；单句 TTS 延时恢复只回到此值 */
+    private volatile float explicitVolume = NORMAL_VOLUME;
     /** 初始化失败的原因，供前端给出可读提示；为 null 表示没失败过 */
     private String initError;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Runnable restoreVolumeTask = () -> setPlayerVolume(NORMAL_VOLUME);
+    private final Runnable restoreVolumeTask = () -> setPlayerVolume(explicitVolume);
     private final MusicLevelAnalyzer levelAnalyzer = new MusicLevelAnalyzer();
     private boolean levelUpdatesRunning;
     private final Runnable levelUpdateTask = new Runnable() {
@@ -473,8 +475,13 @@ public class MusicPlayerPlugin extends Plugin implements Player.Listener {
 
     @PluginMethod
     public void setVolume(PluginCall call) {
-        double raw = call.getDouble("volume", 1.0);
+        JSObject data = call.getData();
+        Object rawObj = data != null ? data.opt("volume") : null;
+        double raw = (rawObj instanceof Number) ? ((Number) rawObj).doubleValue() : call.getDouble("volume", 1.0);
+        if (Double.isNaN(raw) || Double.isInfinite(raw)) raw = NORMAL_VOLUME;
         final float clamped = (float) Math.max(0.0, Math.min(1.0, raw));
+        explicitVolume = clamped;
+        mainHandler.removeCallbacks(restoreVolumeTask);
         mainHandler.post(() -> {
             try {
                 setPlayerVolume(clamped);
@@ -500,6 +507,8 @@ public class MusicPlayerPlugin extends Plugin implements Player.Listener {
     public void stop(PluginCall call) {
         mainHandler.post(() -> {
             try {
+                explicitVolume = NORMAL_VOLUME;
+                mainHandler.removeCallbacks(restoreVolumeTask);
                 if (player != null) {
                     player.stop();
                     player.clearMediaItems();
@@ -531,7 +540,9 @@ public class MusicPlayerPlugin extends Plugin implements Player.Listener {
         try {
             p.mainHandler.removeCallbacks(p.restoreVolumeTask);
             p.mainHandler.post(() -> {
-                if (p.player != null && p.player.getPlayWhenReady()) p.setPlayerVolume(DUCK_VOLUME);
+                if (p.player != null && p.player.getPlayWhenReady()) {
+                    p.setPlayerVolume(Math.min(p.explicitVolume, DUCK_VOLUME));
+                }
             });
             p.mainHandler.postDelayed(p.restoreVolumeTask, DUCK_RESTORE_DELAY_MS);
         } catch (Throwable ignored) { }
@@ -543,7 +554,7 @@ public class MusicPlayerPlugin extends Plugin implements Player.Listener {
         if (p == null) return;
         try {
             p.mainHandler.removeCallbacks(p.restoreVolumeTask);
-            p.mainHandler.post(() -> p.setPlayerVolume(NORMAL_VOLUME));
+            p.mainHandler.post(() -> p.setPlayerVolume(p.explicitVolume));
         } catch (Throwable ignored) { }
     }
 
@@ -660,6 +671,7 @@ public class MusicPlayerPlugin extends Plugin implements Player.Listener {
     @Override
     protected void handleOnDestroy() {
         if (shared == this) shared = null;
+        explicitVolume = NORMAL_VOLUME;
         stopLevelUpdates();
         stopStateUpdates();
         try {

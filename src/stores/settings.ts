@@ -39,6 +39,7 @@ import {
   type CheerCustomLines,
   type CheerStyle
 } from '@/utils/cheer';
+import type { BgmMood } from '@/utils/bgmMood';
 
 function systemTheme(): 'light' | 'dark' {
   // #ifdef H5
@@ -193,6 +194,12 @@ export const useSettingsStore = defineStore('settings', {
     cheerStyle: 'catgirl' as CheerStyle,
     /** 自定义应援台词 */
     cheerCustom: { ...DEFAULT_CHEER_CUSTOM } as CheerCustomLines,
+    /** 是否按学习模式自动切换 BGM（默认关闭） */
+    bgmAutoSwitch: false,
+    /** 舒缓曲库（曲目 ID 列表） */
+    bgmChillIds: [] as string[],
+    /** 燃曲曲库（曲目 ID 列表） */
+    bgmHypeIds: [] as string[],
     /** 实验性功能总开关：控制底部功能栏与设置里的实验选项是否出现 */
     experimental: false
   }),
@@ -217,6 +224,9 @@ export const useSettingsStore = defineStore('settings', {
       this.cheerEnabled = saved.cheerEnabled;
       this.cheerStyle = saved.cheerStyle;
       this.cheerCustom = { ...saved.cheerCustom };
+      this.bgmAutoSwitch = saved.bgmAutoSwitch === true;
+      this.bgmChillIds = [...saved.bgmChillIds];
+      this.bgmHypeIds = [...saved.bgmHypeIds];
       this.experimental = saved.experimental === true;
       setHapticEnabled(this.haptic);
       setSoundEnabled(this.sound);
@@ -255,6 +265,9 @@ export const useSettingsStore = defineStore('settings', {
         cheerEnabled: this.cheerEnabled,
         cheerStyle: this.cheerStyle,
         cheerCustom: { ...this.cheerCustom },
+        bgmAutoSwitch: this.bgmAutoSwitch,
+        bgmChillIds: [...this.bgmChillIds],
+        bgmHypeIds: [...this.bgmHypeIds],
         experimental: this.experimental
       });
     },
@@ -564,6 +577,34 @@ export const useSettingsStore = defineStore('settings', {
       this.cheerCustom = normalizeCheerCustom(custom);
       this.persist();
     },
+    setBgmAutoSwitch(on: boolean) {
+      this.bgmAutoSwitch = on === true;
+      this.persist();
+    },
+    toggleTrackMood(trackId: string, mood: BgmMood) {
+      const cleanId = typeof trackId === 'string' ? trackId.trim() : '';
+      if (!cleanId) return;
+      if (mood === 'chill') {
+        this.bgmChillIds = this.bgmChillIds.includes(cleanId)
+          ? this.bgmChillIds.filter((id) => id !== cleanId)
+          : [...this.bgmChillIds, cleanId];
+      } else {
+        this.bgmHypeIds = this.bgmHypeIds.includes(cleanId)
+          ? this.bgmHypeIds.filter((id) => id !== cleanId)
+          : [...this.bgmHypeIds, cleanId];
+      }
+      this.persist();
+    },
+    pruneBgmMoodIds(validTrackIds: ReadonlySet<string>) {
+      const nextChill = this.bgmChillIds.filter((id) => validTrackIds.has(id));
+      const nextHype = this.bgmHypeIds.filter((id) => validTrackIds.has(id));
+      if (nextChill.length === this.bgmChillIds.length && nextHype.length === this.bgmHypeIds.length) {
+        return;
+      }
+      this.bgmChillIds = nextChill;
+      this.bgmHypeIds = nextHype;
+      this.persist();
+    },
     /** 实验性功能：关掉时不做任何清理，AI 配置与曲库原样留着，下次打开还在 */
     setExperimental(on: boolean) {
       this.experimental = on === true;
@@ -591,6 +632,9 @@ export const useSettingsStore = defineStore('settings', {
       this.cheerEnabled = saved.cheerEnabled;
       this.cheerStyle = saved.cheerStyle;
       this.cheerCustom = { ...saved.cheerCustom };
+      this.bgmAutoSwitch = saved.bgmAutoSwitch === true;
+      this.bgmChillIds = [...saved.bgmChillIds];
+      this.bgmHypeIds = [...saved.bgmHypeIds];
       this.experimental = saved.experimental === true;
       setHapticEnabled(this.haptic);
       setSoundEnabled(this.sound);

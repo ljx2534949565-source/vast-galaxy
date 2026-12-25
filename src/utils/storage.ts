@@ -11,6 +11,16 @@ import {
   type CheerStyle
 } from './cheer';
 import { confusablePairKey, type ConfusablePairRecord } from './confusables';
+import {
+  STORY_HISTORY_LIMIT,
+  normalizeStoryStyle,
+  type StoryRecord
+} from './storyTheater';
+import {
+  DEFAULT_RADIO_PREFS,
+  normalizeRadioPrefs,
+  type RadioPrefs
+} from './wordRadio';
 
 import { mapWordIdV1ToV2 } from '@/data/wordIdMapV1ToV2';
 
@@ -27,7 +37,9 @@ export const STORAGE_KEYS = {
   wallpapers: 'ky_v1_wallpapers',
   lessonTime: 'ky_v1_lesson_time',
   quizScope: 'ky_v1_quiz_scope',
-  photoTone: 'ky_v1_photo_tone'
+  photoTone: 'ky_v1_photo_tone',
+  storyHistory: 'ky_v1_story_history',
+  radioPrefs: 'ky_v1_radio_prefs'
 } as const;
 
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -177,6 +189,12 @@ export interface Settings {
   cheerStyle: CheerStyle;
   /** 自定义应援台词 */
   cheerCustom: CheerCustomLines;
+  /** 是否按学习模式自动切换 BGM（默认关闭） */
+  bgmAutoSwitch: boolean;
+  /** 舒缓曲库（曲目 ID 列表） */
+  bgmChillIds: string[];
+  /** 燃曲曲库（曲目 ID 列表） */
+  bgmHypeIds: string[];
   /**
    * 实验性功能总开关。关闭时不渲染底部功能栏，
    * 设置页里由它衍生出来的选项（联网 / AI 接入 / 音乐曲库）一起隐藏。
@@ -196,6 +214,7 @@ export interface BackupPayload {
     confusables?: ConfusablePairRecord[];
     settings: Settings;
     lessonTimes?: Record<string, LessonTimeRecord>;
+    storyHistory?: StoryRecord[];
   };
 }
 
@@ -217,6 +236,9 @@ const defaultSettings = (): Settings => ({
   cheerEnabled: true,
   cheerStyle: 'catgirl',
   cheerCustom: { ...DEFAULT_CHEER_CUSTOM },
+  bgmAutoSwitch: false,
+  bgmChillIds: [],
+  bgmHypeIds: [],
   experimental: false
 });
 export function normalizeGlassMode(value: unknown): GlassMode {
@@ -613,6 +635,99 @@ export function saveLessonTimes(records: Record<string, LessonTimeRecord>): void
   write(STORAGE_KEYS.lessonTime, records);
 }
 
+function sanitizeTrackIdList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const clean: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    clean.push(trimmed);
+  }
+  return clean;
+}
+
+/** 清洗故事剧场历史记录：保留合法条目、按时间倒序去重并截断最新 20 篇。 */
+export function sanitizeStoryHistory(value: unknown): StoryRecord[] {
+  if (!Array.isArray(value)) return [];
+  const clean: StoryRecord[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const item = raw as Partial<StoryRecord>;
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    const content = typeof item.content === 'string' ? item.content.trim() : '';
+    if (!id || !content) continue;
+    const createdAt = typeof item.createdAt === 'number' && Number.isFinite(item.createdAt) && item.createdAt >= 0
+      ? Math.floor(item.createdAt)
+      : 0;
+    const wordIds: number[] = [];
+    const seenIds = new Set<number>();
+    if (Array.isArray(item.wordIds)) {
+      for (const wid of item.wordIds) {
+        if (typeof wid === 'number' && Number.isInteger(wid) && wid > 0 && !seenIds.has(wid)) {
+          seenIds.add(wid);
+          wordIds.push(wid);
+        }
+      }
+    }
+    const words: string[] = [];
+    if (Array.isArray(item.words)) {
+      for (const w of item.words) {
+        if (typeof w === 'string' && w.trim()) words.push(w.trim());
+      }
+    }
+    clean.push({
+      id,
+      createdAt,
+      style: normalizeStoryStyle(item.style),
+      wordIds,
+      words,
+      content
+    });
+  }
+  clean.sort((a, b) => b.createdAt - a.createdAt);
+  const deduped: StoryRecord[] = [];
+  const seen = new Set<string>();
+  for (const item of clean) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    deduped.push(item);
+    if (deduped.length >= STORY_HISTORY_LIMIT) break;
+  }
+  return deduped;
+}
+
+export function getStoryHistory(): StoryRecord[] {
+  return sanitizeStoryHistory(read<unknown>(STORAGE_KEYS.storyHistory, []));
+}
+
+export function saveStoryHistory(records: StoryRecord[]): void {
+  write(STORAGE_KEYS.storyHistory, sanitizeStoryHistory(records));
+}
+
+export function appendStoryRecord(record: StoryRecord): StoryRecord[] {
+  const next = sanitizeStoryHistory([record, ...getStoryHistory()]);
+  write(STORAGE_KEYS.storyHistory, next);
+  return next;
+}
+
+export function deleteStoryRecord(id: string): StoryRecord[] {
+  const target = id.trim();
+  const next = getStoryHistory().filter((item) => item.id !== target);
+  write(STORAGE_KEYS.storyHistory, next);
+  return next;
+}
+
+export function getRadioPrefs(): RadioPrefs {
+  return normalizeRadioPrefs(read<unknown>(STORAGE_KEYS.radioPrefs, DEFAULT_RADIO_PREFS));
+}
+
+export function saveRadioPrefs(prefs: RadioPrefs): void {
+  write(STORAGE_KEYS.radioPrefs, normalizeRadioPrefs(prefs));
+}
+
 export function getSettings(): Settings {
   const value = read<Partial<Settings>>(STORAGE_KEYS.settings, defaultSettings());
   return {
@@ -644,6 +759,10 @@ export function getSettings(): Settings {
     cheerEnabled: value.cheerEnabled !== false,
     cheerStyle: normalizeCheerStyle(value.cheerStyle),
     cheerCustom: normalizeCheerCustom(value.cheerCustom),
+    // BGM 心情自动切换默认关闭：避免未经许可自动切歌打扰用户
+    bgmAutoSwitch: value.bgmAutoSwitch === true,
+    bgmChillIds: sanitizeTrackIdList(value.bgmChillIds),
+    bgmHypeIds: sanitizeTrackIdList(value.bgmHypeIds),
     // 实验性功能默认关：这是新东西，不该在升级后自己冒出来
     experimental: value.experimental === true
   };
@@ -1002,6 +1121,7 @@ export function initStorage(): void {
   writeIfEmpty(STORAGE_KEYS.confusables, []);
   writeIfEmpty(STORAGE_KEYS.settings, defaultSettings());
   writeIfEmpty(STORAGE_KEYS.lessonTime, {});
+  writeIfEmpty(STORAGE_KEYS.storyHistory, []);
 }
 
 /**
@@ -1043,7 +1163,8 @@ export function exportBackup(): string {
       dailyLog: getDailyLog(),
       confusables: getConfusables(),
       settings: getSettings(),
-      lessonTimes: getLessonTimes()
+      lessonTimes: getLessonTimes(),
+      storyHistory: getStoryHistory()
     }
   };
   return JSON.stringify(payload, null, 2);
@@ -1131,6 +1252,15 @@ export function importBackup(json: string): { progressCount: number; mistakeCoun
     cheerCustom: parsed.data.settings?.cheerCustom === undefined
       ? { ...current.cheerCustom }
       : normalizeCheerCustom(parsed.data.settings.cheerCustom),
+    bgmAutoSwitch: parsed.data.settings?.bgmAutoSwitch === undefined
+      ? current.bgmAutoSwitch
+      : parsed.data.settings.bgmAutoSwitch === true,
+    bgmChillIds: parsed.data.settings?.bgmChillIds === undefined
+      ? [...current.bgmChillIds]
+      : sanitizeTrackIdList(parsed.data.settings.bgmChillIds),
+    bgmHypeIds: parsed.data.settings?.bgmHypeIds === undefined
+      ? [...current.bgmHypeIds]
+      : sanitizeTrackIdList(parsed.data.settings.bgmHypeIds),
     // 备份里带了实验开关就照它，没带就沿用本机当前状态
     experimental: parsed.data.settings?.experimental === undefined
       ? current.experimental
@@ -1138,6 +1268,9 @@ export function importBackup(json: string): { progressCount: number; mistakeCoun
   });
   // 备份是"整体替换"语义：旧版本导出的包里没有这一项，按空表处理，不残留本机旧记录
   saveLessonTimes(getLessonTimesFrom(parsed.data.lessonTimes));
+  if (parsed.data.storyHistory !== undefined) {
+    saveStoryHistory(sanitizeStoryHistory(parsed.data.storyHistory));
+  }
   write(STORAGE_KEYS.meta, { schemaVersion: SCHEMA_VERSION, updatedAt: new Date().toISOString() });
   return { progressCount: Object.keys(progress).length, mistakeCount: mistakes.length };
 }

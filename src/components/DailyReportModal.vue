@@ -1,5 +1,6 @@
 <template>
-  <view v-if="open" class="daily-report-mask" @click="close">
+  <view v-if="open">
+    <view class="daily-report-mask" @click="close">
     <view
       class="daily-report-card glass-card"
       role="dialog"
@@ -97,6 +98,21 @@
             <text class="dr-empty-text">今日零翻车，状态拉满！</text>
           </view>
         </view>
+
+        <button
+          v-if="hasWrongWords"
+          class="dr-story-entry"
+          @click="openStoryTheater"
+        >
+          <view class="dr-story-icon">
+            <AppIcon name="sparkles" :size="16" />
+          </view>
+          <view class="dr-story-copy">
+            <text class="dr-story-title">用错词编小剧场</text>
+            <text class="dr-story-sub">把今日翻车词串成魔性短剧，边笑边记</text>
+          </view>
+          <text class="dr-story-cta">去编剧</text>
+        </button>
       </view>
 
       <view class="dr-actions">
@@ -126,13 +142,22 @@
       </view>
     </view>
   </view>
+
+    <StoryTheaterModal
+      :open="showStory"
+      :initial-words="todayWrongWordItems"
+      @close="showStory = false"
+    />
+  </view>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
+import StoryTheaterModal from '@/components/StoryTheaterModal.vue';
 import { useTTS } from '@/composables/useTTS';
 import { formatDailyReportText, type DailyReport } from '@/utils/heatmap';
+import type { WordItem } from '@/utils/quiz';
 
 const props = defineProps<{
   open: boolean;
@@ -147,7 +172,16 @@ const emit = defineEmits<{
 const { speak, stop } = useTTS();
 const speakingWord = ref('');
 const copied = ref(false);
+const showStory = ref(false);
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
+
+const hasWrongWords = computed(() =>
+  props.report.wrong > 0 || props.report.worstWords.length > 0
+);
+
+const todayWrongWordItems = computed<WordItem[]>(() =>
+  props.report.worstWords.map((entry) => entry.word)
+);
 
 const accuracyText = computed(() =>
   props.report.accuracy === null ? '—' : `${props.report.accuracy}%`
@@ -183,9 +217,15 @@ function stopSpeakingIfNeeded() {
 
 function close() {
   stopSpeakingIfNeeded();
+  showStory.value = false;
   copied.value = false;
   clearCopiedTimer();
   emit('close');
+}
+
+function openStoryTheater() {
+  stopSpeakingIfNeeded();
+  showStory.value = true;
 }
 
 function playWord(word: string) {
@@ -218,6 +258,7 @@ watch(
   (isOpen) => {
     if (!isOpen) {
       stopSpeakingIfNeeded();
+      showStory.value = false;
       copied.value = false;
       clearCopiedTimer();
     }
@@ -617,6 +658,67 @@ onBeforeUnmount(() => {
   line-height: 1.35;
 }
 
+.dr-story-entry {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  width: 100%;
+  margin: 0;
+  padding: 16rpx 18rpx;
+  border-radius: 20rpx;
+  border: 1rpx solid rgba(139, 92, 246, 0.34);
+  background: rgba(139, 92, 246, 0.10);
+  text-align: left;
+  color: inherit;
+  transition: transform 120ms ease, opacity 140ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.dr-story-entry::after {
+  border: 0;
+}
+.dr-story-entry:active {
+  transform: scale(0.98);
+}
+.dr-story-icon {
+  flex: 0 0 auto;
+  width: 48rpx;
+  height: 48rpx;
+  border-radius: 15rpx;
+  background: rgba(139, 92, 246, 0.18);
+  color: #6d28d9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.dr-story-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3rpx;
+}
+.dr-story-title {
+  color: var(--text);
+  font-size: 24rpx;
+  font-weight: 740;
+  line-height: 1.3;
+}
+.dr-story-sub {
+  color: var(--text-secondary);
+  font-size: 20rpx;
+  line-height: 1.35;
+}
+.dr-story-cta {
+  flex: 0 0 auto;
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  background: linear-gradient(135deg, #7c3aed, #a855f7);
+  color: #ffffff;
+  font-size: 20rpx;
+  font-weight: 720;
+  line-height: 1.3;
+}
+
 .dr-actions {
   display: flex;
   align-items: stretch;
@@ -703,6 +805,16 @@ html.has-photo.photo-dark .dr-empty-worst {
 html[data-theme="dark"] .dr-empty-icon,
 html.has-photo.photo-dark .dr-empty-icon {
   background: rgba(101, 216, 173, 0.20);
+}
+html[data-theme="dark"] .dr-story-entry,
+html.has-photo.photo-dark .dr-story-entry {
+  border-color: rgba(167, 139, 250, 0.40);
+  background: rgba(139, 92, 246, 0.18);
+}
+html[data-theme="dark"] .dr-story-icon,
+html.has-photo.photo-dark .dr-story-icon {
+  background: rgba(167, 139, 250, 0.24);
+  color: #ddd6fe;
 }
 html.glass-liquid .daily-report-card {
   border-color: var(--glass-edge);

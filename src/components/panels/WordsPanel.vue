@@ -56,6 +56,19 @@
           <text class="entry-arrow">›</text>
         </button>
       </view>
+      <button class="radio-entry glass-card fade-up" aria-label="打开听词电台，躺平磨耳朵" @click="openRadio">
+        <view class="radio-entry-icon">
+          <AppIcon name="music" :size="24" />
+        </view>
+        <view class="radio-entry-copy">
+          <view class="radio-entry-head">
+            <text class="radio-entry-title">听词电台 · 躺平磨耳朵</text>
+            <text class="radio-entry-tag">电台</text>
+          </view>
+          <view class="radio-entry-desc">自动朗读回想 · 闪避 BGM · 暗夜屏保</view>
+        </view>
+        <text class="entry-arrow radio-entry-arrow">›</text>
+      </button>
       </view>
 
       <view class="home-block home-block-heatmap">
@@ -367,6 +380,10 @@ function openReport() {
   void playTapFeedback();
   showReport.value = true;
 }
+function openRadio() {
+  void playTapFeedback();
+  uni.navigateTo({ url: '/pages/radio/radio' });
+}
 function openSettings() {
   uni.navigateTo({ url: '/pages/settings/settings' });
 }
@@ -475,6 +492,59 @@ function confirmImport() {
 .entry-description { margin-top: 8rpx; color: var(--text-secondary); font-size: 22rpx; }
 .entry-badge { min-width: 43rpx; height: 43rpx; line-height: 43rpx; padding: 0 10rpx; border-radius: 22rpx; background: var(--surface-strong); color: var(--accent-ink); text-align: center; font-size: 22rpx; font-weight: 750; }
 .entry-arrow { margin-left: 16rpx; color: var(--text-secondary); font-size: 43rpx; }
+.radio-entry {
+  width: 100%;
+  min-height: 118rpx;
+  display: flex;
+  align-items: center;
+  margin: 18rpx 0 0;
+  padding: 20rpx 26rpx;
+  text-align: left;
+  border-color: rgba(var(--accent-rgb), .32);
+  background:
+    radial-gradient(110% 140% at 0% 0%, rgba(var(--accent-rgb), .18), transparent 58%),
+    linear-gradient(135deg, rgba(var(--accent-2-rgb), .12), var(--surface) 64%);
+  --fade-delay: 410ms;
+  transition: transform 120ms ease;
+}
+.radio-entry::after { border: 0; }
+.radio-entry:active { transform: scale(.98); }
+.radio-entry-icon {
+  width: 72rpx;
+  height: 72rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  border-radius: 22rpx;
+  color: var(--accent-contrast);
+  background: linear-gradient(145deg, var(--accent-3), var(--accent));
+  box-shadow: 6rpx 8rpx 16rpx var(--glow);
+}
+.radio-entry-copy { flex: 1; min-width: 0; margin-left: 22rpx; }
+.radio-entry-head { display: flex; align-items: center; gap: 10rpx; min-width: 0; }
+.radio-entry-title {
+  min-width: 0;
+  font-size: 29rpx;
+  font-weight: 740;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.radio-entry-tag {
+  flex: 0 0 auto;
+  padding: 3rpx 11rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), .34);
+  background: rgba(var(--accent-rgb), .14);
+  color: var(--accent-ink);
+  font-size: 18rpx;
+  font-weight: 740;
+  line-height: 1.25;
+}
+.radio-entry-desc { margin-top: 7rpx; color: var(--text-secondary); font-size: 21rpx; line-height: 1.35; }
+.radio-entry-arrow { color: var(--accent-ink); }
 .lesson-board {
   position: relative;
   overflow: hidden;
@@ -795,4 +865,18 @@ html.is-tablet.is-landscape .entry { min-height: 104rpx; }
 html.is-tablet.is-landscape .board-grid { gap: 10rpx; margin-top: 18rpx; }
 html.is-tablet.is-landscape .board-cell { height: 88rpx; }
 html.is-tablet.is-landscape .board-copy { display: none; }
+</style>
+
+<style>
+.words-panel .radio-entry { box-sizing: border-box; }
+html.is-wide .words-panel .radio-entry { margin-top: 16rpx; min-height: 112rpx; }
+html.is-tablet.is-landscape .words-panel .radio-entry {
+  margin-top: 14rpx;
+  min-height: 100rpx;
+  padding: 16rpx 24rpx;
+}
+html.glass-off .words-panel .radio-entry {
+  background: var(--surface-strong);
+  border-color: rgba(var(--accent-rgb), .36);
+}
 </style>

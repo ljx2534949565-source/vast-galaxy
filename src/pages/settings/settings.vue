@@ -423,6 +423,38 @@
         </view>
         <view class="hint">学习、复习、错题专练和快速测验都会生效；中→英模式下不会提前朗读，避免剧透答案。</view>
       </view>
+      <view class="card glass-card fade-up bgm-mood-card" style="margin-top: 20rpx">
+        <view class="card-head">
+          <view class="card-title-wrap">
+            <view class="card-title">刷词 BGM 氛围自动切换</view>
+            <view class="card-copy">进入不同学习模式时，自动切到对应氛围歌单</view>
+          </view>
+          <view
+            class="toggle"
+            :class="{ on: settings.bgmAutoSwitch }"
+            role="switch"
+            :aria-checked="settings.bgmAutoSwitch"
+            aria-label="刷词 BGM 氛围自动切换开关"
+            @click="toggleBgmAutoSwitch"
+          >
+            <view class="toggle-knob" />
+          </view>
+        </view>
+        <view class="bgm-mood-stats">
+          <view class="bgm-mood-pill is-chill">
+            <text class="bgm-mood-pill-label">舒缓</text>
+            <text class="bgm-mood-pill-count">{{ bgmChillCount }} 首</text>
+          </view>
+          <view class="bgm-mood-pill is-hype">
+            <text class="bgm-mood-pill-label">燃曲</text>
+            <text class="bgm-mood-pill-count">{{ bgmHypeCount }} 首</text>
+          </view>
+          <button v-if="settings.experimental" class="bgm-mood-link" @click="goMusic">去音乐面板</button>
+        </view>
+        <view class="hint">
+          看单词 / 今日复习 / 听词电台切舒缓；学新词 / 测验 / 宿敌 / 易混 / 僻义切燃曲。仅播放中生效、不打断当前氛围；可在音乐面板为曲目标记「舒 / 燃」。
+        </view>
+      </view>
       </view>
 
       <view class="setting-block">
@@ -687,6 +719,18 @@ const activeCheerDesc = computed(
   () => CHEER_STYLE_OPTIONS.find((item) => item.value === settings.cheerStyle)?.desc ?? ''
 );
 
+const bgmChillCount = computed(() => {
+  if (!lab.music.tracks.length) return settings.bgmChillIds.length;
+  const ids = new Set(lab.music.tracks.map((track) => track.id));
+  return settings.bgmChillIds.filter((id) => ids.has(id)).length;
+});
+
+const bgmHypeCount = computed(() => {
+  if (!lab.music.tracks.length) return settings.bgmHypeIds.length;
+  const ids = new Set(lab.music.tracks.map((track) => track.id));
+  return settings.bgmHypeIds.filter((id) => ids.has(id)).length;
+});
+
 /** 系统提示词那一行：显示首行当摘要，改过就标「自定义」 */
 const promptSummary = computed(() => {
   const first = (lab.systemPrompt || '').split('\n').find((line) => line.trim())?.trim() || '';
@@ -847,6 +891,11 @@ function toggleAutoNext() {
 
 function toggleAutoSpeak() {
   settings.setAutoSpeak(!settings.autoSpeak);
+  void playTapFeedback();
+}
+
+function toggleBgmAutoSwitch() {
+  settings.setBgmAutoSwitch(!settings.bgmAutoSwitch);
   void playTapFeedback();
 }
 
@@ -1200,6 +1249,37 @@ function confirmDialog() {
 .sound-option-tag { font-size: 21rpx; color: var(--text-secondary); margin-top: 6rpx; }
 .sound-option.chosen .sound-option-tag { color: var(--accent-ink); }
 .hint { margin-top: 18rpx; color: var(--text-secondary); font-size: 21rpx; line-height: 1.6; }
+/* 刷词 BGM 氛围自动切换 */
+.bgm-mood-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 12rpx; margin-top: 20rpx; }
+.bgm-mood-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+  padding: 9rpx 18rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  font-size: 21rpx;
+  line-height: 1.25;
+}
+.bgm-mood-pill.is-chill { border-color: rgba(67, 182, 141, .34); background: rgba(67, 182, 141, .12); color: #2d946f; }
+.bgm-mood-pill.is-hype { border-color: rgba(var(--accent-rgb), .36); background: rgba(var(--accent-rgb), .12); color: var(--accent-ink); }
+.bgm-mood-pill-label { font-weight: 740; }
+.bgm-mood-pill-count { font-variant-numeric: tabular-nums; font-weight: 650; }
+.bgm-mood-link {
+  margin: 0 0 0 auto;
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), .34);
+  background: var(--surface-soft);
+  color: var(--accent-ink);
+  font-size: 20rpx;
+  font-weight: 700;
+  line-height: 1.3;
+  transition: transform 120ms ease;
+}
+.bgm-mood-link::after { border: 0; }
+.bgm-mood-link:active { transform: scale(.96); }
 /* 高刷新率示意截图：整宽、圆角、细边，跟卡片内其它内容对齐 */
 .refresh-tip-shot { display: block; width: 100%; margin-top: 20rpx; border-radius: 16rpx; border: 1rpx solid var(--line); }
 /* 玻璃质感总开关：状态标签 + 开关并排 */
@@ -1318,4 +1398,17 @@ html[data-theme="dark"] :deep(.uni-slider-thumb) { box-shadow: 0 0 0 6rpx rgba(2
 html.is-wide .settings-grid { columns: 2; column-gap: 28rpx; }
 html.is-wide .setting-block { break-inside: avoid; page-break-inside: avoid; }
 html.is-tablet .page-content { max-width: 980px; }
+</style>
+
+<style>
+html[data-theme="dark"] .bgm-mood-card .bgm-mood-pill.is-chill {
+  border-color: rgba(94, 214, 170, .38);
+  background: rgba(67, 182, 141, .18);
+  color: #7ee3bd;
+}
+html.photo-dark .bgm-mood-card .bgm-mood-pill.is-chill {
+  border-color: rgba(110, 224, 182, .42);
+  background: rgba(67, 182, 141, .22);
+  color: #8ee8c6;
+}
 </style>
