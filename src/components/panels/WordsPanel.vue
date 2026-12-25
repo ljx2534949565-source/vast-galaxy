@@ -52,6 +52,10 @@
       </view>
       </view>
 
+      <view class="home-block home-block-heatmap">
+        <StudyHeatmap :daily-log="store.dailyLog" :today-key="todayKey" />
+      </view>
+
       <view class="home-block home-block-board">
       <view class="section-title">背诵进度</view>
       <view class="lesson-board glass-card fade-up" :class="`theme-${mode}`">
@@ -155,11 +159,12 @@
 import { computed, ref } from 'vue';
 import { onShow } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
+import StudyHeatmap from '@/components/StudyHeatmap.vue';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
 import { useLabStore } from '@/stores/lab';
 import { downloadBackup, importBackup } from '@/utils/storage';
-import { EPIC_UNITS, SCOPE_MODES, bestOf, doneCount, scopesOf, type ScopeMode } from '@/utils/scopes';
+import { ASTRA_ROUND, CHUNK_SIZE, EPIC_UNITS, SCOPE_MODES, bestOf, doneCount, scopesOf, type ScopeMode } from '@/utils/scopes';
 import { APP_VERSION } from '@/config/app';
 
 const store = useProgressStore();
@@ -228,12 +233,19 @@ const boardCopy = computed(() => {
   switch (mode.value) {
     case 'unit':
       return '每 4 课为一个 Unit。绿色＝按整个 Unit 走过一轮（不是把 4 课学完就算）；4 课都学完的 Unit 会标「推荐学习」';
-    case 'chunk':
-      return '按词库顺序每 500 词分为一组：C1 = 第 1–500 词，C6 = 第 2501–2931 词；成绩与按课完全独立';
+    case 'chunk': {
+      const chunks = scopesOf('chunk');
+      const last = chunks[chunks.length - 1];
+      const lastStart = last ? (last.id - 1) * CHUNK_SIZE + 1 : 1;
+      const lastEnd = last ? lastStart + last.words.length - 1 : store.total;
+      const firstEnd = Math.min(CHUNK_SIZE, store.total);
+      const tail = last && last.id > 1 ? `，C${last.id} = 第 ${lastStart}–${lastEnd} 词` : '';
+      return `按词库顺序每 ${CHUNK_SIZE} 词分为一组：C1 = 第 1–${firstEnd} 词${tail}；成绩与按课完全独立`;
+    }
     case 'epic':
       return '按 Unit 前后对半分：E1 = Unit 1–5（第 1–20 课），E2 = Unit 6–10（第 21–40 课）；适合二轮快速过词';
     case 'astra':
-      return '全部 2931 词随机乱序，每轮抽 100 题；走完一轮记一次成绩，可以反复刷';
+      return `全部 ${store.total} 词随机乱序，每轮抽 ${ASTRA_ROUND} 题；走完一轮记一次成绩，可以反复刷`;
     default:
       return '1–40 对应 Unit 1–10 各 4 课；绿框＝这一课走过一轮、或所属 Unit 先做完带会了它（不计分）；紫色＝学过一部分；4 课都学完但 Unit 没走过会标「推荐学习」';
   }
@@ -295,7 +307,7 @@ const entries = computed(() => [
   { key: 'review', title: '今日复习', description: '按记忆曲线，巩固到期词汇', icon: 'review', badge: store.dueCount },
   { key: 'new', title: '学新词', description: store.finishedLessons >= 40 ? '40 Lessons 已全部学完' : `Lesson ${store.finishedLessons}/40 · 下一课 U${store.nextLessonPoint.unit} L${store.nextLessonPoint.lesson}`, icon: 'book' },
   { key: 'words', title: '看单词', description: '逐词过一遍词义和发音，先看懂再去做题', icon: 'list' },
-  { key: 'mistakes', title: '错题本专练', description: '集中攻克每一次失误', icon: 'target', badge: store.mistakes.length },
+  { key: 'mistakes', title: '错题本', description: '集中攻克失误 · 悬赏通缉顽固宿敌', icon: 'target', badge: store.mistakes.length },
   { key: 'quiz', title: '快速测验', description: '10 / 20 / 30 题自由挑战', icon: 'quiz' }
 ]);
 
@@ -310,7 +322,7 @@ function openEntry(key: string) {
     review: '/pages/study/study?mode=review',
     new: '/pages/study/study?mode=new',
     words: '/pages/words/words',
-    mistakes: '/pages/study/study?mode=mistakes',
+    mistakes: '/pages/mistakes/mistakes',
     quiz: '/pages/quiz/quiz'
   };
   uni.navigateTo({ url: routes[key] });
@@ -600,6 +612,7 @@ function confirmImport() {
 
 /* ── 平板：首页从「一条长列表」改成仪表盘，横向把空间用起来 ── */
 .home-block { min-width: 0; }
+.home-block-heatmap { margin-top: 28rpx; }
 /* 进页面时按顺序浮上来：hero 先到，越往下越晚一点，节奏别拖太长。
    淡入必须挂在玻璃卡片自己身上——挂在外面那层 view 上，动画会把外层变成
    「被变换的容器」，里面的 backdrop-filter 就采样不到壁纸，卡片会突然变成一块平板。 */
@@ -614,9 +627,11 @@ function confirmImport() {
 .entry-list .entry:nth-child(3) { --fade-delay: 320ms; }
 .entry-list .entry:nth-child(4) { --fade-delay: 360ms; }
 .entry-list .entry:nth-child(5) { --fade-delay: 400ms; }
-.home-block-board .lesson-board { --fade-delay: 430ms; }
-.home-block-backup .backup-card { --fade-delay: 470ms; }
-.footer-note { --fade-delay: 500ms; }
+/* --fade-delay 沿 CSS 变量继承到 StudyHeatmap 根部的 .heatmap-card.glass-card.fade-up，不在外层挂 .fade-up 以免阻断毛玻璃采样 */
+.home-block-heatmap { --fade-delay: 420ms; }
+.home-block-board .lesson-board { --fade-delay: 460ms; }
+.home-block-backup .backup-card { --fade-delay: 500ms; }
+.footer-note { --fade-delay: 530ms; }
 html.is-wide .page-content {
   display: grid;
   grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr);
@@ -624,6 +639,7 @@ html.is-wide .page-content {
     "top    top"
     "hero   hero"
     "count  stats"
+    "heat   heat"
     "today  board"
     "backup board"
     "foot   foot";
@@ -634,6 +650,7 @@ html.is-wide .top-bar { grid-area: top; }
 html.is-wide .home-hero { grid-area: hero; }
 html.is-wide .home-count { grid-area: count; }
 html.is-wide .home-stats { grid-area: stats; }
+html.is-wide .home-block-heatmap { grid-area: heat; margin-top: 24rpx; }
 html.is-wide .home-block-today { grid-area: today; }
 html.is-wide .home-block-board { grid-area: board; }
 html.is-wide .home-block-backup { grid-area: backup; }
@@ -642,6 +659,21 @@ html.is-wide .hero { padding: 44rpx 44rpx 38rpx; }
 html.is-wide .hero-title { font-size: 54rpx; }
 html.is-wide .countdown { margin-top: 24rpx; }
 html.is-wide .stats-grid { margin-top: 24rpx; }
+/* 宽屏整行热力图：用合适方格尺寸并居中收拢矩阵，避免 14 列在宽卡里被 space-between 拉散 */
+html.is-wide .home-block-heatmap :deep(.heatmap-card) {
+  --hm-cell: 26px;
+  --hm-gap: 9px;
+}
+html.is-wide .home-block-heatmap :deep(.hm-body) {
+  width: fit-content;
+  max-width: 100%;
+  margin-left: auto;
+  margin-right: auto;
+}
+html.is-wide .home-block-heatmap :deep(.hm-weeks) {
+  justify-content: flex-start;
+  min-width: 0;
+}
 html.is-wide .entry-list { gap: 16rpx; }
 html.is-wide .entry { min-height: 118rpx; }
 html.is-wide .section-title { margin-top: 26rpx; }
@@ -653,6 +685,21 @@ html.is-wide .board-grid { gap: 14rpx; }
 html.is-wide .home-block-backup { margin-top: 26rpx; }
 
 /* ── 平板横屏：可用的高度只有 800 上下，hero 再吃两行标题就看不到进度了 ── */
+html.is-tablet.is-landscape .page-content {
+  grid-template-areas:
+    "top    top"
+    "hero   hero"
+    "count  stats"
+    "today  board"
+    "backup board"
+    "heat   heat"
+    "foot   foot";
+}
+html.is-tablet.is-landscape .home-block-heatmap { margin-top: 26rpx; }
+html.is-tablet.is-landscape .home-block-heatmap :deep(.heatmap-card) {
+  --hm-cell: 24px;
+  --hm-gap: 10px;
+}
 html.is-tablet.is-landscape .hero { padding: 34rpx 42rpx 30rpx; }
 html.is-tablet.is-landscape .hero-title { margin-top: 12rpx; font-size: 46rpx; line-height: 1.28; }
 html.is-tablet.is-landscape .hero-title br { display: none; }

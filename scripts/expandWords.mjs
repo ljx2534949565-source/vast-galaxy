@@ -3,7 +3,7 @@
 /**
  * 词库校验与分片合并工具
  *
- * 数据来源：用户提供的《英语.xlsx》精简版工作表，10 个 Unit × 4 个 Lesson，共 40 课 2931 词。
+ * 数据来源：用户提供的《英语.xlsx》精简版工作表，10 个 Unit × 4 个 Lesson，共 40 课。
  *
  * 用法：
  *   node scripts/expandWords.mjs            校验 src/data/wordsData.js

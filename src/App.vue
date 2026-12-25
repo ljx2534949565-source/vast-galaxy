@@ -237,26 +237,49 @@ html.is-tablet .page-content { max-width: 1080px; }
 html.is-tablet.is-wide .page-content { max-width: 1180px; }
 html.is-tablet .page { --pad-x: 40rpx; }
 html.is-wide .top-bar { margin-bottom: 28rpx; }
-/* 自定义背景直接画在 html 根元素的画布背景上，不再使用 fixed 伪元素。
-   v3.5.0 的 body::before/::after + z-index:-1 能修滚动后的深色遮罩，但真机
-   冷启动后首次滚动仍可能把负层级合成层短暂提到内容上方，整屏白闪一下。
-   根背景永远位于所有内容之下，从结构上杜绝这层白雾盖到卡片前面；
-   fixed 只负责让照片不随滚动移动，诊断实验中根背景方案同样覆盖整页。 */
+/* 自定义背景改为独立 GPU 合成的固定层 html.has-photo::before，去掉
+   background-attachment: fixed —— 后者会迫使浏览器每帧滚动都在主线程重绘整页背景。
+   这里把壁纸与遮罩放到 html 根元素的 fixed 伪元素（z-index: -1 + translate3d），
+   同时把 body 抬到 z-index: 0 层叠上下文中：
+   - html.has-photo 本身保留首帧兜底纯色（不露浅色窗口底色）；
+   - html.has-photo::before 永远位于 body 之下、不受滚动和橡皮筋 transform 影响；
+   - body 仅设 position: relative; z-index: 0（非 Backdrop Root），不阻断卡片
+     backdrop-filter 对壁纸层的采样，也不改变弹窗 / 底栏 / 悬浮球之间的相对层级；
+   - html.keyboard-chat body 的 position: fixed 声明在后，同优先级正常覆盖。 */
 html.has-photo {
   /* 图片尚未合成时也只露深色中性，不露浅色窗口底色 */
   background-color: #16202d;
+  background-image: none;
+}
+html.has-photo::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
   background-image:
     linear-gradient(163deg, var(--photo-a), var(--photo-b) 82%),
     var(--bg-photo);
   background-position: center center, center center;
   background-repeat: no-repeat, no-repeat;
   background-size: cover, cover;
-  background-attachment: fixed, fixed;
+  transform: translate3d(0, 0, 0);
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+  will-change: transform;
 }
 html.has-photo.photo-dark { background-color: #0b121c; }
 /* 已知浅照片：图片解码前先露浅色兜底，深/浅照片都不会被反色闪一下 */
 html.has-photo.photo-light { background-color: var(--bg); }
-html.has-photo body { background: transparent; }
+html.has-photo body {
+  position: relative;
+  z-index: 0;
+  background: transparent;
+}
 html.has-photo uni-page-body { background: transparent !important; }
 html.has-photo .page { background: transparent; }
 html.has-photo .page::before { opacity: .45; }

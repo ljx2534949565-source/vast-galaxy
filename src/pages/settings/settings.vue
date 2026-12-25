@@ -404,6 +404,25 @@
         </view>
         <view class="hint">翻页前有一条 0.3 秒进度线，点一下就能停在本题。</view>
       </view>
+      <view class="card glass-card fade-up" style="margin-top: 20rpx">
+        <view class="card-head">
+          <view class="card-title-wrap">
+            <view class="card-title">切换下一题自动朗读</view>
+            <view class="card-copy">翻到下一题时自动读出新单词，默认关闭</view>
+          </view>
+          <view
+            class="toggle"
+            :class="{ on: settings.autoSpeak }"
+            role="switch"
+            :aria-checked="settings.autoSpeak"
+            aria-label="切换下一题自动朗读开关"
+            @click="toggleAutoSpeak"
+          >
+            <view class="toggle-knob" />
+          </view>
+        </view>
+        <view class="hint">学习、复习、错题专练和快速测验都会生效；中→英模式下不会提前朗读，避免剧透答案。</view>
+      </view>
       </view>
 
       <view class="setting-block">
@@ -720,6 +739,11 @@ function trySound(kind: 'correct' | 'wrong') {
 
 function toggleAutoNext() {
   settings.setAutoNext(!settings.autoNext);
+  void playTapFeedback();
+}
+
+function toggleAutoSpeak() {
+  settings.setAutoSpeak(!settings.autoSpeak);
   void playTapFeedback();
 }
 

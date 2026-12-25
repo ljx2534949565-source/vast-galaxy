@@ -2,12 +2,17 @@ import type { Sm2Card } from './sm2';
 import { ACCENT_THEME_DEFAULT, normalizeAccentTheme, type AccentThemeName } from './accentTheme';
 import { DEFAULT_DIRECTION, normalizeDirection, type DirectionMode } from './direction';
 import { scopesOf } from './scopes';
+import type { DailyStudyLog } from './heatmap';
 
-export const SCHEMA_VERSION = 1;
+import { mapWordIdV1ToV2 } from '@/data/wordIdMapV1ToV2';
+
+export const SCHEMA_VERSION = 2;
 export const STORAGE_KEYS = {
   meta: 'ky_v1_meta',
   progress: 'ky_v1_progress',
   mistakes: 'ky_v1_mistakes',
+  wrongCounts: 'ky_v1_wrong_counts',
+  dailyLog: 'ky_v1_daily_log',
   settings: 'ky_v1_settings',
   background: 'ky_v1_background',
   wallpapers: 'ky_v1_wallpapers',
@@ -145,6 +150,8 @@ export interface Settings {
   glassEffect: boolean;
   /** 答对后是否自动翻到下一题 */
   autoNext: boolean;
+  /** 切换下一题时自动朗读新单词（默认关，中→英不朗读） */
+  autoSpeak: boolean;
   /** 触感反馈总开关 */
   haptic: boolean;
   /** 答题音效总开关（默认关，用户自己开） */
@@ -169,6 +176,8 @@ export interface BackupPayload {
   data: {
     progress: Record<string, Sm2Card>;
     mistakes: MistakeItem[];
+    wrongCounts?: Record<string, number>;
+    dailyLog?: Record<string, DailyStudyLog>;
     settings: Settings;
     lessonTimes?: Record<string, LessonTimeRecord>;
   };
@@ -183,6 +192,7 @@ const defaultSettings = (): Settings => ({
   glassMode: GLASS_MODE_DEFAULT,
   glassEffect: true,
   autoNext: false,
+  autoSpeak: false,
   haptic: true,
   sound: false,
   correctSound: 'warm_pop',
@@ -264,6 +274,185 @@ export function saveMistakes(mistakes: MistakeItem[]): void {
   write(STORAGE_KEYS.mistakes, mistakes);
 }
 
+const DAILY_LOG_KEY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function isValidCalendarDateKey(key: string): boolean {
+  const match = DAILY_LOG_KEY_PATTERN.exec(key);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day;
+}
+
+function toNonNegInt(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.floor(raw);
+}
+
+/** 清洗永久错次账本：只保留正整数 key（无前导零）与正整数 count。 */
+export function sanitizeWrongCounts(value: unknown): Record<string, number> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const clean: Record<string, number> = {};
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!/^[1-9]\d*$/.test(key)) continue;
+    if (typeof raw !== 'number' || !Number.isInteger(raw) || raw <= 0) continue;
+    clean[key] = raw;
+  }
+  return clean;
+}
+
+/** 将 v1 的永久错次账本重映射到 v2；映射到同一代表词时错次相加，脏 ID 丢弃。 */
+export function migrateWrongCountsV1ToV2(
+  counts: Record<string, number>,
+  mapper: (oldId: number) => number | null = mapWordIdV1ToV2
+): Record<string, number> {
+  const migrated: Record<string, number> = {};
+  for (const [rawKey, rawCount] of Object.entries(counts)) {
+    if (!/^[1-9]\d*$/.test(rawKey)) continue;
+    if (typeof rawCount !== 'number' || !Number.isInteger(rawCount) || rawCount <= 0) continue;
+    const oldId = Number(rawKey);
+    const newId = mapper(oldId);
+    if (newId === null || !Number.isInteger(newId) || newId < 1) continue;
+    const targetKey = String(newId);
+    migrated[targetKey] = (migrated[targetKey] || 0) + rawCount;
+  }
+  return migrated;
+}
+
+export function getWrongCounts(): Record<string, number> {
+  return sanitizeWrongCounts(read<unknown>(STORAGE_KEYS.wrongCounts, {}));
+}
+
+export function saveWrongCounts(counts: Record<string, number>): void {
+  write(STORAGE_KEYS.wrongCounts, sanitizeWrongCounts(counts));
+}
+
+/** 从历史 progress.lapses 与 mistakes.wrongCount 无损回填永久错次种子（取两者最大值，仅保留 > 0）。 */
+export function seedWrongCountsFromLegacy(
+  progress: Record<string, Sm2Card>,
+  mistakes: MistakeItem[]
+): Record<string, number> {
+  const seeded: Record<string, number> = {};
+  for (const [rawKey, card] of Object.entries(progress)) {
+    if (!/^[1-9]\d*$/.test(rawKey) || !card || typeof card !== 'object') continue;
+    const lapses = toNonNegInt(card.lapses);
+    if (lapses > 0) seeded[rawKey] = Math.max(seeded[rawKey] || 0, lapses);
+  }
+  for (const item of mistakes) {
+    if (!item || !Number.isInteger(item.wordId) || item.wordId < 1) continue;
+    const key = String(item.wordId);
+    const wrongCount = toNonNegInt(item.wrongCount);
+    if (wrongCount > 0) seeded[key] = Math.max(seeded[key] || 0, wrongCount);
+  }
+  return seeded;
+}
+
+/** 清洗每日学习日志：只保留合法 YYYY-MM-DD 键与非负整数，并纠正 correct + wrong <= studied 与 nemesisCleared <= correct。 */
+export function sanitizeDailyLog(value: unknown): Record<string, DailyStudyLog> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const clean: Record<string, DailyStudyLog> = {};
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!isValidCalendarDateKey(key)) continue;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const entry = raw as Partial<DailyStudyLog>;
+    const studied = toNonNegInt(entry.studied);
+    const correct = Math.min(toNonNegInt(entry.correct), studied);
+    const wrong = Math.min(toNonNegInt(entry.wrong), Math.max(0, studied - correct));
+    const nemesisCleared = Math.min(toNonNegInt(entry.nemesisCleared), correct);
+    clean[key] = { studied, correct, wrong, nemesisCleared };
+  }
+  return clean;
+}
+
+export function getDailyLog(): Record<string, DailyStudyLog> {
+  return sanitizeDailyLog(read<unknown>(STORAGE_KEYS.dailyLog, {}));
+}
+
+export function saveDailyLog(log: Record<string, DailyStudyLog>): void {
+  write(STORAGE_KEYS.dailyLog, sanitizeDailyLog(log));
+}
+
+function chunkRecordFits(key: string): boolean {
+  const match = /^chunk:(\d+)$/.exec(key);
+  if (!match) return true;
+  const id = Number(match[1]);
+  return Number.isInteger(id) && id >= 1 && id <= scopesOf('chunk').length;
+}
+
+const STATUS_RANK: Record<Sm2Card['status'], number> = {
+  new: 0,
+  learning: 1,
+  mastered: 2
+};
+
+/**
+ * 合并两张映射到同一新词 ID 的 SM-2 卡片，保留学习进度更优的完整卡片。
+ * 优先级：status（mastered > learning > new）→ repetitions 更大 → interval 更长 → dueDate 更晚 → ef 更高。
+ */
+export function mergeSm2Cards(a: Sm2Card, b: Sm2Card): Sm2Card {
+  const statusDiff = (STATUS_RANK[b.status] ?? 0) - (STATUS_RANK[a.status] ?? 0);
+  if (statusDiff !== 0) return { ...(statusDiff > 0 ? b : a) };
+  if (b.repetitions !== a.repetitions) return { ...(b.repetitions > a.repetitions ? b : a) };
+  if (b.interval !== a.interval) return { ...(b.interval > a.interval ? b : a) };
+  if (b.dueDate !== a.dueDate) return { ...(b.dueDate > a.dueDate ? b : a) };
+  if (b.ef !== a.ef) return { ...(b.ef > a.ef ? b : a) };
+  return { ...a };
+}
+
+/** 将 v1 的学习进度重映射到 v2；冲突卡片按 mergeSm2Cards 取优，无法映射的脏 ID 丢弃。 */
+export function migrateProgressV1ToV2(
+  progress: Record<string, Sm2Card>,
+  mapper: (oldId: number) => number | null = mapWordIdV1ToV2
+): Record<string, Sm2Card> {
+  const migrated: Record<string, Sm2Card> = {};
+  for (const [rawKey, card] of Object.entries(progress)) {
+    if (!/^\d+$/.test(rawKey) || !card || typeof card !== 'object') continue;
+    const oldId = Number(rawKey);
+    const newId = mapper(oldId);
+    if (newId === null || !Number.isInteger(newId) || newId < 1) continue;
+    const nextCard: Sm2Card = { ...card, wordId: newId };
+    const targetKey = String(newId);
+    migrated[targetKey] = migrated[targetKey]
+      ? mergeSm2Cards(migrated[targetKey], nextCard)
+      : nextCard;
+  }
+  return migrated;
+}
+
+/** 将 v1 的错题本重映射到 v2；同词合并（wrongCount 求和、lastWrongAt 取最大、sources 去重并集），脏 ID 丢弃。 */
+export function migrateMistakesV1ToV2(
+  mistakes: MistakeItem[],
+  mapper: (oldId: number) => number | null = mapWordIdV1ToV2
+): MistakeItem[] {
+  const merged = new Map<number, MistakeItem>();
+  for (const item of mistakes) {
+    if (!item || !Number.isInteger(item.wordId)) continue;
+    const newId = mapper(item.wordId);
+    if (newId === null || !Number.isInteger(newId) || newId < 1) continue;
+    const wrongCount = Number.isFinite(item.wrongCount) ? item.wrongCount : 0;
+    const lastWrongAt = Number.isFinite(item.lastWrongAt) ? item.lastWrongAt : 0;
+    const sources = Array.isArray(item.sources) ? item.sources : [];
+    const existing = merged.get(newId);
+    if (existing) {
+      existing.wrongCount += wrongCount;
+      existing.lastWrongAt = Math.max(existing.lastWrongAt, lastWrongAt);
+      for (const source of sources) {
+        if (!existing.sources.includes(source)) existing.sources.push(source);
+      }
+    } else {
+      merged.set(newId, {
+        wordId: newId,
+        wrongCount,
+        lastWrongAt,
+        sources: [...new Set(sources)]
+      });
+    }
+  }
+  return [...merged.values()];
+}
+
 export function getLessonTimes(): Record<string, LessonTimeRecord> {
   const value = read<Record<string, LessonTimeRecord>>(STORAGE_KEYS.lessonTime, {});
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -275,6 +464,7 @@ export function getLessonTimes(): Record<string, LessonTimeRecord> {
     if (!normalized) continue;
     const words = Number.isFinite(item.words) ? Number(item.words) : 0;
     if (!epicRecordFits(normalized.key, words)) continue;
+    if (!chunkRecordFits(normalized.key)) continue;
     // 迁移期新旧键可能共存，新格式优先，旧键不覆盖已有成绩
     if (normalized.legacy && clean[normalized.key]) continue;
     const round = normalizeRound(item.round);
@@ -310,6 +500,8 @@ export function getSettings(): Settings {
     glassEffect: value.glassEffect !== false,
     // 旧存档没有这一项，按关闭处理——自动翻页属于改变节奏的选项，得用户自己打开
     autoNext: value.autoNext === true,
+    // 旧存档没有这一项，默认关闭——翻题自动朗读可能打扰人或缺少离线语音
+    autoSpeak: value.autoSpeak === true,
     // 触感默认开：老用户升级后手感不该突然消失
     haptic: value.haptic !== false,
     // 音效默认关：这是新东西，且答对答错突然出声会打扰人，得用户自己开
@@ -597,9 +789,9 @@ function migrateWallpaperHistory(): void {
 }
 
 export function migrateSchema(): void {
-  const meta = read<{ schemaVersion?: number }>(STORAGE_KEYS.meta, {});
+  const meta = read<{ schemaVersion?: number; createdAt?: string }>(STORAGE_KEYS.meta, {});
   const version = Number(meta.schemaVersion || 0);
-  if (version < SCHEMA_VERSION) {
+  if (version < 1) {
     const oldProgress = uni.getStorageSync('ky_progress');
     const oldMistakes = uni.getStorageSync('ky_mistakes');
     const oldSettings = uni.getStorageSync('ky_settings');
@@ -607,9 +799,36 @@ export function migrateSchema(): void {
     if (!isEmpty(oldMistakes)) writeIfEmpty(STORAGE_KEYS.mistakes, oldMistakes);
     if (!isEmpty(oldSettings)) writeIfEmpty(STORAGE_KEYS.settings, oldSettings);
   }
+  if (version < 2) {
+    const progress = getProgress();
+    if (Object.keys(progress).length > 0) {
+      saveProgress(migrateProgressV1ToV2(progress));
+    }
+    const mistakes = getMistakes();
+    if (mistakes.length > 0) {
+      saveMistakes(migrateMistakesV1ToV2(mistakes));
+    }
+    const wrongCounts = getWrongCounts();
+    if (Object.keys(wrongCounts).length > 0) {
+      saveWrongCounts(migrateWrongCountsV1ToV2(wrongCounts));
+    }
+    const rawTimes = read<Record<string, LessonTimeRecord>>(STORAGE_KEYS.lessonTime, {});
+    if (rawTimes && typeof rawTimes === 'object' && !Array.isArray(rawTimes) && Object.keys(rawTimes).length > 0) {
+      const cleaned: Record<string, LessonTimeRecord> = {};
+      let changed = false;
+      for (const [key, record] of Object.entries(rawTimes)) {
+        if (!chunkRecordFits(key)) {
+          changed = true;
+          continue;
+        }
+        cleaned[key] = record;
+      }
+      if (changed) saveLessonTimes(cleaned);
+    }
+  }
   write(STORAGE_KEYS.meta, {
     schemaVersion: SCHEMA_VERSION,
-    createdAt: read(STORAGE_KEYS.meta, {}).createdAt || new Date().toISOString(),
+    createdAt: meta.createdAt || new Date().toISOString(),
     updatedAt: new Date().toISOString()
   });
 }
@@ -639,6 +858,10 @@ export function initStorage(): void {
   migrateWallpaperHistory();
   writeIfEmpty(STORAGE_KEYS.progress, {});
   writeIfEmpty(STORAGE_KEYS.mistakes, []);
+  if (isEmpty(uni.getStorageSync(STORAGE_KEYS.wrongCounts))) {
+    write(STORAGE_KEYS.wrongCounts, seedWrongCountsFromLegacy(getProgress(), getMistakes()));
+  }
+  writeIfEmpty(STORAGE_KEYS.dailyLog, {});
   writeIfEmpty(STORAGE_KEYS.settings, defaultSettings());
   writeIfEmpty(STORAGE_KEYS.lessonTime, {});
 }
@@ -678,6 +901,8 @@ export function exportBackup(): string {
     data: {
       progress: getProgress(),
       mistakes: getMistakes(),
+      wrongCounts: getWrongCounts(),
+      dailyLog: getDailyLog(),
       settings: getSettings(),
       lessonTimes: getLessonTimes()
     }
@@ -716,8 +941,18 @@ export function importBackup(json: string): { progressCount: number; mistakeCoun
   }
   assertBackup(parsed);
   const current = getSettings();
-  saveProgress(parsed.data.progress);
-  saveMistakes(parsed.data.mistakes);
+  const needsV1ToV2 = parsed.schemaVersion < 2;
+  const progress = needsV1ToV2 ? migrateProgressV1ToV2(parsed.data.progress) : parsed.data.progress;
+  const mistakes = needsV1ToV2 ? migrateMistakesV1ToV2(parsed.data.mistakes) : parsed.data.mistakes;
+  saveProgress(progress);
+  saveMistakes(mistakes);
+  const wrongCounts = parsed.data.wrongCounts !== undefined
+    ? (needsV1ToV2
+      ? migrateWrongCountsV1ToV2(sanitizeWrongCounts(parsed.data.wrongCounts))
+      : sanitizeWrongCounts(parsed.data.wrongCounts))
+    : seedWrongCountsFromLegacy(progress, mistakes);
+  saveWrongCounts(wrongCounts);
+  saveDailyLog(sanitizeDailyLog(parsed.data.dailyLog));
   saveSettings({
     // 恢复备份时把主题也带回来；备份里没有这一项就沿用本机当前的档位
     theme: parsed.data.settings?.theme === undefined ? current.theme : normalizeTheme(parsed.data.settings.theme),
@@ -733,6 +968,7 @@ export function importBackup(json: string): { progressCount: number; mistakeCoun
       ? current.glassEffect
       : parsed.data.settings.glassEffect !== false,
     autoNext: parsed.data.settings?.autoNext === true,
+    autoSpeak: parsed.data.settings?.autoSpeak === true,
     haptic: parsed.data.settings?.haptic !== false,
     // 音效：备份里带了就照它（含白名单），没带就沿用本机当前设置
     sound: parsed.data.settings?.sound === undefined ? current.sound : parsed.data.settings.sound === true,
@@ -749,7 +985,7 @@ export function importBackup(json: string): { progressCount: number; mistakeCoun
   // 备份是"整体替换"语义：旧版本导出的包里没有这一项，按空表处理，不残留本机旧记录
   saveLessonTimes(getLessonTimesFrom(parsed.data.lessonTimes));
   write(STORAGE_KEYS.meta, { schemaVersion: SCHEMA_VERSION, updatedAt: new Date().toISOString() });
-  return { progressCount: Object.keys(parsed.data.progress).length, mistakeCount: parsed.data.mistakes.length };
+  return { progressCount: Object.keys(progress).length, mistakeCount: mistakes.length };
 }
 
 /** 备份里的成绩记录做一次清洗，非法条目直接丢掉，不让脏数据进本地。 */
@@ -762,6 +998,7 @@ function getLessonTimesFrom(value: unknown): Record<string, LessonTimeRecord> {
     if (!normalized) continue;
     const words = Number.isFinite(item.words) ? Number(item.words) : 0;
     if (!epicRecordFits(normalized.key, words)) continue;
+    if (!chunkRecordFits(normalized.key)) continue;
     if (normalized.legacy && clean[normalized.key]) continue;
     const round = normalizeRound(item.round);
     const rank = normalizeRank(item.rank);

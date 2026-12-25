@@ -126,7 +126,14 @@
               </button>
             </view>
 
-            <view class="answer-note" :class="noteTone ? `note-${noteTone}` : ''">{{ note }}</view>
+            <view class="answer-feedback">
+              <view class="answer-note" :class="[noteTone ? `note-${noteTone}` : '', { 'is-nemesis-clear': nemesisDefeated }]">{{ note }}</view>
+              <text
+                v-if="currentWrongBadge"
+                class="wrong-history-pill"
+                :class="`is-${currentWrongBadge.level}`"
+              >历史错 {{ currentWrongBadge.count }} 次</text>
+            </view>
 
             <view v-if="autoPending" class="auto-next" @click="cancelAutoNext">
               <view class="auto-next-track"><view class="auto-next-fill" /></view>
@@ -187,6 +194,13 @@
       </view>
     </view>
 
+    <SessionMistakeOrb
+      :items="sessionWrongWords"
+      :wrong-counts="store.wrongCounts"
+      @open="onMistakeOrbOpen"
+      @close="onMistakeOrbClose"
+    />
+
     <ConfirmDialog
       v-if="dialog"
       :model-value="true"
@@ -206,12 +220,15 @@ import { computed, ref, watch } from 'vue';
 import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
+import SessionMistakeOrb from '@/components/SessionMistakeOrb.vue';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
 import { useTTS } from '@/composables/useTTS';
 import { distractors, shuffle, type WordItem } from '@/utils/quiz';
 import { playCelebrateFeedback, playCorrectFeedback, playCorrectSound, playTapFeedback, playWrongFeedback, playWrongSound } from '@/utils/feedback';
 import { RANK_MIN_ANSWERS, RANK_MIN_ACCURACY, isCelebrationRank, paceForRound } from '@/utils/pace';
+import { clearSessionMistakes, recordSessionMistake, type SessionMistakeEntry } from '@/utils/sessionMistakes';
+import { getStubbornBadge } from '@/utils/wrongStats';
 import {
   DIRECTION_OPTIONS,
   answerOf,
@@ -230,7 +247,7 @@ const store = useProgressStore();
 const settings = useSettingsStore();
 const { speak, stop } = useTTS();
 const letters = ['A', 'B', 'C', 'D', 'E'];
-const mode = ref<'review' | 'new' | 'mistakes'>('review');
+const mode = ref<'review' | 'new' | 'mistakes' | 'nemesis'>('review');
 const selectedUnit = ref(1);
 const selectedLesson = ref(1);
 /** 当前背诵块：课 / Unit / Chunk / Epic / Astra 统一用它描述 */
@@ -249,6 +266,13 @@ const feedbackKey = ref(0);
 const questionKey = ref(0);
 const note = ref('');
 const noteTone = ref<'' | 'correct' | 'wrong'>('');
+const nemesisDefeated = ref(false);
+let lastAnswerWasNemesisCleared = false;
+/** 仅存于本轮内存的错词记录，绝不持久化 */
+const sessionWrongWords = ref<SessionMistakeEntry[]>([]);
+const orbOpen = ref(false);
+let orbOpenedAt = 0;
+let orbPausedAutoNext = false;
 const guessUsed = ref(false);
 const pickerLocked = ref(false);
 const powder = ref(false);
@@ -275,6 +299,11 @@ let hiddenAt = 0;
 let tickTimer: ReturnType<typeof setInterval> | null = null;
 const pickerOpen = ref(false);
 const current = computed(() => queue.value[index.value] as WordItem | undefined);
+const currentWrongBadge = computed(() => {
+  if (!locked.value || !current.value) return null;
+  const badge = getStubbornBadge(store.wrongCountOf(current.value.id));
+  return badge.level === 'none' ? null : badge;
+});
 const isLast = computed(() => index.value >= queue.value.length - 1);
 const canGuess = computed(() => locked.value && !guessUsed.value && !!current.value && pickedId.value === current.value.id);
 /** 错题本里现有多少条：结算页只在有错题时给入口 */
@@ -434,21 +463,31 @@ const nextScopeLabel = computed(() => {
 });
 const title = computed(() => {
   if (mode.value === 'new') return currentScope.value?.name ?? '学新词';
-  return { review: '今日复习', new: '', mistakes: '错题本专练' }[mode.value];
+  return { review: '今日复习', new: '', mistakes: '错题本专练', nemesis: '清剿宿敌' }[mode.value];
 });
-const subtitle = computed(() => (current.value ? hintText.value : '每一次完成都值得肯定'));
+const subtitle = computed(() => {
+  if (current.value) return hintText.value;
+  if (mode.value === 'nemesis' && !answeredCount.value) return '按历史错次排序 · 集中清剿';
+  return '每一次完成都值得肯定';
+});
 const emptyTitle = computed(() => {
   const astra = currentScope.value?.mode === 'astra';
   if (answeredCount.value || historicBest.value !== null) {
+    if (mode.value === 'nemesis') return '本轮清剿完成';
     return astra ? 'Astra 一整轮完成' : `本 ${scopeLabel.value} 学习完成`;
   }
   if (mode.value === 'review') return '今天没有到期词汇';
   if (mode.value === 'mistakes') return '错题本已经清空';
+  if (mode.value === 'nemesis') return '暂无顽固错词';
   return astra ? 'Astra 已学完一轮' : `本 ${scopeLabel.value} 已学完`;
 });
 const emptyCopy = computed(() => {
-  if (answeredCount.value) return '答错的词已进入错题本，明天会再见到它们。';
+  if (answeredCount.value) {
+    if (mode.value === 'nemesis') return '本轮顽固词已过一遍；答错的词已记入错题本，随时可再来清剿。';
+    return '答错的词已进入错题本，明天会再见到它们。';
+  }
   if (historicBest.value !== null) return '这是上一次完成时留下的记录，可以随时重学。';
+  if (mode.value === 'nemesis') return '正常刷词或做测验后出现错词，这里会按历史错次挑出顽固词供你清剿。';
   if (currentScope.value?.mode === 'astra') return '这一轮是全词乱序，随时可以从头再来。';
   return `可以继续学下一个 ${scopeLabel.value}，或进行一次快速测验。`;
 });
@@ -511,15 +550,61 @@ function formatClock(ms: number) {
   const seconds = total % 60;
   return minutes > 0 ? `${minutes}:${String(seconds).padStart(2, '0')}` : `${seconds}s`;
 }
+function resetSessionMistakes() {
+  sessionWrongWords.value = clearSessionMistakes();
+}
+function onMistakeOrbOpen() {
+  if (orbOpen.value) return;
+  if (autoPending.value) {
+    cancelAutoNext();
+    orbPausedAutoNext = true;
+  }
+  orbOpenedAt = Date.now();
+  orbOpen.value = true;
+  if (!locked.value && questionStartedAt > 0) clock.value = orbOpenedAt;
+}
+function onMistakeOrbClose() {
+  const paused = orbOpenedAt > 0 ? Math.max(0, Date.now() - orbOpenedAt) : 0;
+  orbOpenedAt = 0;
+  orbOpen.value = false;
+  if (paused > 0 && questionStartedAt > 0 && !locked.value) {
+    questionStartedAt += paused;
+  }
+  clock.value = Date.now();
+  if (orbPausedAutoNext) {
+    orbPausedAutoNext = false;
+    if (
+      locked.value
+      && !isLast.value
+      && !!current.value
+      && settings.autoNext
+      && !guessUsed.value
+      && pickedId.value === current.value.id
+    ) {
+      scheduleAutoNext();
+    }
+  }
+}
+function scheduleAutoNext() {
+  if (autoNextTimer) clearTimeout(autoNextTimer);
+  autoPending.value = true;
+  autoNextTimer = setTimeout(() => {
+    autoNextTimer = null;
+    autoPending.value = false;
+    nextQuestion();
+  }, AUTO_NEXT_MS);
+}
 function setupOptions() {
   const word = queue.value[index.value];
   questionKey.value += 1;
   // 随机档的方向在切题这一刻定下来，本题内不会自己变
   activeDirection.value = directionPlan.value[index.value] ?? resolveDirection(directionMode.value);
-  // 没有题（已学完的课）就别开计时器：否则结算页的「用时」会随着停留一直涨
+  // 没有题（已学完的课 / 进入结算）就别开计时器，并清空本轮错词悬浮球
   questionStartedAt = word ? Date.now() : 0;
   clock.value = questionStartedAt || clock.value;
   clearTimers();
+  orbPausedAutoNext = false;
+  if (!word) resetSessionMistakes();
   pickedId.value = null;
   locked.value = false;
   settled.value = false;
@@ -527,6 +612,8 @@ function setupOptions() {
   feedback.value = '';
   note.value = '';
   noteTone.value = '';
+  nemesisDefeated.value = false;
+  lastAnswerWasNemesisCleared = false;
   guessUsed.value = false;
   options.value = word ? shuffle([word, ...distractors(word, 4)]) : [];
 }
@@ -560,12 +647,16 @@ function scopePool(scope: ScopeDef | null): WordItem[] {
 }
 function buildQueue() {
   if (!store.loaded) store.init();
+  resetSessionMistakes();
+  orbPausedAutoNext = false;
   const pool =
     mode.value === 'review'
       ? store.dueWords()
       : mode.value === 'mistakes'
         ? store.mistakeWords()
-        : scopePool(currentScope.value);
+        : mode.value === 'nemesis'
+          ? store.nemesisPool
+          : scopePool(currentScope.value);
   queue.value = shuffle(pool);
   directionPlan.value = planDirections(directionMode.value, queue.value.length);
   index.value = 0;
@@ -698,6 +789,11 @@ function answer(option: WordItem) {
   }
   pickedId.value = option.id;
   const correct = option.id === word.id;
+  const prevWrongCount = store.wrongCountOf(word.id);
+  const isNemesisCleared = correct && prevWrongCount >= 3;
+  const showNemesisDefeated = correct && (prevWrongCount >= 5 || (mode.value === 'nemesis' && prevWrongCount >= 3));
+  lastAnswerWasNemesisCleared = isNemesisCleared;
+  nemesisDefeated.value = showNemesisDefeated;
   answeredCount.value += 1;
   if (correct) {
     correctCount.value += 1;
@@ -706,9 +802,14 @@ function answer(option: WordItem) {
   }
   feedback.value = correct ? 'feedback-correct' : 'feedback-wrong';
   feedbackKey.value += 1;
-  note.value = correct ? '掌握 +1' : `正确答案是「${answerOf(word, activeDirection.value)}」`;
+  note.value = showNemesisDefeated
+    ? '宿敌击破！'
+    : correct
+      ? '掌握 +1'
+      : `正确答案是「${answerOf(word, activeDirection.value)}」`;
   noteTone.value = correct ? 'correct' : 'wrong';
   store.gradeWord(word.id, correct ? 'known' : 'forgot');
+  store.recordDailyAnswer({ correct, isNemesisCleared });
   if (correct) {
     // 先给触感再改状态：原生 bridge 只是一次 postMessage，开销可忽略；
     // 放在渲染前，触感才和爆散同时到达（之前延后 30ms 反而错位）
@@ -721,14 +822,10 @@ function answer(option: WordItem) {
     }, 760);
     // 最后一题不自动翻：直接跳到结算页会来不及看，留给用户点「完成本课」
     if (settings.autoNext && !isLast.value) {
-      autoPending.value = true;
-      autoNextTimer = setTimeout(() => {
-        autoNextTimer = null;
-        autoPending.value = false;
-        nextQuestion();
-      }, AUTO_NEXT_MS);
+      scheduleAutoNext();
     }
   } else {
+    sessionWrongWords.value = recordSessionMistake(sessionWrongWords.value, word);
     // 三下短促「哒-哒-哒」，和选项左右摇头的 320ms 动画对齐
     void playWrongFeedback();
     void playWrongSound();
@@ -769,8 +866,13 @@ function markGuess() {
   const word = current.value;
   if (!word || !canGuess.value) return;
   cancelAutoNext();
+  orbPausedAutoNext = false;
   guessUsed.value = true;
   store.guessWord(word.id);
+  store.adjustDailyGuess({ wasNemesisCleared: lastAnswerWasNemesisCleared });
+  lastAnswerWasNemesisCleared = false;
+  nemesisDefeated.value = false;
+  sessionWrongWords.value = recordSessionMistake(sessionWrongWords.value, word);
   note.value = '已记入错题本，明天重来';
   noteTone.value = 'wrong';
   feedback.value = 'feedback-wrong';
@@ -780,15 +882,19 @@ function markGuess() {
 function nextQuestion() {
   if (!locked.value) return;
   cancelAutoNext();
+  orbPausedAutoNext = false;
   index.value += 1;
   setupOptions();
+  if (settings.autoSpeak && current.value && !isZh2En.value) {
+    speak(current.value.word, { silent: true }).catch(() => undefined);
+  }
   // 翻页回到顶部：结算卡从第一条像素开始显示，普通题也不会被 .page 的残余 scrollTop 顶出去
   scrollPageTop(current.value ? 160 : 220);
 }
 
 onLoad((parameter) => {
   const requested = parameter?.mode;
-  mode.value = requested === 'new' || requested === 'mistakes' ? requested : 'review';
+  mode.value = requested === 'new' || requested === 'mistakes' || requested === 'nemesis' ? requested : 'review';
   pickerLocked.value = false;
   pickerOpen.value = false;
   if (mode.value === 'new') {
@@ -822,9 +928,9 @@ onLoad((parameter) => {
   }
   buildQueue();
   clock.value = Date.now();
-  // 只在"正在作答"时刷新：锁定后数字本来就不动，没必要让整个学习页每秒重渲染一次
+  // 只在"正在作答"且未展开本轮错词浮层时刷新
   tickTimer = setInterval(() => {
-    if (locked.value) return;
+    if (locked.value || orbOpen.value) return;
     clock.value = Date.now();
   }, 1000);
 });
@@ -833,16 +939,23 @@ onHide(() => {
   hiddenAt = Date.now();
   // 后台不该替用户翻页，回来保持原题
   cancelAutoNext();
+  orbPausedAutoNext = false;
 });
 onShow(() => {
   if (hiddenAt) {
-    if (questionStartedAt) questionStartedAt += Date.now() - hiddenAt;
+    const hiddenDur = Math.max(0, Date.now() - hiddenAt);
     hiddenAt = 0;
+    // 浮层已展开时由 onMistakeOrbClose 统一补偿暂停时长，避免重复顺延
+    if (!orbOpen.value && questionStartedAt > 0 && !locked.value) questionStartedAt += hiddenDur;
   }
-  clock.value = Date.now();
+  if (!orbOpen.value) clock.value = Date.now();
 });
 onUnload(() => {
   clearTimers();
+  orbPausedAutoNext = false;
+  orbOpen.value = false;
+  orbOpenedAt = 0;
+  resetSessionMistakes();
   if (tickTimer) clearInterval(tickTimer);
   tickTimer = null;
   stop();
@@ -891,7 +1004,7 @@ onUnload(() => {
 .stage-col { display: contents; }
 .stage-col-prompt .prompt { order: 1; }
 .stage-col-answer .option-list { order: 2; }
-.stage-col-answer .answer-note { order: 3; }
+.stage-col-answer .answer-feedback { order: 3; }
 .stage-col-answer .auto-next, .stage-col-answer .action-row { order: 4; }
 .stage-col-prompt .pace-card { order: 5; }
 .stage-progress { height: 6rpx; margin: 0 10rpx 24rpx; border-radius: 8rpx; background: var(--surface-soft); overflow: hidden; }
@@ -1086,9 +1199,15 @@ onUnload(() => {
 /* 中→英模式的选项是英文单词，给一点字距更像一个词条 */
 .option.is-en .option-text { font-size: 32rpx; font-weight: 640; letter-spacing: .4rpx; }
 .option-mark { flex: 0 0 auto; margin-left: 14rpx; color: var(--text-secondary); }
-.answer-note { min-height: 52rpx; padding: 16rpx 6rpx 0; text-align: center; color: var(--text-secondary); font-size: 23rpx; opacity: 0; transition: opacity 200ms ease; }
+.answer-feedback { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10rpx 14rpx; min-height: 52rpx; padding: 16rpx 6rpx 0; }
+.answer-note { min-height: 0; padding: 0; text-align: center; color: var(--text-secondary); font-size: 23rpx; opacity: 0; transition: opacity 200ms ease; }
 .answer-note.note-correct { color: var(--success); opacity: 1; }
 .answer-note.note-wrong { color: var(--danger); opacity: 1; }
+.answer-note.is-nemesis-clear { font-weight: 760; letter-spacing: .5rpx; }
+.wrong-history-pill { display: inline-flex; align-items: center; padding: 3rpx 12rpx; border-radius: 999rpx; border: 1rpx solid var(--line); background: var(--surface-soft); color: var(--text-secondary); font-size: 19rpx; font-weight: 680; line-height: 1.4; white-space: nowrap; }
+.wrong-history-pill.is-watch { color: var(--text-secondary); background: var(--surface-soft); border-color: var(--line); }
+.wrong-history-pill.is-habitual { color: #c2410c; background: rgba(249, 115, 22, 0.16); border-color: rgba(249, 115, 22, 0.42); }
+.wrong-history-pill.is-nemesis { color: #c81e3a; background: rgba(235, 64, 92, 0.18); border-color: rgba(235, 64, 92, 0.48); font-weight: 760; }
 .pace-card { display: flex; align-items: center; gap: 22rpx; margin-top: 32rpx; padding: 22rpx 24rpx 20rpx; border-radius: 24rpx; border: 1rpx solid var(--line); background: var(--surface-strong); box-shadow: 0 10rpx 26rpx var(--shadow-dark); }
 .pace-cell { display: flex; flex-direction: column; gap: 6rpx; min-width: 0; }
 .pace-label { color: var(--text-secondary); font-size: 20rpx; font-weight: 600; letter-spacing: 1.5rpx; }
@@ -1221,7 +1340,8 @@ html.is-wide .option.is-en .option-text { font-size: 36rpx; }
 html.is-tablet.is-wide .unit-scroll { white-space: normal; }
 html.is-tablet.is-wide .unit-list { display: flex; flex-wrap: wrap; justify-content: flex-start; }
 html.is-tablet.is-wide .unit-chip { margin: 0; flex: 0 0 auto; }
-html.is-wide .answer-note { text-align: left; padding: 14rpx 6rpx 0; }
+html.is-wide .answer-feedback { justify-content: flex-start; padding: 14rpx 6rpx 0; }
+html.is-wide .answer-note { text-align: left; }
 html.is-wide .action-row { margin-top: 10rpx; }
 html.is-wide .action-row button { min-height: 84rpx; }
 html.is-wide .pace-card { margin-top: 28rpx; padding: 26rpx 28rpx 24rpx; }
@@ -1242,5 +1362,20 @@ html.is-wide .empty-state { margin-top: 8vh; max-width: 760px; margin-left: auto
   .option.is-powder { opacity: 0; }
   .confetti { display: none; }
   .celebrate-title { animation: none; }
+}
+</style>
+
+<style>
+html[data-theme="dark"] .wrong-history-pill.is-habitual,
+html.has-photo.photo-dark .wrong-history-pill.is-habitual {
+  color: #fd9b59;
+  background: rgba(249, 115, 22, 0.24);
+  border-color: rgba(249, 115, 22, 0.54);
+}
+html[data-theme="dark"] .wrong-history-pill.is-nemesis,
+html.has-photo.photo-dark .wrong-history-pill.is-nemesis {
+  color: #ff8ea1;
+  background: rgba(239, 83, 111, 0.26);
+  border-color: rgba(255, 112, 136, 0.56);
 }
 </style>

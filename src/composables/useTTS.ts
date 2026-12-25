@@ -75,8 +75,12 @@ function withTimeout<T>(task: Promise<T>, ms: number, message: string): Promise<
   });
 }
 
+export interface SpeakOptions {
+  silent?: boolean;
+}
+
 export function useTTS() {
-  async function speak(rawText: string): Promise<void> {
+  async function speak(rawText: string, options?: SpeakOptions): Promise<void> {
     const text = rawText.trim();
     if (!text) return;
     try {
@@ -104,13 +108,15 @@ export function useTTS() {
       const voices = window.speechSynthesis.getVoices();
       const voice = voices.find((item) => item.lang.toLowerCase() === 'en-us') || voices.find((item) => item.lang.startsWith('en'));
       if (voice) utterance.voice = voice;
-      utterance.onerror = (event) => friendlyError(event.error || '语音播放被系统中断');
+      utterance.onerror = (event) => {
+        if (!options?.silent) friendlyError(event.error || '语音播放被系统中断');
+      };
       window.speechSynthesis.speak(utterance);
       return;
       // #endif
       throw new Error('当前平台不支持发音');
     } catch (error) {
-      friendlyError(error);
+      if (!options?.silent) friendlyError(error);
       throw error;
     }
   }

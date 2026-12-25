@@ -57,21 +57,19 @@ const liveTabs = ref<number[]>([]);
 /** 已经确定要翻过去、但 tab 还没提交：底栏胶囊提前跟着走 */
 const previewTab = ref<number | null>(null);
 
-/* ── 落地「结霜」（v3.7.1）──
+/* ── 落地平滑衔接（替代 800ms backdrop-filter 补间）──
    转场期间面板里的 backdrop-filter 被整片关掉（3D 变换下每帧重采样，必闪）。
-   如果落地那一帧直接恢复，就是「全透明 → 磨砂」的一帧跳变，用户感知到的卡顿
-   正是这一帧。现在的做法：落地先挂 is-thaw 把玻璃按到 blur(0)，下一帧再放开
-   过渡，让它补间到用户当前设定的档位（雾玻璃 / 液态玻璃都由 CSS 变量给出，
-   这里不需要分叉）。 */
+   过去落地后对 backdrop-filter 本身做 800ms 过渡，导致每帧全屏重算模糊半径、
+   切完 Tab 仍持续顿挫。现在落地即恢复模糊（仅 1 次采样），再以纯 GPU opacity
+   做极轻的 180ms 衔接，彻底消除落定后的 800ms 掉帧。 */
 const thaw = ref(false);
 const thawing = ref(false);
-/** 结霜时长：v3.7.2 从 400ms 放到 800ms（用户反馈「变太快，不像 400ms」）。
- *  与同文件 `.page.is-thawing` 里的 transition 时长必须完全一致，改一处等于改两处。 */
-const THAW_MS = 800;
+/** 与同文件 `.page.is-thawing` 里的 opacity transition 时长一致 */
+const THAW_MS = 180;
 let thawFrame = 0;
 let thawTimer = 0;
 
-/** 中断/收尾：把结霜状态整个摘掉（转场开始时也要调用，避免两条规则打架） */
+/** 中断/收尾：把衔接状态整个摘掉（转场开始时也要调用，避免两条规则打架） */
 function endThaw() {
   if (thawFrame) window.cancelAnimationFrame(thawFrame);
   thawFrame = 0;
@@ -82,35 +80,33 @@ function endThaw() {
 }
 
 /**
- * 开始结霜：必须等 is-thaw 真的画过一帧再放开过渡。
- * 同一帧里「blur(0) → 目标值」浏览器不会补间，会被合并成一次跳变。
+ * 落地后用轻量 GPU opacity 衔接：跳过 glass-off 与减少动态效果场景。
  */
 function startThaw() {
   if (thawFrame) window.cancelAnimationFrame(thawFrame);
   if (thawTimer) window.clearTimeout(thawTimer);
+  const skip = typeof document !== 'undefined' && document.documentElement.classList.contains('glass-off');
+  if (skip || reduceMotion()) {
+    endThaw();
+    return;
+  }
   thawFrame = window.requestAnimationFrame(() => {
-    // 读一次布局，逼浏览器把 blur(0) 这版样式算出来（起点必须落在 DOM 上）
-    if (typeof document !== 'undefined') void document.documentElement.offsetHeight;
-    // 双 rAF：这一帧画的还是 blur(0)，下一帧才改终点，浏览器才会补间
-    thawFrame = window.requestAnimationFrame(() => {
-      thawFrame = 0;
-      thawing.value = true;
-      thaw.value = false;
-      thawTimer = window.setTimeout(() => {
-        thawTimer = 0;
-        thawing.value = false;
-      }, THAW_MS + 120);
-    });
+    thawFrame = 0;
+    thawing.value = true;
+    thaw.value = false;
+    thawTimer = window.setTimeout(() => {
+      thawTimer = 0;
+      thawing.value = false;
+    }, THAW_MS + 60);
   });
 }
 
 /**
- * 落地：面板回到文档流、页面解锁，同时让玻璃从 0 补间回来。
- * thaw 与 turning 必须一起改 —— Vue 会把两个 class 合进同一次 patch，
- * 浏览器只会看到「is-turning 没了，但 is-thaw 在」这一个状态。
+ * 落地：面板回到文档流、页面解锁，同时触发轻量 GPU opacity 衔接。
  */
 function land(after?: () => void) {
-  thaw.value = true;
+  const skip = typeof document !== 'undefined' && document.documentElement.classList.contains('glass-off');
+  thaw.value = !skip && !reduceMotion();
   turning.value = false;
   liveTabs.value = [];
   turn = null;
@@ -672,18 +668,14 @@ onBeforeUnmount(() => {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
-/* 落地结霜：转场结束时如果让上面的 none 直接失效，卡片会在同一帧从「全透明」
-   跳到「磨砂」，用户感知到的卡顿就是这一帧。这里先把玻璃按到 blur(0)（视觉上
-   等价于 none），下一帧再放开过渡，补间到元素自己那份 backdrop-filter ——
-   雾玻璃 / 液态玻璃的模糊半径、饱和、亮度全都来自 CSS 变量，所以不用按档位分叉，
-   用户调成什么样，落地就结霜成什么样。 */
-.page.is-thaw :deep(.tab-panel .glass-card) {
-  -webkit-backdrop-filter: blur(0px) saturate(100%) brightness(100%) !important;
-  backdrop-filter: blur(0px) saturate(100%) brightness(100%) !important;
+/* 落地轻量衔接：转场结束即恢复毛玻璃（仅 1 次采样），不再对 backdrop-filter
+   本身做 800ms 逐帧补间；改为纯 GPU opacity 微过渡，消除切 Tab 后持续掉帧。 */
+.page.is-thaw :deep(.tab-panel.is-on .glass-card) {
+  opacity: 0.94;
 }
-.page.is-thawing :deep(.tab-panel .glass-card) {
-  /* 800ms 与 TS 里的 THAW_MS 保持一致 */
-  transition: -webkit-backdrop-filter 800ms cubic-bezier(.25,.7,.3,1), backdrop-filter 800ms cubic-bezier(.25,.7,.3,1);
+.page.is-thawing :deep(.tab-panel.is-on .glass-card) {
+  /* 180ms 与 TS 里的 THAW_MS 保持一致 */
+  transition: opacity 180ms ease-out;
 }
 /* 起手时页面滚到哪，转场层就从哪开始铺：内容整体上移同样的距离 */
 .tab-panel.is-live > :first-child {

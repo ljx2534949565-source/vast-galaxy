@@ -6,9 +6,9 @@ import { paceRank } from '@/utils/pace';
  * 背诵粒度。同一个词库按五种方式切块，成绩按 key 分开存，互不影响：
  * - lesson：一课（约 73 词），40 块
  * - unit：一个 Unit（4 课），10 块
- * - chunk：每 500 词一块（按词库顺序切片），6 块
+ * - chunk：每 500 词一块（按词库顺序切片，块数随词库动态计算）
  * - epic：前后两半——前 20 课 / 后 20 课（即 Unit 1–5 / Unit 6–10），2 块
- * - astra：全部 2931 词，1 块，整块乱序
+ * - astra：全词库 1 块，整块乱序
  */
 export type ScopeMode = 'lesson' | 'unit' | 'chunk' | 'epic' | 'astra';
 
@@ -23,7 +23,7 @@ export const LESSONS_PER_UNIT = 4;
  */
 export const EPIC_UNITS = 5;
 export const EPIC_BLOCKS = UNIT_COUNT / EPIC_UNITS;
-/** Astra 一轮从全词里随机抽这么多题：2931 题一次背不完，抽 100 才能反复刷分 */
+/** Astra 一轮从全词里随机抽这么多题：全词一次背不完，抽 100 才能反复刷分 */
 export const ASTRA_ROUND = 100;
 
 export const SCOPE_MODES: Array<{ key: ScopeMode; label: string; noun: string }> = [
@@ -190,7 +190,7 @@ function keyOfWord(mode: ScopeMode, word: WordItem, position: number): string {
 }
 
 /**
- * 课程板数据。只遍历词库一次——逐块过滤会让主页每次渲染扫 40 遍 2931 词。
+ * 课程板数据。只遍历词库一次——逐块过滤会让主页每次渲染扫 40 遍全词库。
  */
 export function buildBoard(
   mode: ScopeMode,

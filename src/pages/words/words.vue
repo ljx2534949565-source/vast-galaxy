@@ -81,10 +81,47 @@
           <view class="summary-copy-wrap">
             <view class="summary-title">先看一遍，再去做题</view>
             <view class="summary-copy">
-              这 {{ pool.length }} 个词按{{ shuffled ? '随机' : '词库' }}顺序排好；点右侧小喇叭听发音。看单词不记录成绩，也不改动掌握状态。
+              当前展示 {{ list.length }} / {{ pool.length }} 个词（{{ sortLabel }}）；点右侧小喇叭听发音。看单词不记录成绩，也不改动掌握状态。
             </view>
           </view>
-          <view class="summary-order" :class="{ on: shuffled }">{{ shuffled ? '乱序' : '顺序' }}</view>
+          <view class="summary-order" :class="{ on: sortMode !== 'order' }">{{ sortShortLabel }}</view>
+        </view>
+
+        <view class="words-controls">
+          <view class="sort-pills">
+            <button
+              class="control-pill"
+              :class="{ on: sortMode === 'order' }"
+              :aria-pressed="sortMode === 'order'"
+              @click="setSortMode('order')"
+            >
+              顺序
+            </button>
+            <button
+              class="control-pill"
+              :class="{ on: sortMode === 'shuffle' }"
+              :aria-pressed="sortMode === 'shuffle'"
+              @click="setSortMode('shuffle')"
+            >
+              乱序
+            </button>
+            <button
+              class="control-pill"
+              :class="{ on: sortMode === 'wrong' }"
+              :aria-pressed="sortMode === 'wrong'"
+              @click="setSortMode('wrong')"
+            >
+              按错次
+            </button>
+          </view>
+          <button
+            class="control-pill filter-pill"
+            :class="{ on: onlyWrong }"
+            :aria-pressed="onlyWrong"
+            @click="onlyWrong = !onlyWrong"
+          >
+            只看曾错词
+          </button>
         </view>
 
         <view class="word-sheet fade-up">
@@ -94,6 +131,13 @@
               <view class="row-head">
                 <text class="row-word serif">{{ word.word }}</text>
                 <text v-if="word.phonetic" class="row-phonetic serif">{{ word.phonetic }}</text>
+                <text
+                  v-if="badgeOf(word.id).level !== 'none'"
+                  class="row-wrong-badge"
+                  :class="`is-${badgeOf(word.id).level}`"
+                >
+                  {{ badgeOf(word.id).label }}
+                </text>
               </view>
               <view class="row-meaning"><text v-if="word.pos" class="row-pos">{{ word.pos }}</text>{{ word.meaning }}</view>
             </view>
@@ -101,10 +145,10 @@
               <AppIcon name="volume" :size="20" />
             </button>
           </view>
-          <view v-if="!list.length" class="row-empty">这一课还没有词。</view>
+          <view v-if="!list.length" class="row-empty">{{ onlyWrong ? '这一课还没有出错记录' : '这一课还没有词。' }}</view>
         </view>
 
-        <view class="footer-note fade-up">点右上角「乱序」随机排一遍；退出再进来会回到顺序</view>
+        <view class="footer-note fade-up">支持按顺序 / 乱序 / 错次浏览；退出再进来会恢复默认顺序</view>
       </view>
     </view>
   </view>
@@ -112,30 +156,61 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { onBackPress, onLoad, onUnload } from '@dcloudio/uni-app';
+import { onBackPress, onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
 import wordsData from '@/data/wordsData';
 import { useProgressStore } from '@/stores/progress';
 import { useTTS } from '@/composables/useTTS';
 import { shuffle, type WordItem } from '@/utils/quiz';
 import { LESSONS_PER_UNIT, UNIT_COUNT } from '@/utils/scopes';
+import { getStubbornBadge, sortByWrongCount } from '@/utils/wrongStats';
 
 const store = useProgressStore();
 const { speak, stop } = useTTS();
 // 直接从 H5 深链进入时，应用启动初始化可能还没执行到这里
 if (!store.loaded) store.init();
+onShow(() => store.reload());
+
+type SortMode = 'order' | 'shuffle' | 'wrong';
 
 const units = Array.from({ length: UNIT_COUNT }, (_, index) => index + 1);
 const view = ref<'scope' | 'list'>('scope');
 const lesson = ref(1);
-const shuffled = ref(false);
+const sortMode = ref<SortMode>('order');
+const onlyWrong = ref(false);
+const shuffled = computed(() => sortMode.value === 'shuffle');
 /** 乱序只在按下按钮时算一次，滚动、点喇叭都不会把顺序打乱 */
 const shuffledPool = ref<WordItem[]>([]);
 
 const activeUnit = computed(() => Math.ceil(lesson.value / LESSONS_PER_UNIT));
 const lessons = computed(() => lessonsOf(activeUnit.value));
 const pool = computed(() => wordsData.filter((word) => word.lesson === lesson.value));
-const list = computed(() => (shuffled.value ? shuffledPool.value : pool.value));
+const mistakeIdSet = computed(() => new Set(store.mistakes.map((item) => item.wordId)));
+const sortLabel = computed(() => {
+  if (sortMode.value === 'shuffle') return '随机顺序';
+  if (sortMode.value === 'wrong') return '按错次降序';
+  return '词库顺序';
+});
+const sortShortLabel = computed(() => {
+  if (sortMode.value === 'shuffle') return '乱序';
+  if (sortMode.value === 'wrong') return '按错次';
+  return '顺序';
+});
+const list = computed(() => {
+  let base: WordItem[];
+  if (sortMode.value === 'shuffle') {
+    base = shuffledPool.value;
+  } else if (sortMode.value === 'wrong') {
+    base = sortByWrongCount(pool.value, store.wrongCounts, mistakeIdSet.value);
+  } else {
+    base = pool.value;
+  }
+  return onlyWrong.value ? base.filter((word) => store.wrongCountOf(word.id) >= 1) : base;
+});
+
+function badgeOf(wordId: number) {
+  return getStubbornBadge(store.wrongCountOf(wordId));
+}
 
 function lessonsOf(unit: number) {
   return Array.from({ length: LESSONS_PER_UNIT }, (_, offset) => (unit - 1) * LESSONS_PER_UNIT + offset + 1);
@@ -147,31 +222,42 @@ function selectUnit(unit: number) {
 
 function selectLesson(next: number) {
   lesson.value = next;
-  if (shuffled.value) shuffledPool.value = shuffle(pool.value);
+  if (sortMode.value === 'shuffle') shuffledPool.value = shuffle(pool.value);
+}
+
+function setSortMode(next: SortMode) {
+  if (next === 'shuffle') {
+    shuffledPool.value = shuffle(pool.value);
+  } else {
+    shuffledPool.value = [];
+  }
+  sortMode.value = next;
+}
+
+function resetBrowseState() {
+  sortMode.value = 'order';
+  onlyWrong.value = false;
+  shuffledPool.value = [];
 }
 
 function openWords() {
-  // 每次从范围卡进入词表都恢复词库顺序；乱序只属于当前这次浏览
-  shuffled.value = false;
-  shuffledPool.value = [];
+  // 每次从范围卡进入词表都恢复词库顺序；乱序与筛选只属于当前这次浏览
+  resetBrowseState();
   view.value = 'list';
 }
 
 function backToScope() {
   stop();
-  shuffled.value = false;
-  shuffledPool.value = [];
+  resetBrowseState();
   view.value = 'scope';
 }
 
 function toggleShuffle() {
-  if (shuffled.value) {
-    shuffled.value = false;
-    shuffledPool.value = [];
+  if (sortMode.value === 'shuffle') {
+    setSortMode('order');
     return;
   }
-  shuffledPool.value = shuffle(pool.value);
-  shuffled.value = true;
+  setSortMode('shuffle');
 }
 
 function playWord(word: string) {
@@ -193,8 +279,7 @@ onLoad((query) => {
   lesson.value = hasLesson ? wanted : fallback || 1;
   // 首页不带 lesson 参数，因此一定先出现范围卡；显式深链仍可直接打开指定一课
   view.value = hasLesson ? 'list' : 'scope';
-  shuffled.value = false;
-  shuffledPool.value = [];
+  resetBrowseState();
 });
 
 onBackPress(() => {
@@ -263,6 +348,42 @@ onUnload(() => stop());
 .summary-order { flex: 0 0 auto; padding: 8rpx 16rpx; border-radius: 14rpx; background: var(--surface-soft); color: var(--text-secondary); font-size: 20rpx; font-weight: 700; }
 .summary-order.on { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--accent-contrast); }
 
+.words-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin-bottom: 18rpx;
+}
+.sort-pills { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10rpx; }
+.control-pill {
+  height: 54rpx;
+  margin: 0;
+  padding: 0 20rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  font-size: 21rpx;
+  font-weight: 650;
+  line-height: 54rpx;
+  transition: background 160ms ease, color 160ms ease, border-color 160ms ease, transform 120ms ease;
+}
+.control-pill::after { border: 0; }
+.control-pill:active { transform: scale(.96); }
+.control-pill.on {
+  border-color: transparent;
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+  box-shadow: 4rpx 6rpx 16rpx var(--glow);
+}
+.filter-pill.on {
+  background: linear-gradient(135deg, #d74c64, #e5853b);
+  color: #ffffff;
+  box-shadow: 4rpx 6rpx 16rpx rgba(215, 76, 100, .24);
+}
+
 /* 整张词表放在一块底板上，不做毛玻璃：70 多个词的高度远超屏幕，
    这么大的区域再上 backdrop-filter，滚动会明显掉帧。 */
 .word-sheet {
@@ -273,13 +394,47 @@ onUnload(() => stop());
   box-shadow: 10rpx 14rpx 34rpx var(--shadow-dark), inset 0 1rpx 0 var(--line);
   overflow: hidden;
 }
-.word-row { display: flex; align-items: center; gap: 18rpx; padding: 20rpx 24rpx; border-top: 1rpx solid var(--sheet-line); }
+.word-row {
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+  padding: 20rpx 24rpx;
+  border-top: 1rpx solid var(--sheet-line);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 128rpx;
+}
 .word-row:first-child { border-top: 0; }
 .row-no { flex: 0 0 48rpx; color: var(--text-secondary); font-size: 20rpx; opacity: .7; text-align: right; }
 .row-copy { flex: 1; min-width: 0; }
 .row-head { display: flex; align-items: baseline; gap: 12rpx; flex-wrap: wrap; }
 .row-word { font-size: 34rpx; font-weight: 640; }
 .row-phonetic { color: var(--text-secondary); font-size: 21rpx; }
+.row-wrong-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  font-size: 18rpx;
+  font-weight: 700;
+  line-height: 1.4;
+  border: 1rpx solid transparent;
+  align-self: center;
+}
+.row-wrong-badge.is-watch {
+  background: rgba(217, 152, 42, .16);
+  border-color: rgba(217, 152, 42, .30);
+  color: #9e6508;
+}
+.row-wrong-badge.is-habitual {
+  background: rgba(235, 118, 30, .18);
+  border-color: rgba(235, 118, 30, .36);
+  color: #b84f07;
+}
+.row-wrong-badge.is-nemesis {
+  background: rgba(215, 76, 100, .18);
+  border-color: rgba(215, 76, 100, .38);
+  color: #b5243e;
+}
 .row-meaning { margin-top: 6rpx; color: var(--text-secondary); font-size: 23rpx; line-height: 1.45; word-break: break-word; }
 .row-pos { margin-right: 6rpx; color: var(--accent-ink); font-size: 20rpx; font-weight: 700; }
 .row-sound { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; width: 60rpx; height: 60rpx; margin: 0; padding: 0; border-radius: 18rpx; border: 1rpx solid var(--line); background: var(--surface-soft); color: var(--text-secondary); }
@@ -288,11 +443,41 @@ onUnload(() => stop());
 
 .footer-note { margin-top: 24rpx; color: var(--text-secondary); font-size: 20rpx; text-align: center; }
 
+/* 深色模式 / 深色壁纸：提升错次胶囊对比度 */
+html[data-theme="dark"] .row-wrong-badge.is-watch,
+html.has-photo.photo-dark .row-wrong-badge.is-watch {
+  background: rgba(239, 189, 107, .20);
+  border-color: rgba(239, 189, 107, .34);
+  color: #f6cf8a;
+}
+html[data-theme="dark"] .row-wrong-badge.is-habitual,
+html.has-photo.photo-dark .row-wrong-badge.is-habitual {
+  background: rgba(251, 146, 60, .24);
+  border-color: rgba(251, 146, 60, .42);
+  color: #ffc085;
+}
+html[data-theme="dark"] .row-wrong-badge.is-nemesis,
+html.has-photo.photo-dark .row-wrong-badge.is-nemesis {
+  background: rgba(255, 112, 136, .26);
+  border-color: rgba(255, 112, 136, .46);
+  color: #ffb0be;
+}
+html[data-theme="dark"] .filter-pill.on,
+html.has-photo.photo-dark .filter-pill.on {
+  background: linear-gradient(135deg, #e05d74, #ee944d);
+  color: #111827;
+}
+html.glass-off .word-sheet {
+  background-color: var(--surface);
+  background-image: none;
+}
+
 html.is-wide .words-heading { margin-left: 28rpx; }
 html.is-wide .words-heading .top-title { font-size: 38rpx; }
 /* 平板：词表放宽到 1080，行内能同时看到单词、音标和完整释义；
    每个 Unit 只有 4 课，范围选择改成两个 Unit 并排，避免右侧留一条空列 */
 html.is-wide .scope-card,
+html.is-wide .words-controls,
 html.is-wide .word-sheet { max-width: 1080px; }
 html.is-wide .scope-grid {
   display: grid;

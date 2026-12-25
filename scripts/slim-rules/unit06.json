@@ -1,0 +1,593 @@
+{
+  "unit": 6,
+  "merges": [
+    {
+      "oldId": 1410,
+      "word": "agricultural",
+      "targetOldId": 1409,
+      "targetWord": "agriculture",
+      "reason": "纯 -al 形容词派生"
+    },
+    {
+      "oldId": 1415,
+      "word": "irritable",
+      "targetOldId": 1416,
+      "targetWord": "irritate",
+      "reason": "纯 -able 形容词派生"
+    },
+    {
+      "oldId": 1421,
+      "word": "insightful",
+      "targetOldId": 1420,
+      "targetWord": "insight",
+      "reason": "纯 -ful 形容词派生"
+    },
+    {
+      "oldId": 1424,
+      "word": "overwhelming",
+      "targetOldId": 1423,
+      "targetWord": "overwhelm",
+      "reason": "纯 -ing 分词形容词派生"
+    },
+    {
+      "oldId": 1434,
+      "word": "fortnightly",
+      "targetOldId": 1433,
+      "targetWord": "fortnight",
+      "reason": "纯 -ly 形容词/副词派生"
+    },
+    {
+      "oldId": 1448,
+      "word": "scary",
+      "targetOldId": 1447,
+      "targetWord": "scare",
+      "reason": "纯 -y 形容词派生"
+    },
+    {
+      "oldId": 1451,
+      "word": "spiteful",
+      "targetOldId": 1450,
+      "targetWord": "spite",
+      "reason": "纯 -ful 形容词派生"
+    },
+    {
+      "oldId": 1460,
+      "word": "destruction",
+      "targetOldId": 1459,
+      "targetWord": "destroy",
+      "reason": "纯 -tion 抽象/行为名词派生"
+    },
+    {
+      "oldId": 1461,
+      "word": "destructive",
+      "targetOldId": 1459,
+      "targetWord": "destroy",
+      "reason": "纯 -ive 形容词派生"
+    },
+    {
+      "oldId": 1464,
+      "word": "poisonous",
+      "targetOldId": 1463,
+      "targetWord": "poison",
+      "reason": "纯 -ous 形容词派生"
+    },
+    {
+      "oldId": 1470,
+      "word": "vibration",
+      "targetOldId": 1469,
+      "targetWord": "vibrate",
+      "reason": "纯 -tion 抽象名词派生"
+    },
+    {
+      "oldId": 1472,
+      "word": "violence",
+      "targetOldId": 1471,
+      "targetWord": "violent",
+      "reason": "纯 -ence 抽象名词派生"
+    },
+    {
+      "oldId": 1475,
+      "word": "navigation",
+      "targetOldId": 1474,
+      "targetWord": "navigate",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 1481,
+      "word": "charitable",
+      "targetOldId": 1480,
+      "targetWord": "charity",
+      "reason": "纯 -able 形容词派生"
+    },
+    {
+      "oldId": 1483,
+      "word": "retailer",
+      "targetOldId": 1482,
+      "targetWord": "retail",
+      "reason": "透明 -er 人称/商业主体名词派生"
+    },
+    {
+      "oldId": 1486,
+      "word": "wholesaler",
+      "targetOldId": 1485,
+      "targetWord": "wholesale",
+      "reason": "透明 -er 人称/商业主体名词派生"
+    },
+    {
+      "oldId": 1501,
+      "word": "productivity",
+      "targetOldId": 1500,
+      "targetWord": "productive",
+      "reason": "纯 -ity 抽象名词派生（源于 productive）"
+    },
+    {
+      "oldId": 1510,
+      "word": "accompanying",
+      "targetOldId": 1509,
+      "targetWord": "accompany",
+      "reason": "纯 -ing 分词形容词派生"
+    },
+    {
+      "oldId": 1514,
+      "word": "gambler",
+      "targetOldId": 1513,
+      "targetWord": "gamble",
+      "reason": "透明 -er 人称名词派生"
+    },
+    {
+      "oldId": 1522,
+      "word": "inappropriate",
+      "targetOldId": 1520,
+      "targetWord": "appropriate",
+      "reason": "规律否定前缀 in- 直接取反"
+    },
+    {
+      "oldId": 1527,
+      "word": "wealthy",
+      "targetOldId": 1526,
+      "targetWord": "wealth",
+      "reason": "纯 -y 形容词派生"
+    },
+    {
+      "oldId": 1532,
+      "word": "blessing",
+      "targetOldId": 1531,
+      "targetWord": "bless",
+      "reason": "纯 -ing 行为/抽象名词派生"
+    },
+    {
+      "oldId": 1534,
+      "word": "possession",
+      "targetOldId": 1533,
+      "targetWord": "possess",
+      "reason": "纯 -sion 抽象名词派生"
+    },
+    {
+      "oldId": 1538,
+      "word": "settlement",
+      "targetOldId": 1537,
+      "targetWord": "settle",
+      "reason": "纯 -ment 行为/抽象名词派生"
+    },
+    {
+      "oldId": 1540,
+      "word": "dweller",
+      "targetOldId": 1539,
+      "targetWord": "dwell",
+      "reason": "透明 -er 人称名词派生"
+    },
+    {
+      "oldId": 1541,
+      "word": "dwelling",
+      "targetOldId": 1539,
+      "targetWord": "dwell",
+      "reason": "透明 -ing 处所名词派生"
+    },
+    {
+      "oldId": 1544,
+      "word": "management",
+      "targetOldId": 1543,
+      "targetWord": "manage",
+      "reason": "纯 -ment 行为/抽象名词派生"
+    },
+    {
+      "oldId": 1545,
+      "word": "manager",
+      "targetOldId": 1543,
+      "targetWord": "manage",
+      "reason": "透明 -er 职业名词派生"
+    },
+    {
+      "oldId": 1546,
+      "word": "manageable",
+      "targetOldId": 1543,
+      "targetWord": "manage",
+      "reason": "纯 -able 形容词派生"
+    },
+    {
+      "oldId": 1550,
+      "word": "solution",
+      "targetOldId": 1549,
+      "targetWord": "solve",
+      "reason": "纯 -tion 抽象名词派生"
+    },
+    {
+      "oldId": 1551,
+      "word": "unsolved",
+      "targetOldId": 1549,
+      "targetWord": "solve",
+      "reason": "规律否定前缀 un- 直接取反"
+    },
+    {
+      "oldId": 1553,
+      "word": "resolved",
+      "targetOldId": 1552,
+      "targetWord": "resolve",
+      "reason": "纯 -ed 分词形容词派生"
+    },
+    {
+      "oldId": 1554,
+      "word": "resolution",
+      "targetOldId": 1552,
+      "targetWord": "resolve",
+      "reason": "纯 -tion 抽象名词派生"
+    },
+    {
+      "oldId": 1559,
+      "word": "maturity",
+      "targetOldId": 1558,
+      "targetWord": "mature",
+      "reason": "纯 -ity 抽象名词派生"
+    },
+    {
+      "oldId": 1563,
+      "word": "morality",
+      "targetOldId": 1562,
+      "targetWord": "moral",
+      "reason": "纯 -ity 抽象名词派生"
+    },
+    {
+      "oldId": 1565,
+      "word": "mortality",
+      "targetOldId": 1564,
+      "targetWord": "mortal",
+      "reason": "纯 -ity 抽象名词派生"
+    },
+    {
+      "oldId": 1566,
+      "word": "immortal",
+      "targetOldId": 1564,
+      "targetWord": "mortal",
+      "reason": "规律否定前缀 im- 直接取反"
+    },
+    {
+      "oldId": 1570,
+      "word": "concentration",
+      "targetOldId": 1569,
+      "targetWord": "concentrate",
+      "reason": "纯 -tion 抽象名词派生"
+    },
+    {
+      "oldId": 1572,
+      "word": "indulgence",
+      "targetOldId": 1571,
+      "targetWord": "indulge",
+      "reason": "纯 -ence 抽象名词派生"
+    },
+    {
+      "oldId": 1574,
+      "word": "addicted",
+      "targetOldId": 1573,
+      "targetWord": "addict",
+      "reason": "纯 -ed 分词形容词派生"
+    },
+    {
+      "oldId": 1576,
+      "word": "prediction",
+      "targetOldId": 1575,
+      "targetWord": "predict",
+      "reason": "纯 -tion 抽象名词派生"
+    },
+    {
+      "oldId": 1579,
+      "word": "dictation",
+      "targetOldId": 1578,
+      "targetWord": "dictate",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 1582,
+      "word": "contradiction",
+      "targetOldId": 1581,
+      "targetWord": "contradict",
+      "reason": "纯 -tion 抽象名词派生"
+    },
+    {
+      "oldId": 1583,
+      "word": "contradictory",
+      "targetOldId": 1581,
+      "targetWord": "contradict",
+      "reason": "纯 -ory 形容词派生"
+    },
+    {
+      "oldId": 1585,
+      "word": "extinguisher",
+      "targetOldId": 1584,
+      "targetWord": "extinguish",
+      "reason": "透明 -er 工具名词派生"
+    },
+    {
+      "oldId": 1590,
+      "word": "distinction",
+      "targetOldId": 1589,
+      "targetWord": "distinct",
+      "reason": "纯 -tion 抽象名词派生"
+    },
+    {
+      "oldId": 1591,
+      "word": "distinctly",
+      "targetOldId": 1589,
+      "targetWord": "distinct",
+      "reason": "纯 -ly 副词派生"
+    },
+    {
+      "oldId": 1599,
+      "word": "intruder",
+      "targetOldId": 1598,
+      "targetWord": "intrude",
+      "reason": "透明 -er 人称名词派生"
+    },
+    {
+      "oldId": 1601,
+      "word": "invasion",
+      "targetOldId": 1600,
+      "targetWord": "invade",
+      "reason": "纯 -sion 行为/抽象名词派生"
+    },
+    {
+      "oldId": 1612,
+      "word": "vocational",
+      "targetOldId": 1611,
+      "targetWord": "vocation",
+      "reason": "纯 -al 形容词派生"
+    },
+    {
+      "oldId": 1618,
+      "word": "diagnosis",
+      "targetOldId": 1617,
+      "targetWord": "diagnose",
+      "reason": "纯 -sis 抽象名词派生"
+    },
+    {
+      "oldId": 1619,
+      "word": "diagnostic",
+      "targetOldId": 1617,
+      "targetWord": "diagnose",
+      "reason": "纯 -ic 形容词派生"
+    },
+    {
+      "oldId": 1629,
+      "word": "surgical",
+      "targetOldId": 1628,
+      "targetWord": "surgery",
+      "reason": "纯 -al 形容词派生"
+    },
+    {
+      "oldId": 1632,
+      "word": "therapist",
+      "targetOldId": 1631,
+      "targetWord": "therapy",
+      "reason": "透明 -ist 职业/人称名词派生"
+    },
+    {
+      "oldId": 1640,
+      "word": "survivor",
+      "targetOldId": 1639,
+      "targetWord": "survive",
+      "reason": "透明 -or 人称名词派生"
+    },
+    {
+      "oldId": 1641,
+      "word": "survival",
+      "targetOldId": 1639,
+      "targetWord": "survive",
+      "reason": "纯 -al 抽象名词派生"
+    },
+    {
+      "oldId": 1648,
+      "word": "strained",
+      "targetOldId": 1647,
+      "targetWord": "strain",
+      "reason": "纯 -ed 分词形容词派生"
+    },
+    {
+      "oldId": 1650,
+      "word": "restrained",
+      "targetOldId": 1649,
+      "targetWord": "restrain",
+      "reason": "纯 -ed 分词形容词派生"
+    },
+    {
+      "oldId": 1651,
+      "word": "restraint",
+      "targetOldId": 1649,
+      "targetWord": "restrain",
+      "reason": "纯抽象名词派生"
+    },
+    {
+      "oldId": 1655,
+      "word": "hindrance",
+      "targetOldId": 1654,
+      "targetWord": "hinder",
+      "reason": "纯 -ance 抽象名词派生"
+    },
+    {
+      "oldId": 1658,
+      "word": "obstruction",
+      "targetOldId": 1657,
+      "targetWord": "obstruct",
+      "reason": "纯 -tion 行为/抽象名词派生"
+    },
+    {
+      "oldId": 1668,
+      "word": "sympathize",
+      "targetOldId": 1667,
+      "targetWord": "sympathy",
+      "reason": "透明 -ize 动词化派生"
+    },
+    {
+      "oldId": 1669,
+      "word": "sympathetic",
+      "targetOldId": 1667,
+      "targetWord": "sympathy",
+      "reason": "纯 -ic 形容词派生"
+    },
+    {
+      "oldId": 1672,
+      "word": "symbolic",
+      "targetOldId": 1671,
+      "targetWord": "symbol",
+      "reason": "纯 -ic 形容词派生"
+    },
+    {
+      "oldId": 1673,
+      "word": "symbolize",
+      "targetOldId": 1671,
+      "targetWord": "symbol",
+      "reason": "透明 -ize 动词化派生"
+    },
+    {
+      "oldId": 1685,
+      "word": "pollution",
+      "targetOldId": 1684,
+      "targetWord": "pollute",
+      "reason": "纯 -tion 抽象名词派生"
+    },
+    {
+      "oldId": 1686,
+      "word": "pollutant",
+      "targetOldId": 1684,
+      "targetWord": "pollute",
+      "reason": "透明 -ant 物质名词派生"
+    },
+    {
+      "oldId": 1688,
+      "word": "contamination",
+      "targetOldId": 1687,
+      "targetWord": "contaminate",
+      "reason": "纯 -tion 抽象名词派生"
+    },
+    {
+      "oldId": 1691,
+      "word": "cultivation",
+      "targetOldId": 1690,
+      "targetWord": "cultivate",
+      "reason": "纯 -tion 行为/抽象名词派生"
+    },
+    {
+      "oldId": 1703,
+      "word": "nutritious",
+      "targetOldId": 1702,
+      "targetWord": "nutrition",
+      "reason": "纯 -ous 形容词派生"
+    }
+  ],
+  "meaningTweaks": [
+    {
+      "oldId": 1416,
+      "word": "irritate",
+      "meaning": "使烦躁；激怒；刺激；(形)易怒的",
+      "reason": "补回 irritable 的「易怒的；急躁的」义项"
+    },
+    {
+      "oldId": 1480,
+      "word": "charity",
+      "meaning": "慈善机构；慈善；仁爱；(形)宽容的",
+      "reason": "补回 charitable 的「宽容的」义项"
+    },
+    {
+      "oldId": 1500,
+      "word": "productive",
+      "meaning": "多产的；有成效的；n. 生产力/率",
+      "reason": "补回 productivity 的高频义项「生产力；生产率」"
+    },
+    {
+      "oldId": 1531,
+      "word": "bless",
+      "meaning": "祝福；保佑；n. 幸事，祷告",
+      "reason": "补回 blessing 的「幸事；祷告」义项"
+    },
+    {
+      "oldId": 1533,
+      "word": "possess",
+      "meaning": "拥有；具有；支配；n. 个人财产",
+      "reason": "补回 possession 的「个人财产」义项"
+    },
+    {
+      "oldId": 1537,
+      "word": "settle",
+      "meaning": "解决；和解；定居；n. 协议，定居点",
+      "reason": "补回 settlement 的「协议；定居点」义项"
+    },
+    {
+      "oldId": 1539,
+      "word": "dwell",
+      "meaning": "居住；n. 居民；住宅，住所",
+      "reason": "补回 dweller/dwelling 的「居民；住宅」义项"
+    },
+    {
+      "oldId": 1549,
+      "word": "solve",
+      "meaning": "解决；解答；n. 办法，溶液",
+      "reason": "补回 solution 的「溶液」义项"
+    },
+    {
+      "oldId": 1552,
+      "word": "resolve",
+      "meaning": "解决；决心；分解；n. 决议",
+      "reason": "补回 resolution 的「决议」义项"
+    },
+    {
+      "oldId": 1558,
+      "word": "mature",
+      "meaning": "成熟的；v. 成熟；n. 到期",
+      "reason": "补回 maturity 的金融高频义项「到期」"
+    },
+    {
+      "oldId": 1564,
+      "word": "mortal",
+      "meaning": "终有一死的；致命的；n. 死亡率",
+      "reason": "补回 mortality 的高频义项「死亡率」"
+    },
+    {
+      "oldId": 1569,
+      "word": "concentrate",
+      "meaning": "全神贯注；集中；n. 浓度",
+      "reason": "补回 concentration 的「浓度」义项"
+    },
+    {
+      "oldId": 1573,
+      "word": "addict",
+      "meaning": "成瘾者；入迷的人；(形)上瘾的",
+      "reason": "补回 addicted 的「上瘾的」义项"
+    },
+    {
+      "oldId": 1589,
+      "word": "distinct",
+      "meaning": "截然不同的；清晰的；n. 差别，卓越",
+      "reason": "补回 distinction 的「差别；卓越」义项"
+    },
+    {
+      "oldId": 1628,
+      "word": "surgery",
+      "meaning": "外科手术；手术室；(形)精确的",
+      "reason": "补回 surgical 的「精确的」义项"
+    },
+    {
+      "oldId": 1684,
+      "word": "pollute",
+      "meaning": "污染，弄脏；n. 污染物",
+      "reason": "补回 pollutant 的「污染物」义项"
+    }
+  ]
+}

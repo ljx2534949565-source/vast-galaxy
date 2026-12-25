@@ -280,7 +280,7 @@ import AiSetupDialog from '@/components/AiSetupDialog.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
-import words from '@/data/wordsData';
+import { getWordById } from '@/utils/wordLookup';
 import { useTTS } from '@/composables/useTTS';
 import { isValidApiKey, maskApiKey } from '@/utils/ai';
 import { onSystemBack, setChatActive } from '@/utils/backNav';
@@ -628,7 +628,7 @@ const suggestions = computed(() => {
   ];
   const wrong = progress.mistakes
     .slice(-3)
-    .map((item) => words.find((word) => word.id === item.wordId)?.word ?? '')
+    .map((item) => getWordById(item.wordId)?.word ?? '')
     .filter(Boolean);
   if (wrong.length) list.push(`讲讲我错过的这几个词：${wrong.join('、')}`);
   return list;

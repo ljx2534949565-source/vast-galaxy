@@ -1,0 +1,592 @@
+{
+  "unit": 5,
+  "merges": [
+    {
+      "oldId": 1163,
+      "word": "expansion",
+      "targetOldId": 1162,
+      "targetWord": "expand",
+      "reason": "纯 -sion 抽象名词派生"
+    },
+    {
+      "oldId": 1169,
+      "word": "extension",
+      "targetOldId": 1167,
+      "targetWord": "extend",
+      "reason": "纯 -sion 行为/抽象名词派生"
+    },
+    {
+      "oldId": 1172,
+      "word": "tendency",
+      "targetOldId": 1171,
+      "targetWord": "tend",
+      "reason": "纯 -ency 抽象名词派生"
+    },
+    {
+      "oldId": 1175,
+      "word": "attendance",
+      "targetOldId": 1174,
+      "targetWord": "attend",
+      "reason": "纯 -ance 行为名词派生"
+    },
+    {
+      "oldId": 1181,
+      "word": "intention",
+      "targetOldId": 1180,
+      "targetWord": "intend",
+      "reason": "纯 -tion 抽象名词派生"
+    },
+    {
+      "oldId": 1182,
+      "word": "intentional",
+      "targetOldId": 1180,
+      "targetWord": "intend",
+      "reason": "纯 -al 形容词派生"
+    },
+    {
+      "oldId": 1191,
+      "word": "revelation",
+      "targetOldId": 1190,
+      "targetWord": "reveal",
+      "reason": "纯 -tion 行为/抽象名词派生"
+    },
+    {
+      "oldId": 1196,
+      "word": "enclosure",
+      "targetOldId": 1195,
+      "targetWord": "enclose",
+      "reason": "纯 -ure 名词派生"
+    },
+    {
+      "oldId": 1198,
+      "word": "detector",
+      "targetOldId": 1197,
+      "targetWord": "detect",
+      "reason": "透明 -or 工具名词派生"
+    },
+    {
+      "oldId": 1202,
+      "word": "certified",
+      "targetOldId": 1201,
+      "targetWord": "certify",
+      "reason": "纯 -ed 分词形容词派生"
+    },
+    {
+      "oldId": 1203,
+      "word": "certification",
+      "targetOldId": 1201,
+      "targetWord": "certify",
+      "reason": "纯 -tion 行为/抽象名词派生"
+    },
+    {
+      "oldId": 1210,
+      "word": "decoration",
+      "targetOldId": 1209,
+      "targetWord": "decorate",
+      "reason": "纯 -tion 抽象名词派生"
+    },
+    {
+      "oldId": 1211,
+      "word": "decorative",
+      "targetOldId": 1209,
+      "targetWord": "decorate",
+      "reason": "纯 -ive 形容词派生"
+    },
+    {
+      "oldId": 1215,
+      "word": "furniture",
+      "targetOldId": 1214,
+      "targetWord": "furnish",
+      "reason": "透明 -ure 集合名词派生（家具）"
+    },
+    {
+      "oldId": 1220,
+      "word": "perpetually",
+      "targetOldId": 1219,
+      "targetWord": "perpetual",
+      "reason": "纯 -ly 副词派生"
+    },
+    {
+      "oldId": 1222,
+      "word": "permeation",
+      "targetOldId": 1221,
+      "targetWord": "permeate",
+      "reason": "纯 -tion 抽象名词派生"
+    },
+    {
+      "oldId": 1229,
+      "word": "intensively",
+      "targetOldId": 1228,
+      "targetWord": "intensive",
+      "reason": "纯 -ly 副词派生"
+    },
+    {
+      "oldId": 1231,
+      "word": "intensity",
+      "targetOldId": 1230,
+      "targetWord": "intense",
+      "reason": "纯 -ity 抽象名词派生"
+    },
+    {
+      "oldId": 1238,
+      "word": "sensational",
+      "targetOldId": 1237,
+      "targetWord": "sensation",
+      "reason": "纯 -al 形容词派生（源于 sensation 轰动）"
+    },
+    {
+      "oldId": 1243,
+      "word": "curiosity",
+      "targetOldId": 1242,
+      "targetWord": "curious",
+      "reason": "纯 -ity 抽象名词派生"
+    },
+    {
+      "oldId": 1245,
+      "word": "currently",
+      "targetOldId": 1244,
+      "targetWord": "current",
+      "reason": "纯 -ly 副词派生"
+    },
+    {
+      "oldId": 1248,
+      "word": "accuracy",
+      "targetOldId": 1247,
+      "targetWord": "accurate",
+      "reason": "纯 -acy 抽象名词派生"
+    },
+    {
+      "oldId": 1249,
+      "word": "inaccurate",
+      "targetOldId": 1247,
+      "targetWord": "accurate",
+      "reason": "规律否定前缀 in- 直接取反"
+    },
+    {
+      "oldId": 1251,
+      "word": "security",
+      "targetOldId": 1250,
+      "targetWord": "secure",
+      "reason": "纯 -ity 抽象名词派生"
+    },
+    {
+      "oldId": 1253,
+      "word": "harmful",
+      "targetOldId": 1252,
+      "targetWord": "harm",
+      "reason": "纯 -ful 形容词派生"
+    },
+    {
+      "oldId": 1257,
+      "word": "injury",
+      "targetOldId": 1256,
+      "targetWord": "injure",
+      "reason": "纯 -y 抽象/行为名词派生"
+    },
+    {
+      "oldId": 1258,
+      "word": "injurious",
+      "targetOldId": 1256,
+      "targetWord": "injure",
+      "reason": "纯 -ious 形容词派生"
+    },
+    {
+      "oldId": 1262,
+      "word": "particularly",
+      "targetOldId": 1261,
+      "targetWord": "particular",
+      "reason": "纯 -ly 副词派生"
+    },
+    {
+      "oldId": 1264,
+      "word": "specialist",
+      "targetOldId": 1263,
+      "targetWord": "specialize",
+      "reason": "透明 -ist 职业/人称名词派生"
+    },
+    {
+      "oldId": 1265,
+      "word": "specialty",
+      "targetOldId": 1263,
+      "targetWord": "specialize",
+      "reason": "纯 -ty 抽象名词派生"
+    },
+    {
+      "oldId": 1267,
+      "word": "expertise",
+      "targetOldId": 1266,
+      "targetWord": "expert",
+      "reason": "纯 -ise 抽象名词派生"
+    },
+    {
+      "oldId": 1271,
+      "word": "specification",
+      "targetOldId": 1270,
+      "targetWord": "specify",
+      "reason": "纯 -tion 抽象名词派生（源于 specify）"
+    },
+    {
+      "oldId": 1273,
+      "word": "peculiarity",
+      "targetOldId": 1272,
+      "targetWord": "peculiar",
+      "reason": "纯 -ity 抽象名词派生"
+    },
+    {
+      "oldId": 1281,
+      "word": "exquisitely",
+      "targetOldId": 1280,
+      "targetWord": "exquisite",
+      "reason": "纯 -ly 副词派生"
+    },
+    {
+      "oldId": 1287,
+      "word": "explorer",
+      "targetOldId": 1286,
+      "targetWord": "explore",
+      "reason": "透明 -er 人称名词派生"
+    },
+    {
+      "oldId": 1288,
+      "word": "exploration",
+      "targetOldId": 1286,
+      "targetWord": "explore",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 1292,
+      "word": "explosion",
+      "targetOldId": 1291,
+      "targetWord": "explode",
+      "reason": "纯 -sion 行为/抽象名词派生"
+    },
+    {
+      "oldId": 1294,
+      "word": "coordinator",
+      "targetOldId": 1293,
+      "targetWord": "coordinate",
+      "reason": "透明 -or 人称名词派生"
+    },
+    {
+      "oldId": 1295,
+      "word": "coordination",
+      "targetOldId": 1293,
+      "targetWord": "coordinate",
+      "reason": "纯 -tion 抽象名词派生"
+    },
+    {
+      "oldId": 1298,
+      "word": "inferiority",
+      "targetOldId": 1297,
+      "targetWord": "inferior",
+      "reason": "纯 -ity 抽象名词派生"
+    },
+    {
+      "oldId": 1302,
+      "word": "superiority",
+      "targetOldId": 1299,
+      "targetWord": "superior",
+      "reason": "纯 -ity 抽象名词派生"
+    },
+    {
+      "oldId": 1304,
+      "word": "superstitious",
+      "targetOldId": 1303,
+      "targetWord": "superstition",
+      "reason": "纯 -ous 形容词派生"
+    },
+    {
+      "oldId": 1306,
+      "word": "religious",
+      "targetOldId": 1305,
+      "targetWord": "religion",
+      "reason": "纯 -ous 形容词派生"
+    },
+    {
+      "oldId": 1309,
+      "word": "related",
+      "targetOldId": 1308,
+      "targetWord": "relate",
+      "reason": "纯 -ed 分词形容词派生"
+    },
+    {
+      "oldId": 1310,
+      "word": "unrelated",
+      "targetOldId": 1308,
+      "targetWord": "relate",
+      "reason": "规律否定前缀 un- 直接取反"
+    },
+    {
+      "oldId": 1311,
+      "word": "relation",
+      "targetOldId": 1308,
+      "targetWord": "relate",
+      "reason": "纯 -tion 抽象名词派生"
+    },
+    {
+      "oldId": 1313,
+      "word": "relativity",
+      "targetOldId": 1312,
+      "targetWord": "relative",
+      "reason": "纯 -ity 抽象名词派生（源于 relative 相对的）"
+    },
+    {
+      "oldId": 1314,
+      "word": "relationship",
+      "targetOldId": 1308,
+      "targetWord": "relate",
+      "reason": "纯 -ship 抽象名词派生"
+    },
+    {
+      "oldId": 1317,
+      "word": "relevance",
+      "targetOldId": 1316,
+      "targetWord": "relevant",
+      "reason": "纯 -ance 抽象名词派生"
+    },
+    {
+      "oldId": 1319,
+      "word": "regulation",
+      "targetOldId": 1318,
+      "targetWord": "regulate",
+      "reason": "纯 -tion 行为/抽象名词派生"
+    },
+    {
+      "oldId": 1321,
+      "word": "regularly",
+      "targetOldId": 1320,
+      "targetWord": "regular",
+      "reason": "纯 -ly 副词派生"
+    },
+    {
+      "oldId": 1323,
+      "word": "frequency",
+      "targetOldId": 1322,
+      "targetWord": "frequent",
+      "reason": "纯 -ency 抽象名词派生"
+    },
+    {
+      "oldId": 1324,
+      "word": "frequently",
+      "targetOldId": 1322,
+      "targetWord": "frequent",
+      "reason": "纯 -ly 副词派生"
+    },
+    {
+      "oldId": 1346,
+      "word": "vitality",
+      "targetOldId": 1345,
+      "targetWord": "vital",
+      "reason": "纯 -ity 抽象名词派生"
+    },
+    {
+      "oldId": 1351,
+      "word": "inevitably",
+      "targetOldId": 1350,
+      "targetWord": "inevitable",
+      "reason": "纯 -ly 副词派生"
+    },
+    {
+      "oldId": 1354,
+      "word": "decisively",
+      "targetOldId": 1353,
+      "targetWord": "decisive",
+      "reason": "纯 -ly 副词派生"
+    },
+    {
+      "oldId": 1359,
+      "word": "response",
+      "targetOldId": 1358,
+      "targetWord": "respond",
+      "reason": "纯行为/抽象名词派生"
+    },
+    {
+      "oldId": 1361,
+      "word": "responsibility",
+      "targetOldId": 1360,
+      "targetWord": "responsible",
+      "reason": "纯 -ity 抽象名词派生"
+    },
+    {
+      "oldId": 1363,
+      "word": "correspondence",
+      "targetOldId": 1362,
+      "targetWord": "correspond",
+      "reason": "纯 -ence 行为/抽象名词派生"
+    },
+    {
+      "oldId": 1364,
+      "word": "corresponding",
+      "targetOldId": 1362,
+      "targetWord": "correspond",
+      "reason": "纯 -ing 分词形容词派生"
+    },
+    {
+      "oldId": 1371,
+      "word": "likelihood",
+      "targetOldId": 1370,
+      "targetWord": "likely",
+      "reason": "纯 -hood 抽象名词派生"
+    },
+    {
+      "oldId": 1376,
+      "word": "probability",
+      "targetOldId": 1375,
+      "targetWord": "probable",
+      "reason": "纯 -ity 抽象名词派生"
+    },
+    {
+      "oldId": 1384,
+      "word": "intimately",
+      "targetOldId": 1383,
+      "targetWord": "intimate",
+      "reason": "纯 -ly 副词派生"
+    },
+    {
+      "oldId": 1386,
+      "word": "ultimately",
+      "targetOldId": 1385,
+      "targetWord": "ultimate",
+      "reason": "纯 -ly 副词派生"
+    },
+    {
+      "oldId": 1388,
+      "word": "approximately",
+      "targetOldId": 1387,
+      "targetWord": "approximate",
+      "reason": "纯 -ly 副词派生"
+    },
+    {
+      "oldId": 1400,
+      "word": "circulation",
+      "targetOldId": 1399,
+      "targetWord": "circulate",
+      "reason": "纯 -tion 抽象名词派生"
+    },
+    {
+      "oldId": 1402,
+      "word": "ventilation",
+      "targetOldId": 1401,
+      "targetWord": "ventilate",
+      "reason": "纯 -tion 行为/抽象名词派生"
+    },
+    {
+      "oldId": 1405,
+      "word": "calculator",
+      "targetOldId": 1404,
+      "targetWord": "calculate",
+      "reason": "透明 -or 工具名词派生"
+    },
+    {
+      "oldId": 1406,
+      "word": "calculation",
+      "targetOldId": 1404,
+      "targetWord": "calculate",
+      "reason": "纯 -tion 行为/抽象名词派生"
+    }
+  ],
+  "meaningTweaks": [
+    {
+      "oldId": 1167,
+      "word": "extend",
+      "meaning": "延长；扩大；扩建；提供；延伸",
+      "reason": "补回 extension 的「扩建部分」义项"
+    },
+    {
+      "oldId": 1174,
+      "word": "attend",
+      "meaning": "出席，参加；陪同；n. 出席人数",
+      "reason": "补回 attendance 的高频义项「出席人数」"
+    },
+    {
+      "oldId": 1180,
+      "word": "intend",
+      "meaning": "打算，计划；意指；有意为之",
+      "reason": "补回 intentional 的「故意的，有意的」义项"
+    },
+    {
+      "oldId": 1190,
+      "word": "reveal",
+      "meaning": "揭示，揭露；展现；n. 真相",
+      "reason": "补回 revelation 的「被揭示的真相」义项"
+    },
+    {
+      "oldId": 1195,
+      "word": "enclose",
+      "meaning": "围住；随信附上；附件；围场",
+      "reason": "补回 enclosure 的「围场；附件」义项"
+    },
+    {
+      "oldId": 1214,
+      "word": "furnish",
+      "meaning": "布置家具；提供；n. 家具",
+      "reason": "补回 furniture 的「家具」义项"
+    },
+    {
+      "oldId": 1237,
+      "word": "sensation",
+      "meaning": "知觉，感觉；轰动；耸人听闻的",
+      "reason": "补回 sensational 的「耸人听闻的」义项"
+    },
+    {
+      "oldId": 1263,
+      "word": "specialize",
+      "meaning": "专门从事/研究；n. 专家；专长，特产",
+      "reason": "补回 specialist/specialty 的「专家；专长，特产」义项"
+    },
+    {
+      "oldId": 1266,
+      "word": "expert",
+      "meaning": "专家，行家；熟练的；n. 专长",
+      "reason": "补回 expertise 的「专长，专门技术」义项"
+    },
+    {
+      "oldId": 1270,
+      "word": "specify",
+      "meaning": "具体指明，明确说明；n. 规格，具体要求",
+      "reason": "补回 specification 的「规格，具体要求」义项"
+    },
+    {
+      "oldId": 1305,
+      "word": "religion",
+      "meaning": "宗教信仰；宗教；(形)虔诚的",
+      "reason": "补回 religious 的「虔诚的」义项"
+    },
+    {
+      "oldId": 1308,
+      "word": "relate",
+      "meaning": "联系；叙述；涉及；n. 关系，亲戚",
+      "reason": "补回 relation/relationship 的「关系，亲戚」义项"
+    },
+    {
+      "oldId": 1318,
+      "word": "regulate",
+      "meaning": "管理，约束；调节；n. 规章制度",
+      "reason": "补回 regulation 的「规章，制度」义项"
+    },
+    {
+      "oldId": 1362,
+      "word": "correspond",
+      "meaning": "相符，一致；通信；n. 往来书信",
+      "reason": "补回 correspondence 的「往来书信」义项"
+    },
+    {
+      "oldId": 1375,
+      "word": "probable",
+      "meaning": "可能的，大概的；n. 概率，可能性",
+      "reason": "补回 probability 的高频义项「概率」"
+    },
+    {
+      "oldId": 1399,
+      "word": "circulate",
+      "meaning": "循环，流通；流传；n. 发行量",
+      "reason": "补回 circulation 的考研高频义项「发行量」"
+    },
+    {
+      "oldId": 1404,
+      "word": "calculate",
+      "meaning": "计算，核算；预测；n. 算计，估计",
+      "reason": "补回 calculation 的「算计；估计」义项"
+    }
+  ]
+}

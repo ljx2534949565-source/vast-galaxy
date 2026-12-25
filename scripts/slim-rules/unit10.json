@@ -1,0 +1,669 @@
+{
+  "unit": 10,
+  "merges": [
+    {
+      "oldId": 2632,
+      "word": "description",
+      "targetOldId": 2631,
+      "targetWord": "describe",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2634,
+      "word": "subscriber",
+      "targetOldId": 2633,
+      "targetWord": "subscribe",
+      "reason": "透明 -er 人称名词派生"
+    },
+    {
+      "oldId": 2639,
+      "word": "prescription",
+      "targetOldId": 2638,
+      "targetWord": "prescribe",
+      "reason": "纯 -tion 行为/结果名词派生（已补回处方义项）"
+    },
+    {
+      "oldId": 2642,
+      "word": "graduation",
+      "targetOldId": 2641,
+      "targetWord": "graduate",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2644,
+      "word": "gradually",
+      "targetOldId": 2643,
+      "targetWord": "gradual",
+      "reason": "纯 -ly 副词派生"
+    },
+    {
+      "oldId": 2655,
+      "word": "pursuit",
+      "targetOldId": 2654,
+      "targetWord": "pursue",
+      "reason": "纯 -uit 行为名词派生"
+    },
+    {
+      "oldId": 2660,
+      "word": "tracker",
+      "targetOldId": 2659,
+      "targetWord": "track",
+      "reason": "透明 -er 人称名词派生"
+    },
+    {
+      "oldId": 2664,
+      "word": "kidnapper",
+      "targetOldId": 2663,
+      "targetWord": "kidnap",
+      "reason": "透明 -er 人称名词派生"
+    },
+    {
+      "oldId": 2667,
+      "word": "resistant",
+      "targetOldId": 2666,
+      "targetWord": "resist",
+      "reason": "纯 -ant 形容词派生"
+    },
+    {
+      "oldId": 2668,
+      "word": "resistance",
+      "targetOldId": 2666,
+      "targetWord": "resist",
+      "reason": "纯 -ance 抽象名词派生"
+    },
+    {
+      "oldId": 2670,
+      "word": "assistant",
+      "targetOldId": 2669,
+      "targetWord": "assist",
+      "reason": "透明 -ant 人称/辅助形容词派生"
+    },
+    {
+      "oldId": 2671,
+      "word": "assistance",
+      "targetOldId": 2669,
+      "targetWord": "assist",
+      "reason": "纯 -ance 抽象名词派生"
+    },
+    {
+      "oldId": 2673,
+      "word": "persistent",
+      "targetOldId": 2672,
+      "targetWord": "persist",
+      "reason": "纯 -ent 形容词派生"
+    },
+    {
+      "oldId": 2674,
+      "word": "persistence",
+      "targetOldId": 2672,
+      "targetWord": "persist",
+      "reason": "纯 -ence 抽象名词派生"
+    },
+    {
+      "oldId": 2676,
+      "word": "perseverance",
+      "targetOldId": 2675,
+      "targetWord": "persevere",
+      "reason": "纯 -ance 抽象名词派生"
+    },
+    {
+      "oldId": 2679,
+      "word": "consistently",
+      "targetOldId": 2678,
+      "targetWord": "consistent",
+      "reason": "纯 -ly 副词派生"
+    },
+    {
+      "oldId": 2680,
+      "word": "inconsistent",
+      "targetOldId": 2678,
+      "targetWord": "consistent",
+      "reason": "规律 in- 否定前缀直接取反"
+    },
+    {
+      "oldId": 2685,
+      "word": "bankruptcy",
+      "targetOldId": 2684,
+      "targetWord": "bankrupt",
+      "reason": "纯 -cy 抽象名词派生"
+    },
+    {
+      "oldId": 2687,
+      "word": "disruption",
+      "targetOldId": 2686,
+      "targetWord": "disrupt",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2689,
+      "word": "eruption",
+      "targetOldId": 2688,
+      "targetWord": "erupt",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2691,
+      "word": "corruption",
+      "targetOldId": 2690,
+      "targetWord": "corrupt",
+      "reason": "纯 -tion 抽象名词派生"
+    },
+    {
+      "oldId": 2693,
+      "word": "rotten",
+      "targetOldId": 2692,
+      "targetWord": "rot",
+      "reason": "纯 -en 形容词派生（已补回恶劣的义项）"
+    },
+    {
+      "oldId": 2695,
+      "word": "rotation",
+      "targetOldId": 2694,
+      "targetWord": "rotate",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2698,
+      "word": "interruption",
+      "targetOldId": 2697,
+      "targetWord": "interrupt",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2700,
+      "word": "interference",
+      "targetOldId": 2699,
+      "targetWord": "interfere",
+      "reason": "纯 -ence 行为名词派生"
+    },
+    {
+      "oldId": 2704,
+      "word": "interpreter",
+      "targetOldId": 2703,
+      "targetWord": "interpret",
+      "reason": "透明 -er 职业名词派生"
+    },
+    {
+      "oldId": 2706,
+      "word": "interviewer",
+      "targetOldId": 2705,
+      "targetWord": "interview",
+      "reason": "透明 -er 人称名词派生"
+    },
+    {
+      "oldId": 2707,
+      "word": "interviewee",
+      "targetOldId": 2705,
+      "targetWord": "interview",
+      "reason": "透明 -ee 人称名词派生"
+    },
+    {
+      "oldId": 2709,
+      "word": "journalist",
+      "targetOldId": 2710,
+      "targetWord": "journalism",
+      "reason": "透明 -ist 职业名词派生（与 journal 语义分化故归入 journalism）"
+    },
+    {
+      "oldId": 2713,
+      "word": "editor",
+      "targetOldId": 2711,
+      "targetWord": "edit",
+      "reason": "透明 -or 职业名词派生"
+    },
+    {
+      "oldId": 2721,
+      "word": "insertion",
+      "targetOldId": 2720,
+      "targetWord": "insert",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2732,
+      "word": "declaration",
+      "targetOldId": 2731,
+      "targetWord": "declare",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2734,
+      "word": "announcement",
+      "targetOldId": 2733,
+      "targetWord": "announce",
+      "reason": "纯 -ment 行为名词派生"
+    },
+    {
+      "oldId": 2737,
+      "word": "advertisement",
+      "targetOldId": 2736,
+      "targetWord": "advertise",
+      "reason": "纯 -ment 行为名词派生（已补回名词广告义项）"
+    },
+    {
+      "oldId": 2738,
+      "word": "advertiser",
+      "targetOldId": 2736,
+      "targetWord": "advertise",
+      "reason": "透明 -er 职业名词派生"
+    },
+    {
+      "oldId": 2740,
+      "word": "confession",
+      "targetOldId": 2739,
+      "targetWord": "confess",
+      "reason": "纯 -sion 行为名词派生"
+    },
+    {
+      "oldId": 2742,
+      "word": "professional",
+      "targetOldId": 2741,
+      "targetWord": "profession",
+      "reason": "纯 -al 形容词派生（已补回专业人士义项）"
+    },
+    {
+      "oldId": 2751,
+      "word": "sophisticate",
+      "targetOldId": 2750,
+      "targetWord": "sophisticated",
+      "reason": "低频原形，保留考研高频核心形容词 sophisticated"
+    },
+    {
+      "oldId": 2753,
+      "word": "insane",
+      "targetOldId": 2752,
+      "targetWord": "sane",
+      "reason": "规律 in- 否定前缀直接取反"
+    },
+    {
+      "oldId": 2758,
+      "word": "wisdom",
+      "targetOldId": 2757,
+      "targetWord": "wise",
+      "reason": "纯 -dom 抽象名词派生"
+    },
+    {
+      "oldId": 2763,
+      "word": "collection",
+      "targetOldId": 2762,
+      "targetWord": "collect",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2764,
+      "word": "collector",
+      "targetOldId": 2762,
+      "targetWord": "collect",
+      "reason": "透明 -or 人称名词派生"
+    },
+    {
+      "oldId": 2767,
+      "word": "selection",
+      "targetOldId": 2766,
+      "targetWord": "select",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2768,
+      "word": "selective",
+      "targetOldId": 2766,
+      "targetWord": "select",
+      "reason": "纯 -ive 形容词派生"
+    },
+    {
+      "oldId": 2770,
+      "word": "election",
+      "targetOldId": 2769,
+      "targetWord": "elect",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2771,
+      "word": "electoral",
+      "targetOldId": 2769,
+      "targetWord": "elect",
+      "reason": "纯 -al 形容词派生"
+    },
+    {
+      "oldId": 2775,
+      "word": "denial",
+      "targetOldId": 2774,
+      "targetWord": "deny",
+      "reason": "纯 -al 行为名词派生"
+    },
+    {
+      "oldId": 2777,
+      "word": "reservation",
+      "targetOldId": 2776,
+      "targetWord": "reserve",
+      "reason": "纯 -tion 行为名词派生（已补回保护区义项）"
+    },
+    {
+      "oldId": 2779,
+      "word": "observer",
+      "targetOldId": 2778,
+      "targetWord": "observe",
+      "reason": "透明 -er 人称名词派生"
+    },
+    {
+      "oldId": 2780,
+      "word": "observation",
+      "targetOldId": 2778,
+      "targetWord": "observe",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2784,
+      "word": "conservation",
+      "targetOldId": 2782,
+      "targetWord": "conserve",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2801,
+      "word": "weight",
+      "targetOldId": 2800,
+      "targetWord": "weigh",
+      "reason": "纯名词派生（已补回重量义项）"
+    },
+    {
+      "oldId": 2809,
+      "word": "foreseeable",
+      "targetOldId": 2807,
+      "targetWord": "foresee",
+      "reason": "纯 -able 形容词派生"
+    },
+    {
+      "oldId": 2813,
+      "word": "forecaster",
+      "targetOldId": 2812,
+      "targetWord": "forecast",
+      "reason": "透明 -er 职业名词派生"
+    },
+    {
+      "oldId": 2816,
+      "word": "broadcaster",
+      "targetOldId": 2815,
+      "targetWord": "broadcast",
+      "reason": "透明 -er 职业/机构名词派生"
+    },
+    {
+      "oldId": 2821,
+      "word": "disproportionately",
+      "targetOldId": 2820,
+      "targetWord": "proportion",
+      "reason": "规律 dis- 否定与 -ly 副词透明派生"
+    },
+    {
+      "oldId": 2829,
+      "word": "characterize",
+      "targetOldId": 2828,
+      "targetWord": "characteristic",
+      "reason": "透明 -ize 动词化派生（保留与 character 分化的 characteristic）"
+    },
+    {
+      "oldId": 2833,
+      "word": "legislation",
+      "targetOldId": 2834,
+      "targetWord": "legislate",
+      "reason": "纯 -tion 行为名词派生（已补回法律/法规义项）"
+    },
+    {
+      "oldId": 2838,
+      "word": "statutory",
+      "targetOldId": 2837,
+      "targetWord": "statute",
+      "reason": "纯 -ory 形容词派生"
+    },
+    {
+      "oldId": 2857,
+      "word": "replacement",
+      "targetOldId": 2856,
+      "targetWord": "replace",
+      "reason": "纯 -ment 行为名词派生"
+    },
+    {
+      "oldId": 2859,
+      "word": "displacement",
+      "targetOldId": 2858,
+      "targetWord": "displace",
+      "reason": "纯 -ment 行为名词派生"
+    },
+    {
+      "oldId": 2861,
+      "word": "obedience",
+      "targetOldId": 2860,
+      "targetWord": "obedient",
+      "reason": "纯 -ence 抽象名词派生"
+    },
+    {
+      "oldId": 2864,
+      "word": "compliance",
+      "targetOldId": 2863,
+      "targetWord": "comply",
+      "reason": "纯 -ance 行为名词派生"
+    },
+    {
+      "oldId": 2865,
+      "word": "compliant",
+      "targetOldId": 2863,
+      "targetWord": "comply",
+      "reason": "纯 -ant 形容词派生"
+    },
+    {
+      "oldId": 2867,
+      "word": "validate",
+      "targetOldId": 2866,
+      "targetWord": "valid",
+      "reason": "透明 -ate 动词化派生"
+    },
+    {
+      "oldId": 2874,
+      "word": "testimony",
+      "targetOldId": 2873,
+      "targetWord": "testify",
+      "reason": "纯 -mony 行为/结果名词派生（已补回证词义项）"
+    },
+    {
+      "oldId": 2876,
+      "word": "plea",
+      "targetOldId": 2877,
+      "targetWord": "plead",
+      "reason": "同源名词，保留核心动词 plead"
+    },
+    {
+      "oldId": 2882,
+      "word": "clarification",
+      "targetOldId": 2881,
+      "targetWord": "clarify",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2883,
+      "word": "clarity",
+      "targetOldId": 2881,
+      "targetWord": "clarify",
+      "reason": "纯 -ity 抽象名词派生（已补回清晰义项）"
+    },
+    {
+      "oldId": 2885,
+      "word": "appealing",
+      "targetOldId": 2884,
+      "targetWord": "appeal",
+      "reason": "纯 -ing 分词形容词派生"
+    },
+    {
+      "oldId": 2894,
+      "word": "judgment",
+      "targetOldId": 2895,
+      "targetWord": "judge",
+      "reason": "纯 -ment 抽象/行为名词派生（已补回判决/看法义项）"
+    },
+    {
+      "oldId": 2900,
+      "word": "penalize",
+      "targetOldId": 2899,
+      "targetWord": "penalty",
+      "reason": "透明 -ize 动词化派生"
+    },
+    {
+      "oldId": 2902,
+      "word": "execution",
+      "targetOldId": 2901,
+      "targetWord": "execute",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2906,
+      "word": "criminal",
+      "targetOldId": 2905,
+      "targetWord": "crime",
+      "reason": "纯 -al 形容词/人称派生（已补回罪犯/犯罪的义项）"
+    },
+    {
+      "oldId": 2908,
+      "word": "discrimination",
+      "targetOldId": 2907,
+      "targetWord": "discriminate",
+      "reason": "纯 -tion 行为名词派生（已补回鉴别力义项）"
+    },
+    {
+      "oldId": 2913,
+      "word": "guilty",
+      "targetOldId": 2914,
+      "targetWord": "guilt",
+      "reason": "纯 -y 形容词派生"
+    },
+    {
+      "oldId": 2917,
+      "word": "innocently",
+      "targetOldId": 2916,
+      "targetWord": "innocent",
+      "reason": "纯 -ly 副词派生"
+    },
+    {
+      "oldId": 2918,
+      "word": "innocence",
+      "targetOldId": 2916,
+      "targetWord": "innocent",
+      "reason": "纯 -ence 抽象名词派生"
+    },
+    {
+      "oldId": 2921,
+      "word": "indecent",
+      "targetOldId": 2920,
+      "targetWord": "decent",
+      "reason": "规律 in- 否定前缀直接取反"
+    },
+    {
+      "oldId": 2923,
+      "word": "percent",
+      "targetOldId": 2922,
+      "targetWord": "percentage",
+      "reason": "同源基数表达，保留考研核心名词 percentage"
+    }
+  ],
+  "meaningTweaks": [
+    {
+      "oldId": 2638,
+      "word": "prescribe",
+      "meaning": "开药；规定；n. 处方，处方药",
+      "reason": "补回被合并词 prescription 的处方义项"
+    },
+    {
+      "oldId": 2684,
+      "word": "bankrupt",
+      "meaning": "破产的；破产，倒闭；n. 破产者",
+      "reason": "补回被合并词 bankruptcy 的倒闭义项"
+    },
+    {
+      "oldId": 2692,
+      "word": "rot",
+      "meaning": "腐烂；衰败；adj. 腐烂的，恶劣的",
+      "reason": "补回被合并词 rotten 的恶劣义项"
+    },
+    {
+      "oldId": 2736,
+      "word": "advertise",
+      "meaning": "做广告；宣传；n. 广告",
+      "reason": "补回被合并词 advertisement 的名词义项"
+    },
+    {
+      "oldId": 2741,
+      "word": "profession",
+      "meaning": "职业；专业；声明；专业人士",
+      "reason": "补回被合并词 professional 的专业人士义项"
+    },
+    {
+      "oldId": 2776,
+      "word": "reserve",
+      "meaning": "保留；预订；储备；保护区",
+      "reason": "补回被合并词 reservation 的保护区义项"
+    },
+    {
+      "oldId": 2800,
+      "word": "weigh",
+      "meaning": "称重；权衡；n. 重量，分量",
+      "reason": "补回被合并词 weight 的名词义项"
+    },
+    {
+      "oldId": 2828,
+      "word": "characteristic",
+      "meaning": "特点，特性；典型的；以…为特征，描绘",
+      "reason": "补回被合并词 characterize 的以…为特征及描绘义项"
+    },
+    {
+      "oldId": 2834,
+      "word": "legislate",
+      "meaning": "立法；制定法律；n. 法律，法规",
+      "reason": "补回被合并词 legislation 的法律、法规义项"
+    },
+    {
+      "oldId": 2866,
+      "word": "valid",
+      "meaning": "有效的；正当合理的；证实",
+      "reason": "补回被合并词 validate 的证实义项"
+    },
+    {
+      "oldId": 2873,
+      "word": "testify",
+      "meaning": "出庭作证；证实；n. 证词，证据",
+      "reason": "补回被合并词 testimony 的证词义项"
+    },
+    {
+      "oldId": 2877,
+      "word": "plead",
+      "meaning": "恳求；认罪；申辩；借口",
+      "reason": "补回被合并词 plea 的借口义项"
+    },
+    {
+      "oldId": 2881,
+      "word": "clarify",
+      "meaning": "阐明，澄清；n. 清晰，清楚",
+      "reason": "补回被合并词 clarity 的清晰义项"
+    },
+    {
+      "oldId": 2895,
+      "word": "judge",
+      "meaning": "法官；裁判；vt. 判断；判决，看法",
+      "reason": "补回被合并词 judgment 的判决、看法义项"
+    },
+    {
+      "oldId": 2905,
+      "word": "crime",
+      "meaning": "罪行，犯罪活动；罪犯；adj. 犯罪的",
+      "reason": "补回被合并词 criminal 的罪犯/犯罪的义项"
+    },
+    {
+      "oldId": 2907,
+      "word": "discriminate",
+      "meaning": "歧视；区别对待；鉴别力",
+      "reason": "补回被合并词 discrimination 的鉴别力义项"
+    },
+    {
+      "oldId": 2922,
+      "word": "percentage",
+      "meaning": "百分比，百分率；百分之…",
+      "reason": "补回被合并词 percent 的义项"
+    }
+  ]
+}

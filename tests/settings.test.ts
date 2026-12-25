@@ -7,7 +7,7 @@ vi.stubGlobal('uni', {
   removeStorageSync: (key: string) => void bucket.delete(key)
 });
 
-const { getSettings, saveSettings } = await import('@/utils/storage');
+const { getSettings, saveSettings, exportBackup, importBackup } = await import('@/utils/storage');
 
 describe('答对自动下一题设置', () => {
   beforeEach(() => {
@@ -405,5 +405,59 @@ describe('控件渐变主题色设置', () => {
     expect(getSettings().accent).toBe('violet');
     bucket.set('ky_v1_settings', { accent: 'slate' });
     expect(getSettings().accent).toBe('violet');
+  });
+});
+
+describe('切换下一题自动朗读设置', () => {
+  beforeEach(() => {
+    bucket.clear();
+  });
+
+  it('默认关闭——避免打扰未准备离线语音或习惯静音的用户', () => {
+    expect(getSettings().autoSpeak).toBe(false);
+  });
+
+  it('打开保存后能读回，且不影响自动下一题、主题与方向字段', () => {
+    saveSettings({
+      ...getSettings(),
+      autoSpeak: true,
+      autoNext: true,
+      theme: 'dark',
+      direction: 'zh2en'
+    });
+    const saved = getSettings();
+    expect(saved.autoSpeak).toBe(true);
+    expect(saved.autoNext).toBe(true);
+    expect(saved.theme).toBe('dark');
+    expect(saved.direction).toBe('zh2en');
+  });
+
+  it('老存档没有 autoSpeak 字段或为脏值时按关闭处理', () => {
+    bucket.set('ky_v1_settings', { theme: 'light', autoNext: true });
+    expect(getSettings().autoSpeak).toBe(false);
+    bucket.set('ky_v1_settings', { autoSpeak: 'yes' });
+    expect(getSettings().autoSpeak).toBe(false);
+    bucket.set('ky_v1_settings', { autoSpeak: 1 });
+    expect(getSettings().autoSpeak).toBe(false);
+  });
+
+  it('导出与导入备份正确往返保留 autoSpeak 状态，旧备份缺省按关闭处理', () => {
+    saveSettings({ ...getSettings(), autoSpeak: true });
+    const exportedTrue = exportBackup();
+    bucket.clear();
+    importBackup(exportedTrue);
+    expect(getSettings().autoSpeak).toBe(true);
+
+    saveSettings({ ...getSettings(), autoSpeak: false });
+    const exportedFalse = exportBackup();
+    bucket.set('ky_v1_settings', { ...getSettings(), autoSpeak: true });
+    importBackup(exportedFalse);
+    expect(getSettings().autoSpeak).toBe(false);
+
+    const legacy = JSON.parse(exportedFalse);
+    delete legacy.data.settings.autoSpeak;
+    bucket.set('ky_v1_settings', { ...getSettings(), autoSpeak: true });
+    importBackup(JSON.stringify(legacy));
+    expect(getSettings().autoSpeak).toBe(false);
   });
 });

@@ -21,11 +21,14 @@ describe('背诵粒度切块', () => {
 
   it('Chunk：每 500 词一块，最后一块收尾', () => {
     const list = scopesOf('chunk');
-    expect(list).toHaveLength(Math.ceil(words.length / CHUNK_SIZE));
-    expect(list[0].words).toHaveLength(500);
-    expect(list[5].words).toHaveLength(words.length - 2500);
-    expect(list[5].key).toBe('chunk:6');
-    expect(list[5].name).toContain('第 2501');
+    const expectedCount = Math.ceil(words.length / CHUNK_SIZE);
+    const last = list[list.length - 1];
+    const lastStart = (expectedCount - 1) * CHUNK_SIZE + 1;
+    expect(list).toHaveLength(expectedCount);
+    expect(list[0].words).toHaveLength(Math.min(CHUNK_SIZE, words.length));
+    expect(last.words).toHaveLength(words.length - (expectedCount - 1) * CHUNK_SIZE);
+    expect(last.key).toBe(`chunk:${expectedCount}`);
+    expect(last.name).toContain(`第 ${lastStart}`);
     // 切块不重不漏
     const ids = new Set(list.flatMap((item) => item.words.map((word) => word.id)));
     expect(ids.size).toBe(words.length);

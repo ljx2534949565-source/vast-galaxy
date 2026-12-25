@@ -2,8 +2,11 @@ package com.kaoyan.memory;
 
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.Display;
 import android.view.View;
+import android.view.WindowManager;
 import android.webkit.WebView;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
@@ -22,6 +25,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(CloudStreamPlugin.class);
         super.onCreate(savedInstanceState);
         applyOrientationPolicy();
+        applyHighRefreshRate();
         // 首屏加载完把系统明暗推给网页：启动阶段 matchMedia 在部分机型上还不可靠
         if (getBridge() != null) {
             getBridge().addWebViewListener(new WebViewListener() {
@@ -31,6 +35,50 @@ public class MainActivity extends BridgeActivity {
                     applyOverscrollPolicy(webView);
                 }
             });
+        }
+    }
+
+    /**
+     * 主动向窗口请求与当前物理分辨率一致的最高刷新率显示模式。
+     * 部分机型/ROM 在 WebView 启动时默认停在 60Hz，显式指定 preferredDisplayModeId
+     * 与 preferredRefreshRate 可在 90/120/144Hz 屏幕上稳定进入高刷模式。
+     */
+    @SuppressWarnings("deprecation")
+    private void applyHighRefreshRate() {
+        try {
+            Display display = null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display = getDisplay();
+            }
+            if (display == null && getWindowManager() != null) {
+                display = getWindowManager().getDefaultDisplay();
+            }
+            if (display == null) return;
+
+            Display.Mode current = display.getMode();
+            Display.Mode[] modes = display.getSupportedModes();
+            if (current == null || modes == null || modes.length == 0) return;
+
+            int targetW = current.getPhysicalWidth();
+            int targetH = current.getPhysicalHeight();
+            Display.Mode best = current;
+            for (Display.Mode mode : modes) {
+                if (mode == null) continue;
+                if (mode.getPhysicalWidth() == targetW
+                        && mode.getPhysicalHeight() == targetH
+                        && mode.getRefreshRate() > best.getRefreshRate()) {
+                    best = mode;
+                }
+            }
+
+            if (getWindow() == null) return;
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            if (lp == null) return;
+            lp.preferredDisplayModeId = best.getModeId();
+            lp.preferredRefreshRate = best.getRefreshRate();
+            getWindow().setAttributes(lp);
+        } catch (Throwable ignored) {
+            // 任何机型差异都不应影响启动稳定性
         }
     }
 

@@ -1,0 +1,552 @@
+{
+  "unit": 9,
+  "merges": [
+    {
+      "oldId": 2369,
+      "word": "evaluation",
+      "targetOldId": 2368,
+      "targetWord": "evaluate",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2378,
+      "word": "expenditure",
+      "targetOldId": 2376,
+      "targetWord": "expend",
+      "reason": "纯 -iture 行为名词派生"
+    },
+    {
+      "oldId": 2381,
+      "word": "consumer",
+      "targetOldId": 2380,
+      "targetWord": "consume",
+      "reason": "透明 -er 人称名词派生"
+    },
+    {
+      "oldId": 2382,
+      "word": "consumption",
+      "targetOldId": 2380,
+      "targetWord": "consume",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2385,
+      "word": "assumption",
+      "targetOldId": 2384,
+      "targetWord": "assume",
+      "reason": "纯 -tion 抽象名词派生"
+    },
+    {
+      "oldId": 2390,
+      "word": "assignment",
+      "targetOldId": 2389,
+      "targetWord": "assign",
+      "reason": "纯 -ment 行为名词派生（已补回任务/作业义项）"
+    },
+    {
+      "oldId": 2392,
+      "word": "appointment",
+      "targetOldId": 2391,
+      "targetWord": "appoint",
+      "reason": "纯 -ment 抽象名词派生（已补回约会义项）"
+    },
+    {
+      "oldId": 2394,
+      "word": "accommodation",
+      "targetOldId": 2393,
+      "targetWord": "accommodate",
+      "reason": "纯 -tion 行为/抽象名词派生（已补回调解义项）"
+    },
+    {
+      "oldId": 2398,
+      "word": "resignation",
+      "targetOldId": 2397,
+      "targetWord": "resign",
+      "reason": "纯 -tion 抽象名词派生"
+    },
+    {
+      "oldId": 2401,
+      "word": "designer",
+      "targetOldId": 2400,
+      "targetWord": "design",
+      "reason": "透明 -er 职业名词派生"
+    },
+    {
+      "oldId": 2406,
+      "word": "significance",
+      "targetOldId": 2405,
+      "targetWord": "significant",
+      "reason": "纯 -ce 抽象名词派生"
+    },
+    {
+      "oldId": 2421,
+      "word": "privileged",
+      "targetOldId": 2420,
+      "targetWord": "privilege",
+      "reason": "纯 -ed 分词形容词派生"
+    },
+    {
+      "oldId": 2424,
+      "word": "honorable",
+      "targetOldId": 2423,
+      "targetWord": "honor",
+      "reason": "纯 -able 形容词派生"
+    },
+    {
+      "oldId": 2425,
+      "word": "dishonor",
+      "targetOldId": 2423,
+      "targetWord": "honor",
+      "reason": "规律 dis- 否定前缀直接取反"
+    },
+    {
+      "oldId": 2430,
+      "word": "reflection",
+      "targetOldId": 2429,
+      "targetWord": "reflect",
+      "reason": "纯 -tion 行为/抽象名词派生"
+    },
+    {
+      "oldId": 2438,
+      "word": "objection",
+      "targetOldId": 2437,
+      "targetWord": "object",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2441,
+      "word": "rejection",
+      "targetOldId": 2440,
+      "targetWord": "reject",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2443,
+      "word": "injection",
+      "targetOldId": 2442,
+      "targetWord": "inject",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2451,
+      "word": "deficiency",
+      "targetOldId": 2450,
+      "targetWord": "deficient",
+      "reason": "纯 -cy 抽象名词派生"
+    },
+    {
+      "oldId": 2453,
+      "word": "proficiency",
+      "targetOldId": 2452,
+      "targetWord": "proficient",
+      "reason": "纯 -cy 抽象名词派生"
+    },
+    {
+      "oldId": 2458,
+      "word": "efficiency",
+      "targetOldId": 2457,
+      "targetWord": "efficient",
+      "reason": "纯 -cy 抽象名词派生"
+    },
+    {
+      "oldId": 2465,
+      "word": "minimize",
+      "targetOldId": 2464,
+      "targetWord": "minimum",
+      "reason": "透明 -ize 动词化派生"
+    },
+    {
+      "oldId": 2468,
+      "word": "maximize",
+      "targetOldId": 2467,
+      "targetWord": "maximum",
+      "reason": "透明 -ize 动词化派生"
+    },
+    {
+      "oldId": 2487,
+      "word": "esteemed",
+      "targetOldId": 2486,
+      "targetWord": "esteem",
+      "reason": "纯 -ed 分词形容词派生"
+    },
+    {
+      "oldId": 2491,
+      "word": "monopolize",
+      "targetOldId": 2490,
+      "targetWord": "monopoly",
+      "reason": "透明 -ize 动词化派生"
+    },
+    {
+      "oldId": 2494,
+      "word": "political",
+      "targetOldId": 2493,
+      "targetWord": "politics",
+      "reason": "纯 -al 形容词派生"
+    },
+    {
+      "oldId": 2497,
+      "word": "various",
+      "targetOldId": 2495,
+      "targetWord": "vary",
+      "reason": "纯 -ous 形容词派生（已补回各种各样义项）"
+    },
+    {
+      "oldId": 2498,
+      "word": "variety",
+      "targetOldId": 2495,
+      "targetWord": "vary",
+      "reason": "纯 -ty 抽象名词派生（已补回多样化义项）"
+    },
+    {
+      "oldId": 2499,
+      "word": "variation",
+      "targetOldId": 2495,
+      "targetWord": "vary",
+      "reason": "纯 -tion 抽象名词派生"
+    },
+    {
+      "oldId": 2506,
+      "word": "conversion",
+      "targetOldId": 2505,
+      "targetWord": "convert",
+      "reason": "纯 -sion 行为名词派生"
+    },
+    {
+      "oldId": 2509,
+      "word": "diversion",
+      "targetOldId": 2508,
+      "targetWord": "divert",
+      "reason": "纯 -sion 行为名词派生（已补回消遣义项）"
+    },
+    {
+      "oldId": 2518,
+      "word": "controversial",
+      "targetOldId": 2517,
+      "targetWord": "controversy",
+      "reason": "纯 -al 形容词派生"
+    },
+    {
+      "oldId": 2521,
+      "word": "evolution",
+      "targetOldId": 2520,
+      "targetWord": "evolve",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2524,
+      "word": "revolutionary",
+      "targetOldId": 2523,
+      "targetWord": "revolution",
+      "reason": "纯 -ary 形容词/人称派生"
+    },
+    {
+      "oldId": 2531,
+      "word": "suspicion",
+      "targetOldId": 2530,
+      "targetWord": "suspect",
+      "reason": "纯 -ion 抽象名词派生"
+    },
+    {
+      "oldId": 2532,
+      "word": "suspicious",
+      "targetOldId": 2530,
+      "targetWord": "suspect",
+      "reason": "纯 -ious 形容词派生"
+    },
+    {
+      "oldId": 2535,
+      "word": "inspector",
+      "targetOldId": 2534,
+      "targetWord": "inspect",
+      "reason": "透明 -or 职业名词派生"
+    },
+    {
+      "oldId": 2536,
+      "word": "inspection",
+      "targetOldId": 2534,
+      "targetWord": "inspect",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2539,
+      "word": "respectively",
+      "targetOldId": 2538,
+      "targetWord": "respective",
+      "reason": "纯 -ly 副词派生"
+    },
+    {
+      "oldId": 2542,
+      "word": "speculation",
+      "targetOldId": 2541,
+      "targetWord": "speculate",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2543,
+      "word": "speculator",
+      "targetOldId": 2541,
+      "targetWord": "speculate",
+      "reason": "透明 -or 人称名词派生"
+    },
+    {
+      "oldId": 2551,
+      "word": "prosperous",
+      "targetOldId": 2550,
+      "targetWord": "prosper",
+      "reason": "纯 -ous 形容词派生"
+    },
+    {
+      "oldId": 2552,
+      "word": "prosperity",
+      "targetOldId": 2550,
+      "targetWord": "prosper",
+      "reason": "纯 -ity 抽象名词派生"
+    },
+    {
+      "oldId": 2556,
+      "word": "expectancy",
+      "targetOldId": 2555,
+      "targetWord": "expectation",
+      "reason": "纯 -ancy 同源抽象名词派生"
+    },
+    {
+      "oldId": 2559,
+      "word": "communication",
+      "targetOldId": 2558,
+      "targetWord": "communicate",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2561,
+      "word": "commuter",
+      "targetOldId": 2560,
+      "targetWord": "commute",
+      "reason": "透明 -er 人称名词派生"
+    },
+    {
+      "oldId": 2565,
+      "word": "social",
+      "targetOldId": 2566,
+      "targetWord": "society",
+      "reason": "纯 -al 形容词派生（已补回社交的义项）"
+    },
+    {
+      "oldId": 2568,
+      "word": "socialism",
+      "targetOldId": 2566,
+      "targetWord": "society",
+      "reason": "透明 -ism 主义名词派生"
+    },
+    {
+      "oldId": 2574,
+      "word": "combination",
+      "targetOldId": 2573,
+      "targetWord": "combine",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2579,
+      "word": "integration",
+      "targetOldId": 2577,
+      "targetWord": "integrate",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2581,
+      "word": "emigration",
+      "targetOldId": 2580,
+      "targetWord": "emigrate",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2584,
+      "word": "migrant",
+      "targetOldId": 2582,
+      "targetWord": "migrate",
+      "reason": "透明 -ant 人称名词派生（已补回移居者/候鸟义项）"
+    },
+    {
+      "oldId": 2589,
+      "word": "unity",
+      "targetOldId": 2588,
+      "targetWord": "unify",
+      "reason": "纯 -ty 抽象名词派生（已补回团结/协调义项）"
+    },
+    {
+      "oldId": 2593,
+      "word": "adjoining",
+      "targetOldId": 2592,
+      "targetWord": "adjoin",
+      "reason": "纯 -ing 分词形容词派生"
+    },
+    {
+      "oldId": 2595,
+      "word": "isolation",
+      "targetOldId": 2594,
+      "targetWord": "isolate",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2597,
+      "word": "insulation",
+      "targetOldId": 2596,
+      "targetWord": "insulate",
+      "reason": "纯 -tion 行为名词派生"
+    },
+    {
+      "oldId": 2603,
+      "word": "coincidence",
+      "targetOldId": 2602,
+      "targetWord": "coincide",
+      "reason": "纯 -ence 抽象名词派生（已补回巧合义项）"
+    },
+    {
+      "oldId": 2609,
+      "word": "precisely",
+      "targetOldId": 2608,
+      "targetWord": "precise",
+      "reason": "纯 -ly 副词派生"
+    },
+    {
+      "oldId": 2610,
+      "word": "precision",
+      "targetOldId": 2608,
+      "targetWord": "precise",
+      "reason": "纯 -ion 抽象名词派生"
+    },
+    {
+      "oldId": 2612,
+      "word": "concisely",
+      "targetOldId": 2611,
+      "targetWord": "concise",
+      "reason": "纯 -ly 副词派生"
+    },
+    {
+      "oldId": 2614,
+      "word": "subtly",
+      "targetOldId": 2613,
+      "targetWord": "subtle",
+      "reason": "纯 -ly 副词派生"
+    },
+    {
+      "oldId": 2615,
+      "word": "subtlety",
+      "targetOldId": 2613,
+      "targetWord": "subtle",
+      "reason": "纯 -ty 抽象名词派生"
+    },
+    {
+      "oldId": 2618,
+      "word": "arrangement",
+      "targetOldId": 2617,
+      "targetWord": "arrange",
+      "reason": "纯 -ment 行为/抽象名词派生（已补回安排义项）"
+    },
+    {
+      "oldId": 2629,
+      "word": "oriental",
+      "targetOldId": 2628,
+      "targetWord": "orient",
+      "reason": "纯 -al 形容词派生"
+    },
+    {
+      "oldId": 2630,
+      "word": "orientation",
+      "targetOldId": 2628,
+      "targetWord": "orient",
+      "reason": "纯 -tion 行为/抽象名词派生（已补回取向/迎新义项）"
+    }
+  ],
+  "meaningTweaks": [
+    {
+      "oldId": 2376,
+      "word": "expend",
+      "meaning": "花费，耗费；开支",
+      "reason": "补回被合并词 expenditure 的开支义项"
+    },
+    {
+      "oldId": 2380,
+      "word": "consume",
+      "meaning": "消费，消耗；耗费；吃，喝",
+      "reason": "补回被合并词 consumption 的消费义项"
+    },
+    {
+      "oldId": 2389,
+      "word": "assign",
+      "meaning": "分配，分派；指派（任务、作业）",
+      "reason": "补回被合并词 assignment 的高频义项任务、作业"
+    },
+    {
+      "oldId": 2391,
+      "word": "appoint",
+      "meaning": "任命，指派；约定，约会",
+      "reason": "补回被合并词 appointment 的高频义项约会"
+    },
+    {
+      "oldId": 2393,
+      "word": "accommodate",
+      "meaning": "容纳；提供住宿；适应；调解",
+      "reason": "补回被合并词 accommodation 的调解义项"
+    },
+    {
+      "oldId": 2464,
+      "word": "minimum",
+      "meaning": "最小值；adj. 最小的；使最小化",
+      "reason": "补回被合并词 minimize 的动词义项"
+    },
+    {
+      "oldId": 2467,
+      "word": "maximum",
+      "meaning": "最大量；adj. 最大的；使最大化",
+      "reason": "补回被合并词 maximize 的动词义项"
+    },
+    {
+      "oldId": 2495,
+      "word": "vary",
+      "meaning": "变化，有差异；各种各样；多样化",
+      "reason": "补回被合并词 various/variety 的高频义项"
+    },
+    {
+      "oldId": 2508,
+      "word": "divert",
+      "meaning": "使转向，转移；使分心；消遣",
+      "reason": "补回被合并词 diversion 的消遣义项"
+    },
+    {
+      "oldId": 2566,
+      "word": "society",
+      "meaning": "社会；社团；上流社会；adj. 社交的",
+      "reason": "补回被合并词 social 的社交义项"
+    },
+    {
+      "oldId": 2582,
+      "word": "migrate",
+      "meaning": "迁徙，移居；转移；移居者，候鸟",
+      "reason": "补回被合并词 migrant 的候鸟义项"
+    },
+    {
+      "oldId": 2588,
+      "word": "unify",
+      "meaning": "使统一，使成一体；团结，协调",
+      "reason": "补回被合并词 unity 的团结、协调义项"
+    },
+    {
+      "oldId": 2602,
+      "word": "coincide",
+      "meaning": "同时发生；一致；巧合",
+      "reason": "补回被合并词 coincidence 的巧合义项"
+    },
+    {
+      "oldId": 2617,
+      "word": "arrange",
+      "meaning": "安排，筹备；整理，排列；布置",
+      "reason": "补回被合并词 arrangement 的安排义项"
+    },
+    {
+      "oldId": 2628,
+      "word": "orient",
+      "meaning": "东方；使朝向；定位，取向；迎新",
+      "reason": "补回被合并词 orientation 的取向、迎新义项"
+    }
+  ]
+}

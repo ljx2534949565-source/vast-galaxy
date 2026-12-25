@@ -84,7 +84,7 @@
           </button>
         </view>
         <button class="primary-button start-button" @click="startQuiz">开始测验</button>
-        <button class="secondary-button back-button" @click="state = 'scope'">重新选范围</button>
+        <button class="secondary-button back-button" @click="backToScope">重新选范围</button>
       </view>
 
       <!-- ③ 答题 -->
@@ -142,7 +142,14 @@
               </button>
             </view>
 
-            <view class="answer-note" :class="noteTone ? `note-${noteTone}` : ''">{{ note }}</view>
+            <view class="answer-feedback">
+              <view class="answer-note" :class="noteTone ? `note-${noteTone}` : ''">{{ note }}</view>
+              <text
+                v-if="currentWrongBadge"
+                class="wrong-history-pill"
+                :class="`is-${currentWrongBadge.level}`"
+              >历史错 {{ currentWrongBadge.count }} 次</text>
+            </view>
 
             <view v-if="autoPending" class="auto-next" @click="cancelAutoNext">
               <view class="auto-next-track"><view class="auto-next-fill" /></view>
@@ -183,10 +190,17 @@
           <AppIcon name="target" :size="18" />
           <text>错题本（{{ mistakeCount }}）</text>
         </button>
-        <button class="secondary-button result-button" @click="state = 'scope'">换一个范围</button>
+        <button class="secondary-button result-button" @click="backToScope">换一个范围</button>
         <button class="secondary-button result-button" @click="goBack">返回首页</button>
       </view>
     </view>
+
+    <SessionMistakeOrb
+      :items="sessionWrongWords"
+      :wrong-counts="store.wrongCounts"
+      @open="onMistakeOrbOpen"
+      @close="onMistakeOrbClose"
+    />
   </view>
 </template>
 
@@ -194,6 +208,7 @@
 import { computed, ref, watch } from 'vue';
 import { onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
+import SessionMistakeOrb from '@/components/SessionMistakeOrb.vue';
 import words from '@/data/wordsData';
 import { createQuizFrom, type QuizQuestion, type WordItem } from '@/utils/quiz';
 import { getQuizLessons, saveQuizLessons } from '@/utils/storage';
@@ -202,6 +217,8 @@ import { useSettingsStore } from '@/stores/settings';
 import { useTTS } from '@/composables/useTTS';
 import { playCorrectFeedback, playCorrectSound, playTapFeedback, playWrongFeedback, playWrongSound } from '@/utils/feedback';
 import { RANK_MIN_ANSWERS, RANK_MIN_ACCURACY, paceForRound } from '@/utils/pace';
+import { clearSessionMistakes, recordSessionMistake, type SessionMistakeEntry } from '@/utils/sessionMistakes';
+import { getStubbornBadge } from '@/utils/wrongStats';
 import {
   DIRECTION_OPTIONS,
   answerOf,
@@ -258,6 +275,11 @@ let collapseTimer: ReturnType<typeof setTimeout> | null = null;
 const praise = ref('');
 const note = ref('');
 const noteTone = ref<'' | 'correct' | 'wrong'>('');
+/** 仅存于本轮内存的错词记录，绝不持久化 */
+const sessionWrongWords = ref<SessionMistakeEntry[]>([]);
+const orbOpen = ref(false);
+let orbOpenedAt = 0;
+let orbPausedAutoNext = false;
 /** 已答题数：答完还没翻页时也算进去，统计卡才不会慢半拍 */
 const answeredCount = computed(() => (state.value === 'running' ? index.value + (locked.value ? 1 : 0) : questions.value.length));
 const showPace = computed(() => state.value === 'running' && answeredCount.value >= 3);
@@ -272,6 +294,11 @@ const pool = computed(() => {
   return (words as WordItem[]).filter((word) => picked.has(word.lesson ?? 0));
 });
 const question = computed(() => questions.value[index.value]);
+const currentWrongBadge = computed(() => {
+  if (!locked.value || !question.value) return null;
+  const badge = getStubbornBadge(store.wrongCountOf(question.value.word.id));
+  return badge.level === 'none' ? null : badge;
+});
 const directionMode = computed(() => settings.direction);
 const isZh2En = computed(() => activeDirection.value === 'zh2en');
 const randomTag = computed(() => directionTag(directionMode.value, activeDirection.value));
@@ -366,8 +393,61 @@ function setDirection(mode: DirectionMode) {
   }
   void playTapFeedback();
 }
+function resetSessionMistakes() {
+  sessionWrongWords.value = clearSessionMistakes();
+}
+function onMistakeOrbOpen() {
+  if (orbOpen.value) return;
+  if (autoPending.value) {
+    cancelAutoNext();
+    orbPausedAutoNext = true;
+  }
+  orbOpenedAt = Date.now();
+  orbOpen.value = true;
+  if (!locked.value && questionStartedAt > 0) clock.value = orbOpenedAt;
+}
+function onMistakeOrbClose() {
+  const paused = orbOpenedAt > 0 ? Math.max(0, Date.now() - orbOpenedAt) : 0;
+  orbOpenedAt = 0;
+  orbOpen.value = false;
+  if (paused > 0 && questionStartedAt > 0 && !locked.value) {
+    questionStartedAt += paused;
+  }
+  clock.value = Date.now();
+  if (orbPausedAutoNext) {
+    orbPausedAutoNext = false;
+    if (
+      state.value === 'running'
+      && locked.value
+      && index.value < questions.value.length - 1
+      && settings.autoNext
+      && pickedId.value === question.value?.word.id
+    ) {
+      scheduleAutoNext();
+    }
+  }
+}
+function scheduleAutoNext() {
+  if (autoNextTimer) clearTimeout(autoNextTimer);
+  autoPending.value = true;
+  autoNextTimer = setTimeout(() => {
+    autoNextTimer = null;
+    autoPending.value = false;
+    nextQuestion();
+  }, AUTO_NEXT_MS);
+}
+function backToScope() {
+  cancelAutoNext();
+  orbPausedAutoNext = false;
+  stopClock();
+  resetSessionMistakes();
+  stop();
+  state.value = 'scope';
+}
 function startQuiz() {
   if (!store.loaded) store.init();
+  resetSessionMistakes();
+  orbPausedAutoNext = false;
   const size = Math.min(selectedCount.value, pool.value.length);
   questions.value = createQuizFrom(pool.value, size);
   directionPlan.value = planDirections(directionMode.value, questions.value.length);
@@ -399,6 +479,7 @@ function setupQuestion() {
   feedback.value = '';
   note.value = '';
   noteTone.value = '';
+  orbPausedAutoNext = false;
   cancelAutoNext();
 }
 function answer(id: number) {
@@ -413,6 +494,8 @@ function answer(id: number) {
   }
   pickedId.value = id;
   const correct = id === current.word.id;
+  const prevWrongCount = store.wrongCountOf(current.word.id);
+  const isNemesisCleared = correct && prevWrongCount >= 3;
   note.value = correct ? '掌握 +1' : `正确答案是「${answerOf(current.word, activeDirection.value)}」`;
   noteTone.value = correct ? 'correct' : 'wrong';
   if (correct) {
@@ -436,20 +519,17 @@ function answer(id: number) {
       );
     }, 760);
     if (settings.autoNext && index.value < questions.value.length - 1) {
-      autoPending.value = true;
-      autoNextTimer = setTimeout(() => {
-        autoNextTimer = null;
-        autoPending.value = false;
-        nextQuestion();
-      }, AUTO_NEXT_MS);
+      scheduleAutoNext();
     }
   } else {
     // 只进错题本，不碰背诵进度：快速测验是"抽查"，不该把没学的课标成学过
     store.recordMistake(current.word.id, 'quiz');
+    sessionWrongWords.value = recordSessionMistake(sessionWrongWords.value, current.word);
     feedback.value = 'feedback-wrong';
     void playWrongFeedback();
     void playWrongSound();
   }
+  store.recordDailyAnswer({ correct, isNemesisCleared });
   feedbackKey.value += 1;
 }
 function optionClass(id: number) {
@@ -468,14 +548,20 @@ function cancelAutoNext() {
 function nextQuestion() {
   if (!locked.value) return;
   cancelAutoNext();
+  orbPausedAutoNext = false;
   if (index.value >= questions.value.length - 1) {
     state.value = 'result';
+    resetSessionMistakes();
     stopClock();
+    stop();
     scrollPageTop(220);
     return;
   }
   index.value += 1;
   setupQuestion();
+  if (settings.autoSpeak && question.value && !isZh2En.value) {
+    speak(question.value.word.word, { silent: true }).catch(() => undefined);
+  }
   // H5 里点屏幕外的按钮会让 .page 自己 scrollTop 一下，不归零下一题会顶出屏幕
   scrollPageTop(160);
 }
@@ -490,7 +576,7 @@ function startClock() {
   stopClock();
   clock.value = Date.now();
   tickTimer = setInterval(() => {
-    if (!locked.value) clock.value = Date.now();
+    if (!locked.value && !orbOpen.value) clock.value = Date.now();
   }, 1000);
 }
 function stopClock() {
@@ -499,6 +585,10 @@ function stopClock() {
 }
 onUnload(() => {
   cancelAutoNext();
+  orbPausedAutoNext = false;
+  orbOpen.value = false;
+  orbOpenedAt = 0;
+  resetSessionMistakes();
   if (collapseTimer) clearTimeout(collapseTimer);
   stopClock();
   stop();
@@ -578,7 +668,7 @@ onUnload(() => {
 .quiz-col { display: contents; }
 .quiz-col-prompt .question-card { order: 1; }
 .quiz-col-answer .option-list { order: 2; }
-.quiz-col-answer .answer-note { order: 3; }
+.quiz-col-answer .answer-feedback { order: 3; }
 .quiz-col-answer .auto-next,
 .quiz-col-answer .next-button { order: 4; }
 .quiz-col-prompt .pace-card { order: 5; }
@@ -698,9 +788,14 @@ onUnload(() => {
 @keyframes auto-next-fill { from { width: 0; } to { width: 100%; } }
 .next-button { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 88rpx; margin-top: 14rpx; padding: 0 24rpx; border: 0; border-radius: 22rpx; background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--accent-contrast); font-size: 27rpx; font-weight: 700; box-shadow: 8rpx 12rpx 24rpx var(--glow); }
 .next-button:active { transform: scale(.98); }
-.answer-note { min-height: 52rpx; padding: 16rpx 6rpx 0; text-align: center; color: var(--text-secondary); font-size: 23rpx; opacity: 0; transition: opacity 200ms ease; }
+.answer-feedback { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10rpx 14rpx; min-height: 52rpx; padding: 16rpx 6rpx 0; }
+.answer-note { min-height: 0; padding: 0; text-align: center; color: var(--text-secondary); font-size: 23rpx; opacity: 0; transition: opacity 200ms ease; }
 .answer-note.note-correct { color: var(--success); opacity: 1; }
 .answer-note.note-wrong { color: var(--danger); opacity: 1; }
+.wrong-history-pill { display: inline-flex; align-items: center; padding: 3rpx 12rpx; border-radius: 999rpx; border: 1rpx solid var(--line); background: var(--surface-soft); color: var(--text-secondary); font-size: 19rpx; font-weight: 680; line-height: 1.4; white-space: nowrap; }
+.wrong-history-pill.is-watch { color: var(--text-secondary); background: var(--surface-soft); border-color: var(--line); }
+.wrong-history-pill.is-habitual { color: #c2410c; background: rgba(249, 115, 22, 0.16); border-color: rgba(249, 115, 22, 0.42); }
+.wrong-history-pill.is-nemesis { color: #c81e3a; background: rgba(235, 64, 92, 0.18); border-color: rgba(235, 64, 92, 0.48); font-weight: 760; }
 /* 统计卡与学习页逐项对齐：同样的分栏、同样的字号、同样的称号胶囊 */
 .pace-card { display: flex; align-items: center; gap: 22rpx; margin-top: 26rpx; padding: 22rpx 24rpx 20rpx; border-radius: 24rpx; border: 1rpx solid var(--line); background: var(--surface-strong); box-shadow: 0 10rpx 26rpx var(--shadow-dark); }
 .pace-cell { display: flex; flex-direction: column; gap: 6rpx; min-width: 0; }
@@ -787,7 +882,8 @@ html.is-wide .question-word { font-size: 84rpx; }
 html.is-wide .question-word.is-cn { font-size: 52rpx; }
 html.is-wide .question-word.is-long { font-size: 66rpx; }
 html.is-wide .question-word.is-xlong { font-size: 48rpx; }
-html.is-wide .answer-note { padding: 14rpx 6rpx 0; text-align: left; }
+html.is-wide .answer-feedback { justify-content: flex-start; padding: 14rpx 6rpx 0; }
+html.is-wide .answer-note { text-align: left; }
 html.is-wide .setup { margin-top: 10vh; }
 html.is-wide .count-options { max-width: 760px; margin-left: auto; margin-right: auto; }
 html.is-wide .start-button,
@@ -810,5 +906,20 @@ html.is-wide .back-button { max-width: 760px; margin-left: auto; margin-right: a
   .screen-feedback { display: none; }
   .question-card, .choice-button { animation: none; }
   .choice-button.is-powder { opacity: 0; }
+}
+</style>
+
+<style>
+html[data-theme="dark"] .wrong-history-pill.is-habitual,
+html.has-photo.photo-dark .wrong-history-pill.is-habitual {
+  color: #fd9b59;
+  background: rgba(249, 115, 22, 0.24);
+  border-color: rgba(249, 115, 22, 0.54);
+}
+html[data-theme="dark"] .wrong-history-pill.is-nemesis,
+html.has-photo.photo-dark .wrong-history-pill.is-nemesis {
+  color: #ff8ea1;
+  background: rgba(239, 83, 111, 0.26);
+  border-color: rgba(255, 112, 136, 0.56);
 }
 </style>

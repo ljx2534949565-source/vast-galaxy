@@ -1,14 +1,23 @@
 import { defineStore } from 'pinia';
 import words from '@/data/wordsData';
+import type { WordItem } from '@/utils/quiz';
+import { localDateKey, type DailyStudyLog } from '@/utils/heatmap';
 import { addLocalDays, createCard, isDue, reviewByGrade, type Grade, type Sm2Card } from '@/utils/sm2';
 import { buildBoard, scopeKey, type ScopeCell, type ScopeMode } from '@/utils/scopes';
+import { wordById } from '@/utils/wordLookup';
+import { getWantedWords } from '@/utils/wrongStats';
 import {
+  getDailyLog,
   getLessonTimes,
   getMistakes,
   getProgress,
+  getWrongCounts,
+  saveDailyLog,
   saveLessonTimes,
   saveMistakes,
   saveProgress,
+  saveWrongCounts,
+  seedWrongCountsFromLegacy,
   type LessonTimeRecord,
   type MistakeItem,
   type MistakeSource,
@@ -20,6 +29,10 @@ export const useProgressStore = defineStore('progress', {
   state: () => ({
     progress: {} as Record<string, Sm2Card>,
     mistakes: [] as MistakeItem[],
+    /** 永久错次账本：移出错题本或重置范围都不会清零 */
+    wrongCounts: {} as Record<string, number>,
+    /** 按本地 YYYY-MM-DD 聚合的每日学习日志 */
+    dailyLog: {} as Record<string, DailyStudyLog>,
     /** 每个背诵块的历史最快平均用时（秒/题），key 是 lesson:1 / unit:3 / chunk:2 / epic:1 / astra:1 */
     scopeTimes: {} as Record<string, LessonTimeRecord>,
     /**
@@ -51,7 +64,7 @@ export const useProgressStore = defineStore('progress', {
     },
     masteredPercent(): number { return this.total > 0 ? Math.round((this.mastered / this.total) * 100) : 0; },
     /**
-     * 某个粒度下的全部格子（课 40 / Unit 10 / Chunk 6 / Epic 3 / Astra 1）。
+     * 某个粒度下的全部格子（课 40 / Unit 10 / Chunk N / Epic 2 / Astra 1）。
      * 统计在 buildBoard 里只遍历一遍词库，主页每次渲染按需调用。
      */
     boardOf(): (mode: ScopeMode) => ScopeCell[] {
@@ -69,6 +82,18 @@ export const useProgressStore = defineStore('progress', {
     bestLessonAvg(): number | null {
       const values = this.lessonBoard.filter((item) => item.done && item.best).map((item) => item.best as number);
       return values.length ? Math.min(...values) : null;
+    },
+    wrongCountOf(): (wordId: number) => number {
+      return (wordId: number) => this.wrongCounts[String(wordId)] || 0;
+    },
+    wantedWords(): (limit?: number) => WordItem[] {
+      return (limit = 30) => {
+        const mistakeIds = new Set(this.mistakes.map((item) => item.wordId));
+        return getWantedWords(words as WordItem[], this.wrongCounts, limit, mistakeIds);
+      };
+    },
+    nemesisPool(): WordItem[] {
+      return this.wantedWords(30);
     }
   },
   actions: {
@@ -76,6 +101,13 @@ export const useProgressStore = defineStore('progress', {
       this.progress = getProgress();
       this.mistakes = getMistakes();
       this.scopeTimes = getLessonTimes();
+      const storedWrongCounts = getWrongCounts();
+      this.wrongCounts = Object.keys(storedWrongCounts).length > 0
+        ? storedWrongCounts
+        : (Object.keys(this.progress).length > 0 || this.mistakes.length > 0
+          ? seedWrongCountsFromLegacy(this.progress, this.mistakes)
+          : {});
+      this.dailyLog = getDailyLog();
       this.loaded = true;
     },
     reload() {
@@ -102,10 +134,42 @@ export const useProgressStore = defineStore('progress', {
         this.mistakes = [...this.mistakes, { wordId, wrongCount: 1, lastWrongAt: Date.now(), sources: [source] }];
       }
       saveMistakes(this.mistakes);
+      const key = String(wordId);
+      this.wrongCounts = {
+        ...this.wrongCounts,
+        [key]: (this.wrongCounts[key] || 0) + 1
+      };
+      saveWrongCounts(this.wrongCounts);
     },
     removeMistake(wordId: number) {
       this.mistakes = this.mistakes.filter((item) => item.wordId !== wordId);
       saveMistakes(this.mistakes);
+    },
+    recordDailyAnswer(payload: { correct: boolean; isNemesisCleared?: boolean; date?: Date | number }) {
+      const key = localDateKey(payload.date);
+      const prev = this.dailyLog[key] || { studied: 0, correct: 0, wrong: 0, nemesisCleared: 0 };
+      const next: DailyStudyLog = {
+        studied: prev.studied + 1,
+        correct: prev.correct + (payload.correct ? 1 : 0),
+        wrong: prev.wrong + (payload.correct ? 0 : 1),
+        nemesisCleared: prev.nemesisCleared + (payload.correct && payload.isNemesisCleared ? 1 : 0)
+      };
+      this.dailyLog = { ...this.dailyLog, [key]: next };
+      saveDailyLog(this.dailyLog);
+    },
+    /** 答对后又点「我蒙的」：把当天该题从 correct 改判为 wrong，不重复累加 studied。 */
+    adjustDailyGuess(payload: { wasNemesisCleared?: boolean; date?: Date | number } = {}) {
+      const key = localDateKey(payload.date);
+      const prev = this.dailyLog[key] || { studied: 0, correct: 0, wrong: 0, nemesisCleared: 0 };
+      const correct = Math.max(0, prev.correct - 1);
+      const next: DailyStudyLog = {
+        studied: prev.studied,
+        correct,
+        wrong: Math.min(prev.wrong + 1, Math.max(0, prev.studied - correct)),
+        nemesisCleared: Math.max(0, prev.nemesisCleared - (payload.wasNemesisCleared ? 1 : 0))
+      };
+      this.dailyLog = { ...this.dailyLog, [key]: next };
+      saveDailyLog(this.dailyLog);
     },
     guessWord(wordId: number): Sm2Card {
       const key = String(wordId);
@@ -206,8 +270,17 @@ export const useProgressStore = defineStore('progress', {
       return this.resetScope(scopeKey('lesson', lesson), ids);
     },
     dueWords() {
-      const ids = new Set(this.dueCards.map((card) => card.wordId));
-      return words.filter((word) => ids.has(word.id));
+      const seen = new Set<number>();
+      const list: WordItem[] = [];
+      for (const card of this.dueCards) {
+        if (seen.has(card.wordId)) continue;
+        const word = wordById.get(card.wordId);
+        if (word) {
+          seen.add(card.wordId);
+          list.push(word);
+        }
+      }
+      return list.sort((a, b) => a.id - b.id);
     },
     newWords(lesson: number) {
       return words.filter((word) => word.lesson === lesson && !this.progress[String(word.id)]);
@@ -231,8 +304,17 @@ export const useProgressStore = defineStore('progress', {
       return 1;
     },
     mistakeWords() {
-      const ids = new Set(this.mistakes.map((item) => item.wordId));
-      return words.filter((word) => ids.has(word.id));
+      const seen = new Set<number>();
+      const list: WordItem[] = [];
+      for (const item of this.mistakes) {
+        if (seen.has(item.wordId)) continue;
+        const word = wordById.get(item.wordId);
+        if (word) {
+          seen.add(item.wordId);
+          list.push(word);
+        }
+      }
+      return list.sort((a, b) => a.id - b.id);
     }
   }
 });

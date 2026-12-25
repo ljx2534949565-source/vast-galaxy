@@ -62,8 +62,9 @@ let touching = false;
 let startX = 0;
 let startY = 0;
 let lastY = 0;
-/** 上一次 touchmove 的手指 Y，用来判手指此刻的运动方向 */
+/** 上一次 touchmove 的手指 Y 与有效移动方向（+1 往下拉、-1 往上推、0 未动） */
 let prevY = 0;
+let moveDir: -1 | 0 | 1 = 0;
 let axis: 'x' | 'y' | null = null;
 /** 按下那一刻的滚动位置和内容层 top，此刻页面静止、读数最可靠 */
 let startScroll = 0;
@@ -72,6 +73,8 @@ let maxScroll = 0;
 let targets: HTMLElement[] = [];
 let hosts: Element[] = [];
 let prepared = false;
+/** jsScroll 期间缓存的滚动宿主，避免每帧重新测 scrollHeight */
+let jsScrollOwner: Window | HTMLElement | null = null;
 
 /** 当前拉的是哪条边；null 表示还没到边或已归零 */
 let edge: Edge | null = null;
@@ -127,7 +130,7 @@ const debug = {
 };
 function log(extra?: Partial<typeof debug>) {
   debug.edge = edge ?? '';
-  debug.offset = Math.round(Math.absPull * 10) / 10;
+  debug.offset = Math.round(absPull * 10) / 10;
   debug.mode = debug.mode === 'inertia' ? 'inertia' : (edge ? 'drag' : 'none');
   debug.targets = targets.length;
   if (extra) Object.assign(debug, extra);
@@ -139,10 +142,10 @@ function keyboardOpen(): boolean {
     && document.documentElement.classList.contains('keyboard-open');
 }
 
-/** 悬浮球自己独占整段触摸；全局回弹在捕获阶段也不能抢这趟手势。 */
+/** 悬浮球与回看浮层自己独占整段触摸；全局回弹在捕获阶段也不能抢这趟手势。 */
 function isMusicOrbTouch(event: TouchEvent): boolean {
   const target = event.target;
-  return target instanceof Element && target.closest('.music-orb') !== null;
+  return target instanceof Element && target.closest('.music-orb, .session-mistake-root') !== null;
 }
 
 function buildHosts() {
@@ -185,11 +188,11 @@ function scrollOwner(): Window | HTMLElement {
 /** 直接把页面滚到某个真实位置：只驱动当前真正的滚动宿主，避免双份 */
 function setScroll(y: number) {
   const clamped = Math.min(maxScroll, Math.max(0, y));
-  const owner = scrollOwner();
-  if (owner === window) {
-    if (window.scrollY !== clamped) window.scrollTo(0, clamped);
-  } else if (owner.scrollTop !== clamped) {
-    owner.scrollTop = clamped;
+  const owner = jsScrollOwner ?? scrollOwner();
+  if (owner instanceof HTMLElement) {
+    if (owner.scrollTop !== clamped) owner.scrollTop = clamped;
+  } else if (window.scrollY !== clamped) {
+    window.scrollTo(0, clamped);
   }
   debug.scroll = Math.round(clamped);
 }
@@ -222,20 +225,27 @@ function realScroll(): number {
 }
 
 function visibleContents(): HTMLElement[] {
-  const ok = (el: HTMLElement) => {
-    const r = el.getBoundingClientRect();
-    return r.height > 0 && r.width > 0 && getComputedStyle(el).display !== 'none';
-  };
+  // 优先只找当前激活 Tab 下的 .page-content，避开隐藏面板与 getComputedStyle
+  const active = document.querySelector<HTMLElement>('.tab-panel.is-on .page-content');
+  if (active && active.getClientRects().length > 0) return [active];
+  const ok = (el: HTMLElement) => el.getClientRects().length > 0;
   const page = Array.from(document.querySelectorAll<HTMLElement>('.page-content')).filter(ok);
   return page.length ? page : Array.from(document.querySelectorAll<HTMLElement>('.page')).filter(ok);
 }
 
-/** 竖向手势一开始就挂上合成层，撞边那一下不用临时建层 */
-function prepare() {
-  if (prepared) return;
+/** 仅缓存目标节点与静止态 top，不急着升合成层（非边缘普通滚动不占用额外 GPU 层） */
+function captureTargets() {
+  if (targets.length) return;
   targets = visibleContents();
   if (!targets.length) return;
   startTop = targets[0].getBoundingClientRect().top;
+}
+
+/** 真正即将触边拉伸或惯性撞边时才挂上 will-change: transform */
+function prepare() {
+  if (prepared) return;
+  captureTargets();
+  if (!targets.length) return;
   for (const el of targets) el.style.setProperty('will-change', 'transform');
   prepared = true;
 }
@@ -280,6 +290,7 @@ function handBack() {
   jsScrollEdge = edge;
   jsScrollAnchorY = lastY;
   jsScrollBase = measureScroll();
+  jsScrollOwner = scrollOwner();
   jsScroll = true;
   edge = null;
   absPull = 0;
@@ -297,6 +308,7 @@ function release(spring = REBOUND, cleanupMs = CLEANUP_MS) {
   absPull = 0;
   lastWritten = Number.NaN;
   jsScroll = false;
+  jsScrollOwner = null;
   debug.mode = 'none';
   log();
   if (!list.length) return;
@@ -334,6 +346,8 @@ function cleanup() {
   absPull = 0;
   lastWritten = Number.NaN;
   jsScroll = false;
+  jsScrollOwner = null;
+  moveDir = 0;
   debug.mode = 'none';
   log();
 }
@@ -388,8 +402,14 @@ function tick() {
   }
 
   if (!edge) {
-    // 还没到边：推算离边界还远就完全不碰布局；进入 240px 内才读真实位置精判
-    if (expected >= EDGE_NEAR && expected <= maxScroll - EDGE_NEAR) return;
+    // 还没到边：先按推算位置 + 手指方向快速过滤。
+    // 非边缘阶段、或虽在边缘附近但正顺着可滚方向离开边界时，绝不触发 getBoundingClientRect()！
+    const pullingDown = moveDir > 0 || lastY > prevY;
+    const pullingUp = moveDir < 0 || lastY < prevY;
+    const nearTop = expected < EDGE_NEAR && pullingDown;
+    const nearBottom = maxScroll > EDGE_EPS && expected > maxScroll - EDGE_NEAR && pullingUp;
+    if (!nearTop && !nearBottom) return;
+    if (!targets.length) captureTargets();
     const position = realScroll();
     log({ scroll: Math.round(position) });
     let dir: Edge | null = position <= EDGE_EPS
@@ -397,14 +417,8 @@ function tick() {
       : maxScroll > EDGE_EPS && position >= maxScroll - EDGE_EPS ? 'bottom' : null;
 
     // 方向闸门：到边不等于要拉伸，手指必须正朝「边界外」拉才算。
-    // 页面停在顶部时 realScroll=0 恒成立，若只看位置，手指「上滑起手」
-    // （本是想正常往下滚页面）也会被误判成触顶，建 edge 后立刻 over<=0
-    // 走 handBack 把 released 置 true 且不再恢复 —— 之后真正拉出的橡皮筋
-    // 抬手时 wasPulling 就成了 false，回弹走无动画的 cleanup，一帧跳回原位。
-    // 加上方向判断后：顶部只在手指往下拉、底部只在手指往上推时才建 edge；
-    // 顺着页面可滚方向滑的（顶部上滑 / 底部下滑）交给浏览器正常滚动。
-    if (dir === 'top' && lastY <= prevY) dir = null;
-    if (dir === 'bottom' && lastY >= prevY) dir = null;
+    if (dir === 'top' && !pullingDown) dir = null;
+    if (dir === 'bottom' && !pullingUp) dir = null;
     if (!dir) return;
     prepare();
     if (!targets.length) return;
@@ -603,10 +617,14 @@ function onTouchStart(event: TouchEvent) {
   touching = true;
   startX = p.clientX;
   startY = lastY = prevY = p.clientY;
+  moveDir = 0;
   axis = null;
   released = false;
   startScroll = measureScroll();
   maxScroll = max;
+  // 在静止的 touchstart 阶段只记录目标节点与初始 top，不挂 will-change，
+  // 从而让普通中段滚动零 getBoundingClientRect()、零多余合成层开销。
+  captureTargets();
   samples.length = 0;
   pushSample(p.clientY, event.timeStamp);
   log({ max: Math.round(max), scroll: Math.round(startScroll) });
@@ -620,20 +638,28 @@ function onTouchMove(event: TouchEvent) {
     return;
   }
   const p = event.touches[0];
-  // prevY 保留本帧之前的手指位置，tick 用它判方向；lastY 才是最新位置
+  // prevY 保留本帧之前的手指位置，moveDir 记录最近一次非零移动方向
   prevY = lastY;
   lastY = p.clientY;
+  if (lastY > prevY) moveDir = 1;
+  else if (lastY < prevY) moveDir = -1;
   pushSample(lastY, event.timeStamp);
 
   if (axis === null) {
     const dx = p.clientX - startX;
     const dy = lastY - startY;
     if (Math.abs(dx) < AXIS_SLOP && Math.abs(dy) < AXIS_SLOP) return;
-    // 横滑交给滑块 / 列表，绝不插手
+    // 横滑交给滑块 / 热力图等横向滚动容器，绝不插手
     axis = Math.abs(dy) >= Math.abs(dx) ? 'y' : 'x';
-    if (axis === 'y') prepare();
   }
   if (axis !== 'y') return;
+  // 非橡皮筋态下，若推算离边界尚远或正朝可滚方向移动，跳过 rAF 调度与布局读取
+  if (!edge && !jsScroll) {
+    const expected = startScroll - (lastY - startY);
+    const mayHitTop = expected < EDGE_NEAR && moveDir > 0;
+    const mayHitBottom = maxScroll > EDGE_EPS && expected > maxScroll - EDGE_NEAR && moveDir < 0;
+    if (!mayHitTop && !mayHitBottom) return;
+  }
   // 一帧只算一次、写一次：和渲染同一拍
   if (!frame) frame = requestAnimationFrame(tick);
 }

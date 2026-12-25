@@ -168,6 +168,8 @@ export const useSettingsStore = defineStore('settings', {
     glassEffect: true,
     /** 答对后自动翻到下一题（学习页读取） */
     autoNext: false,
+    /** 切换下一题自动朗读新单词（默认关） */
+    autoSpeak: false,
     /** 触感反馈总开关 */
     haptic: true,
     /** 答题音效总开关（默认关） */
@@ -193,6 +195,7 @@ export const useSettingsStore = defineStore('settings', {
       this.glassMode = saved.glassMode;
       this.glassEffect = saved.glassEffect;
       this.autoNext = saved.autoNext;
+      this.autoSpeak = saved.autoSpeak;
       this.haptic = saved.haptic;
       this.sound = saved.sound;
       this.correctSound = saved.correctSound;
@@ -227,6 +230,7 @@ export const useSettingsStore = defineStore('settings', {
         glassMode: this.glassMode,
         glassEffect: this.glassEffect,
         autoNext: this.autoNext,
+        autoSpeak: this.autoSpeak,
         haptic: this.haptic,
         sound: this.sound,
         correctSound: this.correctSound,
@@ -521,6 +525,10 @@ export const useSettingsStore = defineStore('settings', {
       this.autoNext = on;
       this.persist();
     },
+    setAutoSpeak(on: boolean) {
+      this.autoSpeak = on === true;
+      this.persist();
+    },
     setDirection(direction: DirectionMode) {
       this.direction = direction;
       this.persist();
@@ -543,6 +551,7 @@ export const useSettingsStore = defineStore('settings', {
       this.glassMode = saved.glassMode;
       this.glassEffect = saved.glassEffect;
       this.autoNext = saved.autoNext;
+      this.autoSpeak = saved.autoSpeak;
       this.haptic = saved.haptic;
       this.sound = saved.sound;
       this.correctSound = saved.correctSound;

@@ -49,7 +49,7 @@ describe('背诵块成绩', () => {
     store.recordScopeTime('unit:1', 6, 292);
     store.recordScopeTime('chunk:1', 5.5, 500);
     store.recordScopeTime('epic:1', 5.2, 1000);
-    store.recordScopeTime('astra:1', 4.9, 2931);
+    store.recordScopeTime('astra:1', 4.9, words.length);
     expect(store.scopeTimes['lesson:1'].avg).toBe(8);
     expect(store.scopeTimes['unit:1'].avg).toBe(6);
     expect(store.scopeTimes['chunk:1'].avg).toBe(5.5);

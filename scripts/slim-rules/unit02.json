@@ -1,0 +1,149 @@
+{
+  "unit": 2,
+  "merges": [
+    { "oldId": 312, "word": "absence", "targetOldId": 311, "targetWord": "absent", "reason": "纯 -ence 抽象名词派生" },
+    { "oldId": 314, "word": "presence", "targetOldId": 313, "targetWord": "present", "reason": "纯 -ence 抽象名词派生" },
+    { "oldId": 316, "word": "representation", "targetOldId": 315, "targetWord": "represent", "reason": "纯 -ation 行为名词派生" },
+    { "oldId": 318, "word": "unrepresentative", "targetOldId": 317, "targetWord": "representative", "reason": "规律否定前缀 un- 派生" },
+    { "oldId": 320, "word": "resentful", "targetOldId": 319, "targetWord": "resent", "reason": "纯 -ful 形容词派生" },
+    { "oldId": 321, "word": "resentment", "targetOldId": 319, "targetWord": "resent", "reason": "纯 -ment 抽象名词派生" },
+    { "oldId": 324, "word": "submission", "targetOldId": 323, "targetWord": "submit", "reason": "纯 -sion 行为名词派生" },
+    { "oldId": 325, "word": "submissive", "targetOldId": 323, "targetWord": "submit", "reason": "纯 -ive 形容词派生" },
+    { "oldId": 327, "word": "dismissal", "targetOldId": 326, "targetWord": "dismiss", "reason": "纯 -al 行为名词派生" },
+    { "oldId": 330, "word": "admission", "targetOldId": 328, "targetWord": "admit", "reason": "纯 -sion 行为名词派生" },
+    { "oldId": 337, "word": "emission", "targetOldId": 336, "targetWord": "emit", "reason": "纯 -sion 行为名词派生" },
+    { "oldId": 339, "word": "omission", "targetOldId": 338, "targetWord": "omit", "reason": "纯 -sion 行为名词派生" },
+    { "oldId": 341, "word": "permission", "targetOldId": 340, "targetWord": "permit", "reason": "纯 -sion 抽象名词派生" },
+    { "oldId": 345, "word": "commitment", "targetOldId": 344, "targetWord": "commit", "reason": "纯 -ment 抽象名词派生" },
+    { "oldId": 350, "word": "transmission", "targetOldId": 349, "targetWord": "transmit", "reason": "纯 -sion 行为名词派生" },
+    { "oldId": 363, "word": "ephemera", "targetOldId": 362, "targetWord": "ephemeral", "reason": "同源低频名词派生（留高频核心形容词）" },
+    { "oldId": 368, "word": "apparently", "targetOldId": 367, "targetWord": "apparent", "reason": "纯 -ly 副词派生" },
+    { "oldId": 370, "word": "strikingly", "targetOldId": 369, "targetWord": "striking", "reason": "纯 -ly 副词派生（指向已分化的 striking）" },
+    { "oldId": 373, "word": "evidently", "targetOldId": 372, "targetWord": "evident", "reason": "纯 -ly 副词派生" },
+    { "oldId": 379, "word": "approval", "targetOldId": 378, "targetWord": "approve", "reason": "纯 -al 行为名词派生" },
+    { "oldId": 381, "word": "sharply", "targetOldId": 380, "targetWord": "sharp", "reason": "纯 -ly 副词派生" },
+    { "oldId": 385, "word": "frankly", "targetOldId": 384, "targetWord": "frank", "reason": "纯 -ly 副词派生" },
+    { "oldId": 392, "word": "sincerely", "targetOldId": 391, "targetWord": "sincere", "reason": "纯 -ly 副词派生" },
+    { "oldId": 401, "word": "employment", "targetOldId": 403, "targetWord": "employ", "reason": "纯 -ment 抽象名词派生" },
+    { "oldId": 404, "word": "employee", "targetOldId": 403, "targetWord": "employ", "reason": "透明 -ee 人称名词派生" },
+    { "oldId": 405, "word": "employer", "targetOldId": 403, "targetWord": "employ", "reason": "透明 -er 人称名词派生" },
+    { "oldId": 415, "word": "anxiety", "targetOldId": 414, "targetWord": "anxious", "reason": "纯 -ety 抽象名词派生" },
+    { "oldId": 419, "word": "gigantic", "targetOldId": 418, "targetWord": "giant", "reason": "同源 -ic 形容词派生" },
+    { "oldId": 421, "word": "immensely", "targetOldId": 420, "targetWord": "immense", "reason": "纯 -ly 副词派生" },
+    { "oldId": 424, "word": "enormously", "targetOldId": 423, "targetWord": "enormous", "reason": "纯 -ly 副词派生" },
+    { "oldId": 431, "word": "abundance", "targetOldId": 430, "targetWord": "abundant", "reason": "纯 -ance 抽象名词派生" },
+    { "oldId": 435, "word": "extravagantly", "targetOldId": 434, "targetWord": "extravagant", "reason": "纯 -ly 副词派生" },
+    { "oldId": 436, "word": "extravagance", "targetOldId": 434, "targetWord": "extravagant", "reason": "纯 -ance 抽象名词派生" },
+    { "oldId": 438, "word": "luxurious", "targetOldId": 437, "targetWord": "luxury", "reason": "纯 -ous 形容词派生" },
+    { "oldId": 441, "word": "additional", "targetOldId": 440, "targetWord": "addition", "reason": "纯 -al 形容词派生" },
+    { "oldId": 444, "word": "complementary", "targetOldId": 443, "targetWord": "complement", "reason": "纯 -ary 形容词派生" },
+    { "oldId": 453, "word": "hostility", "targetOldId": 452, "targetWord": "hostile", "reason": "纯 -ity 抽象名词派生" },
+    { "oldId": 455, "word": "persuasion", "targetOldId": 454, "targetWord": "persuade", "reason": "纯 -sion 行为名词派生" },
+    { "oldId": 461, "word": "hasty", "targetOldId": 459, "targetWord": "haste", "reason": "纯 -y 形容词派生" },
+    { "oldId": 471, "word": "conventional", "targetOldId": 470, "targetWord": "convention", "reason": "纯 -al 形容词派生" },
+    { "oldId": 479, "word": "withdrawal", "targetOldId": 478, "targetWord": "withdraw", "reason": "纯 -al 行为名词派生" },
+    { "oldId": 481, "word": "roughly", "targetOldId": 480, "targetWord": "rough", "reason": "纯 -ly 副词派生" },
+    { "oldId": 483, "word": "thoroughly", "targetOldId": 482, "targetWord": "thorough", "reason": "纯 -ly 副词派生" },
+    { "oldId": 485, "word": "absolutely", "targetOldId": 484, "targetWord": "absolute", "reason": "纯 -ly 副词派生" },
+    { "oldId": 490, "word": "optimism", "targetOldId": 489, "targetWord": "optimistic", "reason": "纯 -ism 抽象名词派生" },
+    { "oldId": 492, "word": "pessimism", "targetOldId": 491, "targetWord": "pessimistic", "reason": "纯 -ism 抽象名词派生" },
+    { "oldId": 493, "word": "pessimist", "targetOldId": 491, "targetWord": "pessimistic", "reason": "透明 -ist 人称名词派生" },
+    { "oldId": 496, "word": "passionate", "targetOldId": 495, "targetWord": "passion", "reason": "纯 -ate 形容词派生" },
+    { "oldId": 498, "word": "compassionate", "targetOldId": 497, "targetWord": "compassion", "reason": "纯 -ate 形容词派生" },
+    { "oldId": 500, "word": "excited", "targetOldId": 499, "targetWord": "excitement", "reason": "同源纯 -ed 分词派生（本单元无 excite）" },
+    { "oldId": 501, "word": "exciting", "targetOldId": 499, "targetWord": "excitement", "reason": "同源纯 -ing 分词派生（本单元无 excite）" },
+    { "oldId": 503, "word": "enthusiast", "targetOldId": 502, "targetWord": "enthusiastic", "reason": "透明 -ist 人称名词派生" },
+    { "oldId": 504, "word": "enthusiasm", "targetOldId": 502, "targetWord": "enthusiastic", "reason": "纯 -ism 抽象名词派生" },
+    { "oldId": 508, "word": "energetic", "targetOldId": 507, "targetWord": "energy", "reason": "纯 -etic 形容词派生" },
+    { "oldId": 509, "word": "vigorous", "targetOldId": 510, "targetWord": "vigor", "reason": "纯 -ous 形容词派生" },
+    { "oldId": 517, "word": "ignorance", "targetOldId": 516, "targetWord": "ignorant", "reason": "纯 -ance 抽象名词派生（指向 ignorant）" },
+    { "oldId": 519, "word": "emphasis", "targetOldId": 518, "targetWord": "emphasize", "reason": "纯抽象名词派生（留核心动词）" },
+    { "oldId": 521, "word": "annoyed", "targetOldId": 520, "targetWord": "annoy", "reason": "纯 -ed 分词形容词派生" },
+    { "oldId": 524, "word": "bored", "targetOldId": 523, "targetWord": "bore", "reason": "纯 -ed 分词形容词派生" },
+    { "oldId": 525, "word": "boring", "targetOldId": 523, "targetWord": "bore", "reason": "纯 -ing 分词形容词派生" },
+    { "oldId": 527, "word": "tedium", "targetOldId": 526, "targetWord": "tedious", "reason": "纯抽象名词派生（留高频形容词）" },
+    { "oldId": 531, "word": "deception", "targetOldId": 530, "targetWord": "deceive", "reason": "纯 -tion 行为名词派生" },
+    { "oldId": 534, "word": "conception", "targetOldId": 533, "targetWord": "conceive", "reason": "纯 -tion 抽象名词派生" },
+    { "oldId": 540, "word": "flattering", "targetOldId": 539, "targetWord": "flatter", "reason": "纯 -ing 分词形容词派生" },
+    { "oldId": 542, "word": "idleness", "targetOldId": 541, "targetWord": "idle", "reason": "纯 -ness 抽象名词派生" },
+    { "oldId": 544, "word": "adolescence", "targetOldId": 543, "targetWord": "adolescent", "reason": "纯 -ence 抽象名词派生" },
+    { "oldId": 553, "word": "recruiter", "targetOldId": 552, "targetWord": "recruit", "reason": "透明 -er 人称名词派生" },
+    { "oldId": 555, "word": "registration", "targetOldId": 554, "targetWord": "register", "reason": "纯 -ation 行为名词派生" },
+    { "oldId": 568, "word": "charming", "targetOldId": 567, "targetWord": "charm", "reason": "纯 -ing 分词形容词派生" },
+    { "oldId": 570, "word": "elegance", "targetOldId": 569, "targetWord": "elegant", "reason": "纯 -ance 抽象名词派生" },
+    { "oldId": 572, "word": "graceful", "targetOldId": 571, "targetWord": "grace", "reason": "纯 -ful 形容词派生" },
+    { "oldId": 574, "word": "disgraceful", "targetOldId": 573, "targetWord": "disgrace", "reason": "纯 -ful 形容词派生" },
+    { "oldId": 577, "word": "glowingly", "targetOldId": 576, "targetWord": "glowing", "reason": "纯 -ly 副词派生（指向已分化的 glowing）" },
+    { "oldId": 589, "word": "literary", "targetOldId": 588, "targetWord": "literature", "reason": "纯 -ary 形容词派生" },
+    { "oldId": 591, "word": "literally", "targetOldId": 590, "targetWord": "literal", "reason": "纯 -ly 副词派生" },
+    { "oldId": 593, "word": "literate", "targetOldId": 592, "targetWord": "literacy", "reason": "同源形容词派生（留高频名词 literacy）" }
+  ],
+  "meaningTweaks": [
+    {
+      "oldId": 336,
+      "word": "emit",
+      "meaning": "发射；散发；排放",
+      "reason": "补回被删词 emission 的高频义项「排放」"
+    },
+    {
+      "oldId": 344,
+      "word": "commit",
+      "meaning": "犯错或罪；承诺；投入",
+      "reason": "补回被删词 commitment 的高频义项「投入」"
+    },
+    {
+      "oldId": 367,
+      "word": "apparent",
+      "meaning": "显然的；表面上的；看来",
+      "reason": "补回被删词 apparently 的高频语用义「看来」"
+    },
+    {
+      "oldId": 403,
+      "word": "employ",
+      "meaning": "雇用；就业；使用，运用",
+      "reason": "补回被删词 employment 的高频义项「就业」"
+    },
+    {
+      "oldId": 440,
+      "word": "addition",
+      "meaning": "增添，添加物；附加；加法",
+      "reason": "补回被删词 additional 的义项「附加」"
+    },
+    {
+      "oldId": 443,
+      "word": "complement",
+      "meaning": "补充，补足；互补",
+      "reason": "补回被删词 complementary 的义项「互补」"
+    },
+    {
+      "oldId": 459,
+      "word": "haste",
+      "meaning": "匆忙，仓促；草率",
+      "reason": "补回被删词 hasty 的义项「草率」"
+    },
+    {
+      "oldId": 470,
+      "word": "convention",
+      "meaning": "习俗，惯例；传统；大会；公约",
+      "reason": "补回被删词 conventional 的义项「传统」"
+    },
+    {
+      "oldId": 478,
+      "word": "withdraw",
+      "meaning": "撤回，撤离；退出；取款",
+      "reason": "补回被删词 withdrawal 的高频义项「取款」"
+    },
+    {
+      "oldId": 533,
+      "word": "conceive",
+      "meaning": "设想，构想；概念；怀孕",
+      "reason": "补回被删词 conception 的高频义项「概念」"
+    },
+    {
+      "oldId": 590,
+      "word": "literal",
+      "meaning": "字面上的；刻板的；简直",
+      "reason": "补回被删词 literally 的高频语用义「简直」"
+    }
+  ]
+}

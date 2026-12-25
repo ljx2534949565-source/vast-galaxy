@@ -1,0 +1,804 @@
+<template>
+  <view v-if="items.length > 0" class="session-mistake-root">
+    <!-- 左侧停靠、仅允许上下拖动、纯 transform 合成 -->
+    <view
+      ref="orbEl"
+      class="mistake-orb-anchor"
+      :class="{ 'is-dragging': isDragging }"
+      :style="anchorStyle"
+      role="button"
+      :aria-label="`本轮错词 ${items.length} 个，轻点查看，按住可上下拖动`"
+      @click="onClickOrb"
+    >
+      <view class="mistake-orb-body" :class="{ 'is-bouncing': isBouncing }">
+        <AppIcon class="mistake-orb-icon" name="target" :size="22" />
+        <view class="mistake-orb-badge" aria-hidden="true">{{ badgeText }}</view>
+      </view>
+    </view>
+
+    <!-- 随手回看浮层：关闭后完全卸载，不残留 backdrop-filter -->
+    <view
+      v-if="panelMounted"
+      class="mistake-sheet-mask"
+      :class="{ 'is-open': isOpen }"
+      @click="close"
+    >
+      <view
+        class="mistake-sheet glass-card"
+        :class="{ 'is-open': isOpen }"
+        role="dialog"
+        aria-modal="true"
+        aria-label="本轮错词回看"
+        @click.stop
+      >
+        <view class="mistake-sheet-head">
+          <view class="mistake-sheet-titles">
+            <view class="mistake-sheet-title-row">
+              <text class="mistake-sheet-title">本轮错词</text>
+              <text class="mistake-sheet-count">{{ items.length }}</text>
+            </view>
+            <text class="mistake-sheet-sub">最新答错置顶 · 点小喇叭即时跟读</text>
+          </view>
+          <button
+            class="mistake-sheet-close"
+            aria-label="关闭本轮错词浮层"
+            @click="close"
+          >
+            <AppIcon name="close" :size="18" />
+          </button>
+        </view>
+
+        <view class="mistake-list">
+          <view
+            v-for="row in viewRows"
+            :key="row.entry.word.id"
+            class="mistake-row"
+          >
+            <view class="mistake-row-main">
+              <view class="mistake-word-line">
+                <text class="mistake-word serif">{{ row.entry.word.word }}</text>
+                <text v-if="row.entry.word.phonetic" class="mistake-phonetic">{{ row.entry.word.phonetic }}</text>
+              </view>
+
+              <view class="mistake-meaning-line">
+                <text v-if="row.posLabel" class="mistake-pos">{{ row.posLabel }}</text>
+                <text class="mistake-meaning">{{ row.meaningText }}</text>
+              </view>
+
+              <view v-if="row.badge.level !== 'none' || row.entry.sessionWrongCount > 1" class="mistake-tags">
+                <text
+                  v-if="row.badge.level !== 'none'"
+                  class="mistake-tag"
+                  :class="`is-${row.badge.level}`"
+                >{{ row.badge.label }}</text>
+                <text v-if="row.entry.sessionWrongCount > 1" class="mistake-tag is-session">
+                  本轮×{{ row.entry.sessionWrongCount }}
+                </text>
+              </view>
+            </view>
+
+            <button
+              class="mistake-speak-btn"
+              :class="{ 'is-speaking': speakingWord === row.entry.word.word }"
+              :aria-label="`朗读 ${row.entry.word.word}`"
+              @click.stop="playWord(row.entry.word.word)"
+            >
+              <AppIcon name="volume" :size="18" />
+            </button>
+          </view>
+        </view>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import AppIcon from '@/components/AppIcon.vue';
+import { useTTS } from '@/composables/useTTS';
+import type { SessionMistakeEntry } from '@/utils/sessionMistakes';
+import { getStubbornBadge } from '@/utils/wrongStats';
+
+const props = defineProps<{
+  items: SessionMistakeEntry[];
+  wrongCounts: Record<string, number>;
+}>();
+
+const emit = defineEmits<{
+  (e: 'open'): void;
+  (e: 'close'): void;
+}>();
+
+const { speak, stop } = useTTS();
+
+const orbEl = ref<HTMLElement | null>(null);
+const offsetY = ref(0);
+const isDragging = ref(false);
+const isBouncing = ref(false);
+const isOpen = ref(false);
+const panelMounted = ref(false);
+const speakingWord = ref('');
+
+const badgeText = computed(() => (props.items.length > 99 ? '99+' : String(props.items.length)));
+
+const anchorStyle = computed<Record<string, string>>(() => ({
+  transform: `translate3d(0, ${offsetY.value.toFixed(1)}px, 0)`
+}));
+
+const viewRows = computed(() =>
+  props.items.map((entry) => {
+    const rawPos = (entry.word.pos || '').trim();
+    const rawMeaning = (entry.word.meaning || '').trim();
+    const alreadyPrefixed =
+      rawPos.length > 0 && rawMeaning.toLowerCase().startsWith(rawPos.toLowerCase());
+    return {
+      entry,
+      posLabel: rawPos && !alreadyPrefixed ? rawPos : '',
+      meaningText: rawMeaning,
+      badge: getStubbornBadge(props.wrongCounts[String(entry.word.id)] || 0)
+    };
+  })
+);
+
+function resolveOrbElement(): HTMLElement | null {
+  const raw = orbEl.value as unknown as { $el?: unknown } | null;
+  if (raw instanceof HTMLElement) return raw;
+  if (raw?.$el instanceof HTMLElement) return raw.$el;
+  return typeof document !== 'undefined'
+    ? (document.querySelector('.mistake-orb-anchor') as HTMLElement | null)
+    : null;
+}
+
+/* ── 浮层开合（仅 transform / opacity 过渡） ──────────────────────── */
+const CLOSE_DURATION_MS = 190;
+let unmountTimer: ReturnType<typeof setTimeout> | null = null;
+let bounceTimer: ReturnType<typeof setTimeout> | null = null;
+let rafOpenId = 0;
+let emittedOpen = false;
+
+function clearUnmountTimer() {
+  if (unmountTimer !== null) {
+    clearTimeout(unmountTimer);
+    unmountTimer = null;
+  }
+}
+
+function clearBounceTimer() {
+  if (bounceTimer !== null) {
+    clearTimeout(bounceTimer);
+    bounceTimer = null;
+  }
+}
+
+function openPanel() {
+  if (props.items.length === 0 || emittedOpen) return;
+  emittedOpen = true;
+  clearUnmountTimer();
+  panelMounted.value = true;
+  emit('open');
+  if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+    if (rafOpenId) window.cancelAnimationFrame(rafOpenId);
+    rafOpenId = window.requestAnimationFrame(() => {
+      rafOpenId = window.requestAnimationFrame(() => {
+        rafOpenId = 0;
+        if (emittedOpen) isOpen.value = true;
+      });
+    });
+  } else {
+    isOpen.value = true;
+  }
+}
+
+function close() {
+  if (rafOpenId && typeof window !== 'undefined') {
+    window.cancelAnimationFrame(rafOpenId);
+    rafOpenId = 0;
+  }
+  if (!emittedOpen && !isOpen.value && !panelMounted.value) return;
+  const shouldEmit = emittedOpen;
+  emittedOpen = false;
+  isOpen.value = false;
+  speakingWord.value = '';
+  stop();
+  clearUnmountTimer();
+  unmountTimer = setTimeout(() => {
+    unmountTimer = null;
+    if (!isOpen.value) panelMounted.value = false;
+  }, CLOSE_DURATION_MS);
+  if (shouldEmit) emit('close');
+}
+
+function playWord(word: string) {
+  speakingWord.value = word;
+  speak(word)
+    .catch(() => undefined)
+    .finally(() => {
+      if (speakingWord.value === word) speakingWord.value = '';
+    });
+}
+
+function triggerBounce() {
+  clearBounceTimer();
+  isBouncing.value = false;
+  const start = () => {
+    isBouncing.value = true;
+    bounceTimer = setTimeout(() => {
+      bounceTimer = null;
+      isBouncing.value = false;
+    }, 440);
+  };
+  if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+    window.requestAnimationFrame(start);
+  } else {
+    start();
+  }
+}
+
+/* ── 仅上下拖动 + 安全区钳制 + 轻点/拖动阈值区分 ─────────────────── */
+const DRAG_THRESHOLD_PX = 6;
+const SAFE_TOP_GAP_PX = 72;
+const SAFE_BOTTOM_GAP_PX = 92;
+const TOUCH_OPTS: AddEventListenerOptions = { passive: false, capture: true };
+
+let boundEl: HTMLElement | null = null;
+let activeTouchId: number | null = null;
+let startY = 0;
+let originOffsetY = 0;
+let moved = false;
+let ignoreClickUntil = 0;
+
+function readInsetPx(varName: string): number {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return 0;
+  const raw = window.getComputedStyle(document.documentElement).getPropertyValue(varName);
+  const parsed = Number.parseFloat(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+function clampOffset(nextOffset: number): number {
+  if (typeof window === 'undefined') return nextOffset;
+  const el = resolveOrbElement();
+  const rect = el?.getBoundingClientRect();
+  const orbHeight = rect?.height || 46;
+  const baseTop = rect ? rect.top - offsetY.value : window.innerHeight * 0.38;
+  const safeTop = readInsetPx('--inset-top') + SAFE_TOP_GAP_PX;
+  const safeBottom = readInsetPx('--inset-bottom') + SAFE_BOTTOM_GAP_PX;
+  const minOffset = safeTop - baseTop;
+  const maxOffset = window.innerHeight - safeBottom - orbHeight - baseTop;
+  if (minOffset > maxOffset) return (minOffset + maxOffset) / 2;
+  return Math.max(minOffset, Math.min(maxOffset, nextOffset));
+}
+
+function findTouch(event: TouchEvent): Touch | null {
+  if (activeTouchId === null) return null;
+  const lists = [event.touches, event.changedTouches];
+  for (const list of lists) {
+    for (let i = 0; i < list.length; i += 1) {
+      if (list[i].identifier === activeTouchId) return list[i];
+    }
+  }
+  return null;
+}
+
+function onTouchStart(event: TouchEvent) {
+  event.stopPropagation();
+  if (event.cancelable) event.preventDefault();
+  if (activeTouchId !== null) return;
+  const touch = event.touches[0] || event.changedTouches[0];
+  if (!touch) return;
+  ignoreClickUntil = 0;
+  activeTouchId = touch.identifier;
+  startY = touch.clientY;
+  originOffsetY = offsetY.value;
+  moved = false;
+}
+
+function onTouchMove(event: TouchEvent) {
+  event.stopPropagation();
+  if (event.cancelable) event.preventDefault();
+  const touch = findTouch(event);
+  if (!touch) return;
+  const dy = touch.clientY - startY;
+  if (!moved && Math.abs(dy) < DRAG_THRESHOLD_PX) return;
+  if (!moved) {
+    moved = true;
+    isDragging.value = true;
+  }
+  offsetY.value = clampOffset(originOffsetY + dy);
+}
+
+function finishTouch(event: TouchEvent, cancelled: boolean) {
+  event.stopPropagation();
+  if (event.cancelable) event.preventDefault();
+  if (activeTouchId === null || !findTouch(event)) return;
+  const wasDrag = moved;
+  activeTouchId = null;
+  moved = false;
+  isDragging.value = false;
+  ignoreClickUntil = Date.now() + 500;
+  if (!wasDrag && !cancelled) openPanel();
+}
+
+function onTouchEnd(event: TouchEvent) {
+  finishTouch(event, false);
+}
+
+function onTouchCancel(event: TouchEvent) {
+  finishTouch(event, true);
+}
+
+function onClickOrb() {
+  if (Date.now() < ignoreClickUntil) {
+    ignoreClickUntil = 0;
+    return;
+  }
+  openPanel();
+}
+
+function unbindTouch() {
+  if (!boundEl) return;
+  boundEl.removeEventListener('touchstart', onTouchStart, true);
+  boundEl.removeEventListener('touchmove', onTouchMove, true);
+  boundEl.removeEventListener('touchend', onTouchEnd, true);
+  boundEl.removeEventListener('touchcancel', onTouchCancel, true);
+  boundEl = null;
+}
+
+function bindTouch() {
+  const el = resolveOrbElement();
+  if (!el || el === boundEl) return;
+  unbindTouch();
+  boundEl = el;
+  el.addEventListener('touchstart', onTouchStart, TOUCH_OPTS);
+  el.addEventListener('touchmove', onTouchMove, TOUCH_OPTS);
+  el.addEventListener('touchend', onTouchEnd, TOUCH_OPTS);
+  el.addEventListener('touchcancel', onTouchCancel, TOUCH_OPTS);
+}
+
+function onViewportResize() {
+  if (props.items.length > 0) {
+    offsetY.value = clampOffset(offsetY.value);
+  }
+}
+
+watch(
+  () => [props.items.length, props.items[0]?.lastWrongAt ?? 0] as const,
+  async ([nextLen, nextAt], [prevLen, prevAt]) => {
+    if (nextLen === 0) {
+      if (prevLen > 0) {
+        if (emittedOpen || isOpen.value || panelMounted.value) close();
+        clearUnmountTimer();
+        panelMounted.value = false;
+        offsetY.value = 0;
+      }
+      unbindTouch();
+      return;
+    }
+
+    if (prevLen === 0) {
+      await nextTick();
+      bindTouch();
+      offsetY.value = clampOffset(offsetY.value);
+      triggerBounce();
+      return;
+    }
+
+    if (nextLen !== prevLen || nextAt !== prevAt) {
+      triggerBounce();
+    }
+  },
+  { flush: 'post' }
+);
+
+onMounted(async () => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', onViewportResize);
+  }
+  if (props.items.length > 0) {
+    await nextTick();
+    bindTouch();
+    offsetY.value = clampOffset(offsetY.value);
+  }
+});
+
+onBeforeUnmount(() => {
+  clearUnmountTimer();
+  clearBounceTimer();
+  if (rafOpenId && typeof window !== 'undefined') {
+    window.cancelAnimationFrame(rafOpenId);
+    rafOpenId = 0;
+  }
+  unbindTouch();
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('resize', onViewportResize);
+  }
+  if (emittedOpen || isOpen.value || speakingWord.value) stop();
+  emittedOpen = false;
+});
+
+defineExpose({ close });
+</script>
+
+<style scoped>
+/* 层级高于页面内容与 celebrate-layer(40)，低于 screen-feedback(60, pointer-events:none)
+   及全局 ConfirmDialog(999) */
+.mistake-orb-anchor {
+  position: fixed;
+  left: 16rpx;
+  top: 38%;
+  z-index: 58;
+  width: 92rpx;
+  height: 92rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: grab;
+  will-change: transform;
+}
+.mistake-orb-anchor.is-dragging {
+  cursor: grabbing;
+}
+
+.mistake-orb-body {
+  position: relative;
+  width: 86rpx;
+  height: 86rpx;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--danger);
+  border: 1rpx solid transparent;
+  background:
+    linear-gradient(155deg, var(--glass-tint) 0%, var(--glass-tint-2) 55%, var(--glass-tint) 100%) padding-box,
+    linear-gradient(140deg, var(--glass-sheen), rgba(255, 255, 255, 0.08) 42%, var(--glass-refract)) border-box;
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
+  box-shadow:
+    0 12rpx 28rpx -10rpx var(--shadow-dark),
+    0 0 0 1rpx rgba(220, 113, 135, 0.28),
+    inset 0 2rpx 0 var(--glass-sheen);
+  transform: scale(1);
+  transition: transform 140ms ease;
+  will-change: transform;
+}
+.mistake-orb-anchor.is-dragging .mistake-orb-body {
+  transform: scale(0.94);
+}
+.mistake-orb-body.is-bouncing {
+  animation: mistake-orb-bounce 420ms cubic-bezier(0.22, 1.38, 0.36, 1);
+}
+@keyframes mistake-orb-bounce {
+  0% { transform: scale(1); }
+  28% { transform: scale(1.18); }
+  58% { transform: scale(0.93); }
+  80% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+
+.mistake-orb-icon {
+  pointer-events: none;
+}
+
+.mistake-orb-badge {
+  position: absolute;
+  top: -8rpx;
+  right: -8rpx;
+  min-width: 36rpx;
+  height: 36rpx;
+  padding: 0 9rpx;
+  border-radius: 999rpx;
+  background: linear-gradient(135deg, #f25f3a, #e23f63);
+  color: #ffffff;
+  font-size: 20rpx;
+  font-weight: 800;
+  line-height: 36rpx;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  border: 2rpx solid rgba(255, 255, 255, 0.88);
+  box-shadow: 0 6rpx 14rpx rgba(226, 63, 99, 0.38);
+  pointer-events: none;
+}
+
+/* ── 随手回看浮层：层级高于页内元素与 MusicOrb(80)，严格低于 ConfirmDialog(999) ── */
+.mistake-sheet-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 320;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(36rpx + max(var(--inset-top, 0px), env(safe-area-inset-top, 0px)))
+    28rpx
+    calc(42rpx + max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+  background: var(--dialog-mask);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  opacity: 0;
+  transition: opacity 180ms ease;
+  will-change: opacity;
+}
+.mistake-sheet-mask.is-open {
+  opacity: 1;
+}
+
+.mistake-sheet {
+  width: 100%;
+  max-width: 660rpx;
+  max-height: 76vh;
+  display: flex;
+  flex-direction: column;
+  padding: 30rpx 26rpx 24rpx;
+  border-radius: 30rpx;
+  border: 1rpx solid var(--line);
+  background:
+    linear-gradient(158deg, var(--surface-strong), var(--surface) 74%) padding-box,
+    linear-gradient(140deg, var(--glass-sheen), rgba(255, 255, 255, 0.06) 46%, var(--glass-refract)) border-box;
+  -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
+  backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
+  box-shadow: 0 30rpx 64rpx -28rpx var(--shadow-dark), inset 0 2rpx 0 var(--glass-sheen);
+  opacity: 0;
+  transform: translate3d(-24rpx, 16rpx, 0) scale(0.95);
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.32, 1), opacity 180ms ease;
+  will-change: transform, opacity;
+}
+.mistake-sheet.is-open {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.mistake-sheet-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding-bottom: 18rpx;
+  border-bottom: 1rpx solid var(--line);
+}
+.mistake-sheet-titles {
+  min-width: 0;
+  flex: 1;
+}
+.mistake-sheet-title-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+.mistake-sheet-title {
+  color: var(--text);
+  font-size: 32rpx;
+  font-weight: 760;
+  letter-spacing: 0.4rpx;
+}
+.mistake-sheet-count {
+  min-width: 38rpx;
+  height: 36rpx;
+  padding: 0 12rpx;
+  border-radius: 999rpx;
+  background: rgba(235, 92, 68, 0.16);
+  color: var(--danger);
+  font-size: 21rpx;
+  font-weight: 800;
+  line-height: 36rpx;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.mistake-sheet-sub {
+  display: block;
+  margin-top: 6rpx;
+  color: var(--text-secondary);
+  font-size: 21rpx;
+}
+.mistake-sheet-close {
+  flex: 0 0 auto;
+  width: 60rpx;
+  height: 60rpx;
+  margin: 0;
+  padding: 0;
+  border-radius: 18rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 120ms ease;
+}
+.mistake-sheet-close:active {
+  transform: scale(0.94);
+}
+
+.mistake-list {
+  flex: 1;
+  min-height: 0;
+  margin-top: 14rpx;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+  padding-right: 4rpx;
+}
+
+.mistake-row {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  padding: 18rpx 18rpx 18rpx 20rpx;
+  border-radius: 22rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+}
+.mistake-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+.mistake-word-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8rpx 12rpx;
+}
+.mistake-word {
+  color: var(--text);
+  font-size: 32rpx;
+  font-weight: 720;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.mistake-phonetic {
+  color: var(--text-secondary);
+  font-size: 21rpx;
+  line-height: 1.25;
+}
+.mistake-meaning-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8rpx;
+  font-size: 24rpx;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.mistake-pos {
+  flex: 0 0 auto;
+  padding: 1rpx 8rpx;
+  border-radius: 8rpx;
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-ink);
+  font-size: 19rpx;
+  font-weight: 700;
+}
+.mistake-meaning {
+  color: var(--text);
+  font-size: 24rpx;
+  word-break: break-word;
+}
+.mistake-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
+  margin-top: 4rpx;
+}
+.mistake-tag {
+  padding: 3rpx 12rpx;
+  border-radius: 999rpx;
+  font-size: 19rpx;
+  font-weight: 720;
+  line-height: 1.35;
+  border: 1rpx solid transparent;
+}
+/* 观察：淡橙 */
+.mistake-tag.is-watch {
+  color: #b45d14;
+  background: rgba(245, 166, 35, 0.14);
+  border-color: rgba(245, 166, 35, 0.34);
+}
+/* 惯犯：醒目橙 */
+.mistake-tag.is-habitual {
+  color: #c2410c;
+  background: rgba(249, 115, 22, 0.22);
+  border-color: rgba(249, 115, 22, 0.48);
+}
+/* 宿敌：警示红 */
+.mistake-tag.is-nemesis {
+  color: #c81e3a;
+  background: rgba(235, 64, 92, 0.20);
+  border-color: rgba(235, 64, 92, 0.50);
+}
+/* 本轮多次答错标记 */
+.mistake-tag.is-session {
+  color: var(--text-secondary);
+  background: var(--surface);
+  border-color: var(--line);
+}
+
+.mistake-speak-btn {
+  flex: 0 0 auto;
+  width: 68rpx;
+  height: 68rpx;
+  margin: 0;
+  padding: 0;
+  border-radius: 20rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  color: var(--accent-ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.mistake-speak-btn:active {
+  transform: scale(0.92);
+}
+.mistake-speak-btn.is-speaking {
+  color: var(--accent-contrast);
+  background: var(--accent-gradient);
+  border-color: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mistake-orb-body,
+  .mistake-orb-body.is-bouncing,
+  .mistake-sheet-mask,
+  .mistake-sheet {
+    animation: none;
+    transition: none;
+  }
+}
+</style>
+
+<!-- 全局覆盖样式必须写在非 scoped block 中，防止 uni 编译器剥离 html.xxx 后半段选择器 -->
+<style>
+html[data-theme="dark"] .mistake-tag.is-watch,
+html.has-photo.photo-dark .mistake-tag.is-watch {
+  color: #f6c473;
+  background: rgba(245, 166, 35, 0.20);
+  border-color: rgba(245, 166, 35, 0.42);
+}
+html[data-theme="dark"] .mistake-tag.is-habitual,
+html.has-photo.photo-dark .mistake-tag.is-habitual {
+  color: #fd9b59;
+  background: rgba(249, 115, 22, 0.26);
+  border-color: rgba(249, 115, 22, 0.56);
+}
+html[data-theme="dark"] .mistake-tag.is-nemesis,
+html.has-photo.photo-dark .mistake-tag.is-nemesis {
+  color: #ff8ea1;
+  background: rgba(239, 83, 111, 0.28);
+  border-color: rgba(255, 112, 136, 0.58);
+}
+html[data-theme="dark"] .mistake-orb-badge,
+html.has-photo.photo-dark .mistake-orb-badge {
+  border-color: rgba(20, 30, 46, 0.85);
+}
+html.glass-liquid .mistake-orb-body {
+  border-color: var(--glass-edge);
+  box-shadow:
+    0 12rpx 28rpx -10rpx var(--shadow-dark),
+    0 0 0 1rpx rgba(220, 113, 135, 0.30),
+    inset 0 2rpx 0 var(--glass-sheen);
+}
+html.glass-liquid .mistake-sheet {
+  border-color: var(--glass-edge);
+}
+html.glass-off .mistake-orb-body {
+  background: var(--surface);
+  border-color: var(--line);
+}
+html.glass-off .mistake-sheet {
+  background: var(--dialog-fill);
+  border-color: var(--line);
+}
+html.is-wide .mistake-sheet {
+  max-width: 520px;
+}
+</style>

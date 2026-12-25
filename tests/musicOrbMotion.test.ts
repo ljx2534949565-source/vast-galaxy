@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+  advanceOrb3DPhase,
   advanceOrbPhase,
   BLOB_PHASE_RATIO,
   clampOrbPosition,
+  easeOutCubic,
   EMPTY_ORB_PULSE,
+  INITIAL_ORB_3D_PHASE,
   nextOrbPulse,
   normalizeOrbAudio,
+  snapOrbToEdge,
+  stepOrbTilt,
+  stepOrbTrail,
+  type Orb3DPhase,
   type OrbPhase
 } from '@/utils/musicOrbMotion';
 
@@ -135,5 +142,80 @@ describe('悬浮球双层旋转相位', () => {
     // 掉帧到 300ms，若不钳制会一步转 40° 以上
     const phase = advanceOrbPhase({ ring: 0, blob: 0 }, 1, 18);
     expect(Math.abs(shortestTurn(0, phase.blob))).toBeCloseTo(MAX_BLOB_STEP, 6);
+  });
+});
+
+describe('悬浮球边缘吸附与缓动', () => {
+  it('按中心位置吸附到较近的左右边缘并保持 Y 在安全区', () => {
+    expect(snapOrbToEdge({ x: 40, y: 200 }, 390, 844, 58, 58, 10, 0)).toEqual({
+      edge: 'left',
+      point: { x: 10, y: 200 }
+    });
+    expect(snapOrbToEdge({ x: 260, y: 999 }, 390, 844, 58, 58, 10, 0)).toEqual({
+      edge: 'right',
+      point: { x: 322, y: 776 }
+    });
+  });
+
+  it('水平拖动速度足够快时按惯性翻转吸附边缘', () => {
+    // 位置在左半屏 (x=120, center=149 < 195)，但向右甩速度 vx=1.2 -> 149+144=293 >= 195
+    expect(snapOrbToEdge({ x: 120, y: 300 }, 390, 844, 58, 58, 10, 1.2).edge).toBe('right');
+    // 位置在右半屏 (x=220, center=249 >= 195)，但向左甩速度 vx=-1.2 -> 249-144=105 < 195
+    expect(snapOrbToEdge({ x: 220, y: 300 }, 390, 844, 58, 58, 10, -1.2).edge).toBe('left');
+  });
+
+  it('easeOutCubic 在边界钳制并单调递增', () => {
+    expect(easeOutCubic(-1)).toBe(0);
+    expect(easeOutCubic(0)).toBe(0);
+    expect(easeOutCubic(0.5)).toBeCloseTo(0.875, 6);
+    expect(easeOutCubic(1)).toBe(1);
+    expect(easeOutCubic(2)).toBe(1);
+  });
+});
+
+describe('悬浮球拖尾、3D 倾角与多轨道相位', () => {
+  it('拖尾遵循最小距离去抖、最多 6 个上限并随帧衰减消失', () => {
+    let trail = stepOrbTrail([], { x: 100, y: 100 }, true, 1, 6, 4);
+    expect(trail).toHaveLength(1);
+    // 位移不足 4px 不新增节点，但旧节点会衰减
+    trail = stepOrbTrail(trail, { x: 101, y: 101 }, true, 1, 6, 4);
+    expect(trail).toHaveLength(1);
+    expect(trail[0].alpha).toBeLessThan(0.56);
+    // 连续大步拖动不超过 6 个
+    for (let i = 1; i <= 10; i++) {
+      trail = stepOrbTrail(trail, { x: 100 + i * 20, y: 100 }, true, 1, 6, 4);
+    }
+    expect(trail).toHaveLength(6);
+    // 停止拖动后最终完全清空
+    for (let i = 0; i < 40; i++) {
+      trail = stepOrbTrail(trail, null, false, 1, 6, 4);
+    }
+    expect(trail).toHaveLength(0);
+  });
+
+  it('3D 倾角拖动时钳制在 ±26° 并可在松手后归零', () => {
+    let tilt = { x: 0, y: 0 };
+    for (let i = 0; i < 30; i++) {
+      tilt = stepOrbTilt(tilt, 10, -10, true, 1);
+    }
+    expect(tilt.y).toBeCloseTo(-26, 1);
+    expect(tilt.x).toBeCloseTo(-26, 1);
+    for (let i = 0; i < 60; i++) {
+      tilt = stepOrbTilt(tilt, 0, 0, false, 1);
+    }
+    expect(tilt).toEqual({ x: 0, y: 0 });
+  });
+
+  it('advanceOrb3DPhase 推进全部角度并保持在安全周期内', () => {
+    let p: Orb3DPhase = { ...INITIAL_ORB_3D_PHASE };
+    for (let i = 0; i < 500; i++) {
+      p = advanceOrb3DPhase(p, 0.85, 0.75, 1.5);
+      for (const deg of [p.ringOuter, p.ringInner, p.equator, p.plasma, p.orbitA, p.orbitB, p.orbitC]) {
+        expect(deg).toBeGreaterThanOrEqual(0);
+        expect(deg).toBeLessThan(360);
+      }
+      expect(p.precess).toBeGreaterThanOrEqual(0);
+      expect(p.precess).toBeLessThan(Math.PI * 2);
+    }
   });
 });
