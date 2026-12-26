@@ -86,8 +86,8 @@
                 v-for="item in activeWords"
                 :key="item.id"
                 class="st-target-chip"
-                :class="{ 'is-selected': selectedWord?.id === item.id }"
-                @click="selectWordDetail(item)"
+                :class="{ 'is-selected': isWordSelected(item.id) }"
+                @click="toggleWordDetail(item)"
               >
                 <text class="st-target-word serif">{{ item.word }}</text>
                 <text
@@ -180,11 +180,21 @@
             <view class="st-story-head">
               <text class="st-story-badge">{{ selectedStyleLabel }}</text>
               <text v-if="generating" class="st-streaming-tag">创作中…</text>
-              <button
-                v-else-if="storyContent"
-                class="st-story-mini-btn"
-                @click="copyText(storyContent, '故事已复制')"
-              >复制全文</button>
+              <view v-else-if="storyContent" class="st-story-head-actions">
+                <button
+                  class="st-story-mini-btn"
+                  :class="{ 'is-active': readingStoryKey === 'current' }"
+                  :aria-label="readingStoryKey === 'current' ? '停止朗读故事全文' : '朗读故事全文'"
+                  @click="toggleReadStory(storyContent, 'current')"
+                >
+                  <AppIcon name="volume" :size="13" />
+                  <text>{{ readingStoryKey === 'current' ? '停止朗读' : '朗读全文' }}</text>
+                </button>
+                <button
+                  class="st-story-mini-btn"
+                  @click="copyText(storyContent, '故事已复制')"
+                >复制全文</button>
+              </view>
             </view>
 
             <view v-if="generating && !storyContent" class="st-thinking">
@@ -199,8 +209,8 @@
                 <button
                   v-if="seg.word"
                   class="st-inline-word"
-                  :class="{ 'is-active': selectedWord?.id === seg.word.id }"
-                  @click="selectWordDetail(seg.word)"
+                  :class="{ 'is-active': isWordSelected(seg.word.id) }"
+                  @click="toggleWordDetail(seg.word)"
                 >{{ seg.text }}</button>
                 <text v-else class="st-inline-text">{{ seg.text }}</text>
               </template>
@@ -208,48 +218,63 @@
             </view>
           </view>
 
-          <!-- 点击高亮词后弹出的词义卡 -->
-          <view v-if="selectedWord" class="st-detail-card">
-            <view class="st-detail-head">
-              <view class="st-detail-title-wrap">
-                <view class="st-detail-word-line">
-                  <text class="st-detail-word serif">{{ selectedWord.word }}</text>
-                  <text v-if="selectedWord.phonetic" class="st-detail-phonetic">{{ selectedWord.phonetic }}</text>
-                  <text
-                    v-if="selectedWrongBadge"
-                    class="st-wrong-pill"
-                    :class="`is-${selectedWrongBadge.level}`"
-                  >{{ selectedWrongBadge.label }}</text>
-                </view>
-                <view class="st-detail-meaning-line">
-                  <text v-if="selectedPosLabel" class="st-detail-pos">{{ selectedPosLabel }}</text>
-                  <text class="st-detail-meaning">{{ selectedWord.meaning }}</text>
-                </view>
-              </view>
-              <view class="st-detail-btns">
-                <button
-                  class="st-speak-btn"
-                  :class="{ 'is-speaking': speakingWord === selectedWord.word }"
-                  :aria-label="`朗读 ${selectedWord.word}`"
-                  @click.stop="playWord(selectedWord.word)"
-                >
-                  <AppIcon name="volume" :size="16" />
-                </button>
-                <button
-                  class="st-detail-close"
-                  aria-label="收起词义卡"
-                  @click="selectedWord = null"
-                >
-                  <AppIcon name="close" :size="14" />
-                </button>
-              </view>
+          <!-- 点击高亮词后并发展开的多张词义卡（可独立滚动、不挤掉前一个） -->
+          <view v-if="selectedWords.length > 0" class="st-detail-panel">
+            <view v-if="selectedWords.length > 1" class="st-detail-bar">
+              <text class="st-detail-bar-text">已展开 {{ selectedWords.length }} 个词卡</text>
+              <button
+                class="st-detail-clear-btn"
+                @click="clearSelectedWords"
+              >全部收起</button>
             </view>
+            <view class="st-detail-stack">
+              <view
+                v-for="item in selectedWords"
+                :key="item.id"
+                class="st-detail-card"
+              >
+                <view class="st-detail-head">
+                  <view class="st-detail-title-wrap">
+                    <view class="st-detail-word-line">
+                      <text class="st-detail-word serif">{{ item.word }}</text>
+                      <text v-if="item.phonetic" class="st-detail-phonetic">{{ item.phonetic }}</text>
+                      <text
+                        v-if="wrongBadgeFor(item.id)"
+                        class="st-wrong-pill"
+                        :class="`is-${wrongBadgeFor(item.id)!.level}`"
+                      >{{ wrongBadgeFor(item.id)!.label }}</text>
+                    </view>
+                    <view class="st-detail-meaning-line">
+                      <text v-if="posLabelFor(item)" class="st-detail-pos">{{ posLabelFor(item) }}</text>
+                      <text class="st-detail-meaning">{{ item.meaning }}</text>
+                    </view>
+                  </view>
+                  <view class="st-detail-btns">
+                    <button
+                      class="st-speak-btn"
+                      :class="{ 'is-speaking': speakingWord === item.word }"
+                      :aria-label="`朗读 ${item.word}`"
+                      @click.stop="playWord(item.word)"
+                    >
+                      <AppIcon name="volume" :size="16" />
+                    </button>
+                    <button
+                      class="st-detail-close"
+                      :aria-label="`收起 ${item.word} 词义卡`"
+                      @click.stop="removeSelectedWord(item.id)"
+                    >
+                      <AppIcon name="close" :size="14" />
+                    </button>
+                  </view>
+                </view>
 
-            <view v-if="selectedRareInfo" class="st-rare-note">
-              <text class="st-rare-badge">僻义提醒</text>
-              <text class="st-rare-text">
-                熟义：{{ selectedRareInfo.common }} → 高频：{{ selectedRareInfo.highlight }}。{{ selectedRareInfo.tip }}
-              </text>
+                <view v-if="rareInfoFor(item.word)" class="st-rare-note">
+                  <text class="st-rare-badge">僻义提醒</text>
+                  <text class="st-rare-text">
+                    熟义：{{ rareInfoFor(item.word)!.common }} → 高频：{{ rareInfoFor(item.word)!.highlight }}。{{ rareInfoFor(item.word)!.tip }}
+                  </text>
+                </view>
+              </view>
             </view>
           </view>
         </template>
@@ -300,8 +325,8 @@
                     <button
                       v-if="seg.word"
                       class="st-inline-word"
-                      :class="{ 'is-active': selectedWord?.id === seg.word.id }"
-                      @click.stop="selectWordDetail(seg.word)"
+                      :class="{ 'is-active': isWordSelected(seg.word.id) }"
+                      @click.stop="toggleWordDetail(seg.word)"
                     >{{ seg.text }}</button>
                     <text v-else class="st-inline-text">{{ seg.text }}</text>
                   </template>
@@ -310,54 +335,78 @@
                 <view class="st-history-actions">
                   <button
                     class="st-story-mini-btn"
+                    :class="{ 'is-active': readingStoryKey === record.id }"
+                    :aria-label="readingStoryKey === record.id ? '停止朗读故事全文' : '朗读故事全文'"
+                    @click.stop="toggleReadStory(record.content, record.id)"
+                  >
+                    <AppIcon name="volume" :size="13" />
+                    <text>{{ readingStoryKey === record.id ? '停止朗读' : '朗读全文' }}</text>
+                  </button>
+                  <button
+                    class="st-story-mini-btn"
                     @click.stop="copyText(record.content, '故事已复制')"
                   >复制全文</button>
                 </view>
               </view>
             </view>
 
-            <!-- 往期视图同样支持点词查义卡 -->
-            <view v-if="selectedWord" class="st-detail-card">
-              <view class="st-detail-head">
-                <view class="st-detail-title-wrap">
-                  <view class="st-detail-word-line">
-                    <text class="st-detail-word serif">{{ selectedWord.word }}</text>
-                    <text v-if="selectedWord.phonetic" class="st-detail-phonetic">{{ selectedWord.phonetic }}</text>
-                    <text
-                      v-if="selectedWrongBadge"
-                      class="st-wrong-pill"
-                      :class="`is-${selectedWrongBadge.level}`"
-                    >{{ selectedWrongBadge.label }}</text>
-                  </view>
-                  <view class="st-detail-meaning-line">
-                    <text v-if="selectedPosLabel" class="st-detail-pos">{{ selectedPosLabel }}</text>
-                    <text class="st-detail-meaning">{{ selectedWord.meaning }}</text>
-                  </view>
-                </view>
-                <view class="st-detail-btns">
-                  <button
-                    class="st-speak-btn"
-                    :class="{ 'is-speaking': speakingWord === selectedWord.word }"
-                    :aria-label="`朗读 ${selectedWord.word}`"
-                    @click.stop="playWord(selectedWord.word)"
-                  >
-                    <AppIcon name="volume" :size="16" />
-                  </button>
-                  <button
-                    class="st-detail-close"
-                    aria-label="收起词义卡"
-                    @click="selectedWord = null"
-                  >
-                    <AppIcon name="close" :size="14" />
-                  </button>
-                </view>
+            <!-- 往期视图同样支持多词并发查义卡 -->
+            <view v-if="selectedWords.length > 0" class="st-detail-panel">
+              <view v-if="selectedWords.length > 1" class="st-detail-bar">
+                <text class="st-detail-bar-text">已展开 {{ selectedWords.length }} 个词卡</text>
+                <button
+                  class="st-detail-clear-btn"
+                  @click="clearSelectedWords"
+                >全部收起</button>
               </view>
+              <view class="st-detail-stack">
+                <view
+                  v-for="item in selectedWords"
+                  :key="item.id"
+                  class="st-detail-card"
+                >
+                  <view class="st-detail-head">
+                    <view class="st-detail-title-wrap">
+                      <view class="st-detail-word-line">
+                        <text class="st-detail-word serif">{{ item.word }}</text>
+                        <text v-if="item.phonetic" class="st-detail-phonetic">{{ item.phonetic }}</text>
+                        <text
+                          v-if="wrongBadgeFor(item.id)"
+                          class="st-wrong-pill"
+                          :class="`is-${wrongBadgeFor(item.id)!.level}`"
+                        >{{ wrongBadgeFor(item.id)!.label }}</text>
+                      </view>
+                      <view class="st-detail-meaning-line">
+                        <text v-if="posLabelFor(item)" class="st-detail-pos">{{ posLabelFor(item) }}</text>
+                        <text class="st-detail-meaning">{{ item.meaning }}</text>
+                      </view>
+                    </view>
+                    <view class="st-detail-btns">
+                      <button
+                        class="st-speak-btn"
+                        :class="{ 'is-speaking': speakingWord === item.word }"
+                        :aria-label="`朗读 ${item.word}`"
+                        @click.stop="playWord(item.word)"
+                      >
+                        <AppIcon name="volume" :size="16" />
+                      </button>
+                      <button
+                        class="st-detail-close"
+                        :aria-label="`收起 ${item.word} 词义卡`"
+                        @click.stop="removeSelectedWord(item.id)"
+                      >
+                        <AppIcon name="close" :size="14" />
+                      </button>
+                    </view>
+                  </view>
 
-              <view v-if="selectedRareInfo" class="st-rare-note">
-                <text class="st-rare-badge">僻义提醒</text>
-                <text class="st-rare-text">
-                  熟义：{{ selectedRareInfo.common }} → 高频：{{ selectedRareInfo.highlight }}。{{ selectedRareInfo.tip }}
-                </text>
+                  <view v-if="rareInfoFor(item.word)" class="st-rare-note">
+                    <text class="st-rare-badge">僻义提醒</text>
+                    <text class="st-rare-text">
+                      熟义：{{ rareInfoFor(item.word)!.common }} → 高频：{{ rareInfoFor(item.word)!.highlight }}。{{ rareInfoFor(item.word)!.tip }}
+                    </text>
+                  </view>
+                </view>
               </view>
             </view>
           </view>
@@ -441,16 +490,18 @@ const activeTab = ref<'create' | 'history'>('create');
 const selectedStyle = ref<StoryStyle>(styleOptions[0]?.value ?? 'catgirl');
 const preferredEngine = ref<'cloud' | 'local'>('cloud');
 const activeWords = ref<WordItem[]>([]);
-const selectedWord = ref<WordItem | null>(null);
+const selectedWords = ref<WordItem[]>([]);
 const storyContent = ref('');
 const generating = ref(false);
 const errorMsg = ref('');
 const promptCopied = ref(false);
 const speakingWord = ref('');
+const readingStoryKey = ref('');
 const history = ref<StoryRecord[]>([]);
 const expandedHistoryId = ref('');
 
 let genRunId = 0;
+let ttsToken = 0;
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
 let previousWordIds = new Set<number>();
 
@@ -475,23 +526,43 @@ const storySegments = computed(() =>
   parseStorySegments(storyContent.value, activeWords.value)
 );
 
-const selectedWrongBadge = computed(() => {
-  if (!selectedWord.value) return null;
-  const badge = getStubbornBadge(store.wrongCountOf(selectedWord.value.id));
+function isWordSelected(id: number): boolean {
+  return selectedWords.value.some((item) => item.id === id);
+}
+
+function wrongBadgeFor(id: number) {
+  const badge = getStubbornBadge(store.wrongCountOf(id));
   return badge.level === 'none' ? null : badge;
-});
+}
 
-const selectedRareInfo = computed(() =>
-  selectedWord.value ? getRareMeaning(selectedWord.value.word) : null
-);
+function rareInfoFor(word: string) {
+  return getRareMeaning(word);
+}
 
-const selectedPosLabel = computed(() => {
-  if (!selectedWord.value) return '';
-  const rawPos = (selectedWord.value.pos || '').trim();
-  const rawMeaning = (selectedWord.value.meaning || '').trim();
+function posLabelFor(item: WordItem): string {
+  const rawPos = (item.pos || '').trim();
+  const rawMeaning = (item.meaning || '').trim();
   if (!rawPos) return '';
   return rawMeaning.toLowerCase().startsWith(rawPos.toLowerCase()) ? '' : rawPos;
-});
+}
+
+function removeSelectedWord(id: number) {
+  selectedWords.value = selectedWords.value.filter((item) => item.id !== id);
+}
+
+function clearSelectedWords() {
+  selectedWords.value = [];
+}
+
+function stripMarkdownForSpeech(raw: string): string {
+  return String(raw || '')
+    .replace(/\*\*/g, '')
+    .replace(/\*/g, '')
+    .replace(/`+/g, '')
+    .replace(/^#+\s*/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 function wordWrongCount(id: number): number {
   return store.wrongCountOf(id);
@@ -511,7 +582,8 @@ function loadHistory() {
 
 function refreshWords() {
   if (!store.loaded) store.init();
-  selectedWord.value = null;
+  stopAllTts();
+  clearSelectedWords();
   errorMsg.value = '';
 
   const seedWords = props.initialWords && props.initialWords.length > 0
@@ -556,25 +628,61 @@ function setEngine(engine: 'cloud' | 'local') {
 }
 
 function switchTab(tab: 'create' | 'history') {
+  if (activeTab.value !== tab) {
+    stopAllTts();
+    clearSelectedWords();
+  }
   activeTab.value = tab;
-  selectedWord.value = null;
   if (tab === 'history') loadHistory();
 }
 
-function selectWordDetail(word: WordItem) {
-  if (selectedWord.value?.id === word.id) {
-    playWord(word.word);
-    return;
+function toggleWordDetail(word: WordItem) {
+  const idx = selectedWords.value.findIndex((item) => item.id === word.id);
+  if (idx >= 0) {
+    selectedWords.value.splice(idx, 1);
+  } else {
+    selectedWords.value.push(word);
   }
-  selectedWord.value = word;
+}
+
+function stopAllTts() {
+  ttsToken += 1;
+  speakingWord.value = '';
+  readingStoryKey.value = '';
+  stop();
 }
 
 function playWord(word: string) {
-  speakingWord.value = word;
-  speak(word, { lang: 'en', silent: false })
+  const clean = String(word || '').trim();
+  if (!clean) return;
+  const token = ++ttsToken;
+  readingStoryKey.value = '';
+  speakingWord.value = clean;
+  void speak(clean, { lang: 'en', silent: false })
     .catch(() => undefined)
     .finally(() => {
-      if (speakingWord.value === word) speakingWord.value = '';
+      if (token === ttsToken && speakingWord.value === clean) {
+        speakingWord.value = '';
+      }
+    });
+}
+
+function toggleReadStory(rawText: string, key: string) {
+  if (readingStoryKey.value === key) {
+    stopAllTts();
+    return;
+  }
+  const cleanText = stripMarkdownForSpeech(rawText);
+  if (!cleanText) return;
+  const token = ++ttsToken;
+  speakingWord.value = '';
+  readingStoryKey.value = key;
+  void speak(cleanText, { lang: 'zh', awaitEnd: true, silent: false })
+    .catch(() => undefined)
+    .finally(() => {
+      if (token === ttsToken && readingStoryKey.value === key) {
+        readingStoryKey.value = '';
+      }
     });
 }
 
@@ -612,10 +720,7 @@ function stopAudioAndStream() {
   genRunId += 1;
   generating.value = false;
   void cancelCloudStream();
-  if (speakingWord.value) {
-    speakingWord.value = '';
-  }
-  stop();
+  stopAllTts();
 }
 
 function close() {
@@ -630,7 +735,8 @@ async function generateStory() {
   const runId = ++genRunId;
   errorMsg.value = '';
   storyContent.value = '';
-  selectedWord.value = null;
+  stopAllTts();
+  clearSelectedWords();
   generating.value = true;
 
   const currentWords = [...activeWords.value];
@@ -741,13 +847,18 @@ function segmentsForRecord(record: StoryRecord) {
 }
 
 function toggleHistoryExpand(id: string) {
-  selectedWord.value = null;
+  stopAllTts();
+  clearSelectedWords();
   expandedHistoryId.value = expandedHistoryId.value === id ? '' : id;
 }
 
 function removeHistory(id: string) {
+  if (readingStoryKey.value === id) stopAllTts();
   deleteStoryRecord(id);
-  if (expandedHistoryId.value === id) expandedHistoryId.value = '';
+  if (expandedHistoryId.value === id) {
+    clearSelectedWords();
+    expandedHistoryId.value = '';
+  }
   loadHistory();
   uni.showToast({ title: '已删除', icon: 'none' });
 }
@@ -776,7 +887,7 @@ watch(
       preferredEngine.value = lab.cloudReady ? 'cloud' : 'local';
       activeTab.value = 'create';
       errorMsg.value = '';
-      selectedWord.value = null;
+      clearSelectedWords();
       promptCopied.value = false;
       previousWordIds = new Set();
       loadHistory();
@@ -1269,7 +1380,16 @@ onBeforeUnmount(() => {
   font-weight: 660;
   animation: st-pulse 1.1s ease-in-out infinite;
 }
+.st-story-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+  flex-wrap: wrap;
+}
 .st-story-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
   margin: 0;
   padding: 6rpx 14rpx;
   border-radius: 999rpx;
@@ -1282,6 +1402,11 @@ onBeforeUnmount(() => {
 }
 .st-story-mini-btn::after { border: 0; }
 .st-story-mini-btn:active { transform: scale(0.95); }
+.st-story-mini-btn.is-active {
+  background: var(--accent-gradient);
+  border-color: transparent;
+  color: var(--accent-contrast);
+}
 
 .st-thinking {
   display: flex;
@@ -1334,14 +1459,15 @@ onBeforeUnmount(() => {
   font-weight: 740;
   line-height: 1.5;
   vertical-align: baseline;
-  transition: transform 110ms ease, opacity 110ms ease;
+  transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
 }
 .st-inline-word::after { border: 0; }
 .st-inline-word:active { transform: scale(0.94); }
 .st-inline-word.is-active {
   background: var(--accent-gradient);
-  border-color: transparent;
+  border-color: rgba(var(--accent-rgb), 0.72);
   color: var(--accent-contrast);
+  box-shadow: inset 0 0 0 1rpx rgba(255, 255, 255, 0.24);
 }
 
 .st-cursor {
@@ -1356,6 +1482,44 @@ onBeforeUnmount(() => {
   50% { opacity: 1; }
 }
 
+.st-detail-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+.st-detail-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4rpx;
+}
+.st-detail-bar-text {
+  color: var(--text-secondary);
+  font-size: 20rpx;
+  font-weight: 660;
+}
+.st-detail-clear-btn {
+  margin: 0;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--accent-ink);
+  font-size: 20rpx;
+  font-weight: 680;
+  line-height: 1.3;
+}
+.st-detail-clear-btn::after { border: 0; }
+.st-detail-clear-btn:active { transform: scale(0.95); }
+.st-detail-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+  max-height: 38vh;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
 .st-detail-card {
   padding: 18rpx;
   border-radius: 20rpx;
@@ -1640,7 +1804,10 @@ onBeforeUnmount(() => {
 }
 .st-history-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 8rpx;
+  flex-wrap: wrap;
 }
 
 .st-actions {

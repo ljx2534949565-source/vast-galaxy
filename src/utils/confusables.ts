@@ -1,3 +1,4 @@
+import { isInCuratedConfusableGroup } from '@/data/confusableGroups';
 import { meaningsConflict, shuffle, type WordItem } from '@/utils/quiz';
 
 export interface ConfusablePairRecord {
@@ -50,20 +51,35 @@ export function levenshteinDistance(a: string, b: string): number {
   return prev[n];
 }
 
-export function isVisualTwin(wordA: string, wordB: string): boolean {
+/**
+ * 严格判定两个词是否为“真实易混词对”：
+ * 1. 若命中人工精选考研高频形近/易混词表 → 直接返回 true；
+ * 2. 否则执行严格形近算法：
+ *    - 忽略大小写与首尾空白，排除相同词或任一词长度 < 4；
+ *    - 长度差 <= 2 且 Levenshtein 编辑距离 <= 2；
+ *    - 且满足：归一化拼写相似度 >= 0.72，或共享连续前缀/后缀长度 >= 4。
+ */
+export function isGenuineConfusable(wordA: string, wordB: string): boolean {
   const a = wordA.trim().toLowerCase();
   const b = wordB.trim().toLowerCase();
   if (!a || !b || a === b) return false;
+  if (isInCuratedConfusableGroup(a, b)) return true;
 
-  const dist = levenshteinDistance(a, b);
   const minLen = Math.min(a.length, b.length);
   const maxLen = Math.max(a.length, b.length);
+  if (minLen < 4 || Math.abs(a.length - b.length) > 2) return false;
+
+  const dist = levenshteinDistance(a, b);
+  if (dist > 2) return false;
+
   const sim = 1 - dist / maxLen;
+  if (sim >= 0.72) return true;
 
   let commonPrefix = 0;
   while (commonPrefix < minLen && a[commonPrefix] === b[commonPrefix]) {
     commonPrefix += 1;
   }
+  if (commonPrefix >= 4) return true;
 
   let commonSuffix = 0;
   while (
@@ -72,13 +88,11 @@ export function isVisualTwin(wordA: string, wordB: string): boolean {
   ) {
     commonSuffix += 1;
   }
+  return commonSuffix >= 4;
+}
 
-  const affixRatio = (commonPrefix + commonSuffix) / maxLen;
-
-  if (minLen >= 4 && dist <= 2) return true;
-  if (maxLen >= 4 && sim >= 0.62) return true;
-  if (maxLen >= 5 && affixRatio >= 0.6 && dist <= 3) return true;
-  return false;
+export function isVisualTwin(wordA: string, wordB: string): boolean {
+  return isGenuineConfusable(wordA, wordB);
 }
 
 function mergeSegments(chars: string[], flags: boolean[]): WordDiffSegment[] {

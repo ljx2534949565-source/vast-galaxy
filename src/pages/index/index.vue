@@ -21,24 +21,21 @@
 
     <BottomNav v-if="experimental" :current="tab" :preview="previewTab" :sync="turning" @pick="go" />
   </view>
-
-  <!-- 音乐律动悬浮球：放在 .page 之外，fixed 不受页面 transform / overflow 影响。
-       是否有播放由它自己订阅播放状态判断，三个板块都能用。 -->
-  <MusicOrb />
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { onShow } from '@dcloudio/uni-app';
 import WordsPanel from '@/components/panels/WordsPanel.vue';
 import AiPanel from '@/components/panels/AiPanel.vue';
 import MusicPanel from '@/components/panels/MusicPanel.vue';
 import BottomNav from '@/components/BottomNav.vue';
-import MusicOrb from '@/components/MusicOrb.vue';
 import { TAB_ORDER } from '@/config/tabs';
 import { setChatActive } from '@/utils/backNav';
 import { useSettingsStore } from '@/stores/settings';
 import { useLabStore } from '@/stores/lab';
+import { useExamStore } from '@/stores/exam';
+import { useAiContextStore } from '@/stores/aiContext';
 import { dampBeyond, poseTransform, settleMs, shouldCommit, spanMs } from '@/utils/tabMotion';
 
 const TAB_KEY = 'ky_v1_tab';
@@ -46,6 +43,8 @@ const LAST_TAB = 2;
 
 const settings = useSettingsStore();
 const lab = useLabStore();
+const exam = useExamStore();
+const aiContext = useAiContextStore();
 
 const tab = ref(readTab());
 const experimental = computed(() => settings.experimental);
@@ -425,8 +424,18 @@ watch(tab, (now) => {
   if (now !== 1) setChatActive(false);
 });
 
+function syncIndexContext() {
+  exam.init();
+  aiContext.setContext({ page: 'index', label: '首页学情总览' });
+}
+
+onMounted(() => {
+  syncIndexContext();
+});
+
 onShow(() => {
   lab.init();
+  syncIndexContext();
 });
 
 /* ── 左右滑动：这次是真的跟手 ──

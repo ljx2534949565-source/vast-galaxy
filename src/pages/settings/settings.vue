@@ -1,5 +1,5 @@
 <template>
-  <view class="page">
+  <view class="page settings-page">
     <view class="page-content">
       <view class="top-bar">
         <button class="icon-button" aria-label="返回" @click="goBack">
@@ -524,6 +524,262 @@
       </view>
 
       <view class="setting-block">
+      <view class="section-label">AI 私教</view>
+      <view class="card glass-card fade-up ai-complexity-card">
+        <view class="card-head">
+          <view class="card-title-wrap">
+            <view class="card-title">AI 私教与任务复杂度</view>
+            <view class="card-copy">按需开关能力与工具定义，越轻量越省 Token</view>
+          </view>
+          <view class="aic-status-wrap">
+            <view class="aic-status-badge" :class="{ 'is-custom': settings.aiComplexityPreset === 'custom' }">
+              {{ aiPresetBadgeLabel }}
+            </view>
+            <text class="aic-tool-summary">已开启 {{ settings.activeAiToolCount }}/8 项工具</text>
+          </view>
+        </view>
+
+        <!-- 1. 全局 AI 悬浮球开关 -->
+        <view class="aic-orb-row" role="switch" :aria-checked="settings.aiOrbEnabled" aria-label="全局 AI 悬浮球开关" @click="toggleAiOrb">
+          <view class="aic-row-copy">
+            <text class="aic-row-name">全局 AI 悬浮球</text>
+            <text class="aic-row-sub">默认右侧中上停靠，不遮挡音乐球与错词球</text>
+          </view>
+          <view class="toggle" :class="{ on: settings.aiOrbEnabled }"><view class="toggle-knob" /></view>
+        </view>
+
+        <!-- 2. 顶部三档快速切换胶囊 -->
+        <view class="aic-preset-row">
+          <button
+            v-for="preset in AI_PRESET_LIST"
+            :key="preset.id"
+            class="aic-preset-chip"
+            :class="{ active: settings.aiComplexityPreset === preset.id }"
+            :aria-pressed="settings.aiComplexityPreset === preset.id"
+            @click="pickAiPreset(preset.id)"
+          >
+            <text class="aic-preset-label">{{ preset.label }}</text>
+            <text class="aic-preset-count">{{ presetToolCount(preset.id) }}/8 工具</text>
+          </button>
+        </view>
+        <view class="aic-preset-subtitle">{{ activeAiPresetSubtitle }}</view>
+
+        <!-- 0 工具安心提示 -->
+        <view v-if="settings.activeAiToolCount === 0" class="aic-zero-tip">
+          <AppIcon name="check" :size="15" />
+          <text>已彻底卸载全部工具定义，零额外 Token 消耗</text>
+        </view>
+
+        <!-- 3. 可折叠展开的「深度自定义各项能力」区域 -->
+        <button
+          class="aic-fold-btn"
+          :aria-expanded="showAiDeepCustom"
+          @click="toggleAiDeepCustom"
+        >
+          <text class="aic-fold-title">深度自定义各项能力</text>
+          <text class="aic-fold-meta">{{ showAiDeepCustom ? '收起' : '展开' }}</text>
+          <view class="aic-fold-arrow" :class="{ 'is-open': showAiDeepCustom }">
+            <AppIcon name="back" :size="13" />
+          </view>
+        </button>
+
+        <view v-if="showAiDeepCustom" class="aic-deep-panel">
+          <!-- 分组一：出题工坊 -->
+          <view class="aic-group">
+            <view class="aic-group-title">出题工坊</view>
+            <view class="aic-item" role="switch" :aria-checked="settings.aiFeatures.examCustomEnabled" @click="toggleAiFeature('examCustomEnabled')">
+              <view class="aic-row-copy">
+                <text class="aic-row-name">弹出自定义选项卡</text>
+                <text class="aic-row-sub">关闭后点生成直接一键出题</text>
+              </view>
+              <view class="toggle aic-toggle-sm" :class="{ on: settings.aiFeatures.examCustomEnabled }"><view class="toggle-knob" /></view>
+            </view>
+            <view class="aic-item" role="switch" :aria-checked="settings.aiFeatures.examEmbedMistakes" @click="toggleAiFeature('examEmbedMistakes')">
+              <view class="aic-row-copy">
+                <text class="aic-row-name">自动埋入错词 / 宿敌 / 僻义</text>
+                <text class="aic-row-sub">将薄弱词汇自然融入新生成阅读</text>
+              </view>
+              <view class="toggle aic-toggle-sm" :class="{ on: settings.aiFeatures.examEmbedMistakes }"><view class="toggle-knob" /></view>
+            </view>
+            <view class="aic-item" role="switch" :aria-checked="settings.aiFeatures.examAntiRepeat" @click="toggleAiFeature('examAntiRepeat')">
+              <view class="aic-row-copy">
+                <text class="aic-row-name">近 10 篇标题避重 + 论证结构轮换</text>
+                <text class="aic-row-sub">避免题材与篇章结构雷同</text>
+              </view>
+              <view class="toggle aic-toggle-sm" :class="{ on: settings.aiFeatures.examAntiRepeat }"><view class="toggle-knob" /></view>
+            </view>
+            <view class="aic-item" role="switch" :aria-checked="settings.aiFeatures.webSearchLore" @click="toggleAiFeature('webSearchLore')">
+              <view class="aic-row-copy">
+                <text class="aic-row-name">角色 / 世界观联网查设</text>
+                <text class="aic-row-sub">受联网总开关 + 搜索 Key 双重门控，命中本地卡不重复查</text>
+              </view>
+              <view class="toggle aic-toggle-sm" :class="{ on: settings.aiFeatures.webSearchLore }"><view class="toggle-knob" /></view>
+            </view>
+          </view>
+
+          <!-- 分组二：视野与学情感知 -->
+          <view class="aic-group">
+            <view class="aic-group-title">视野与学情感知</view>
+            <view class="aic-item" role="switch" :aria-checked="settings.aiFeatures.aiCurrentContext" @click="toggleAiFeature('aiCurrentContext')">
+              <view class="aic-row-copy">
+                <text class="aic-row-name">感知当前页面与在刷单词 / 题目</text>
+                <text class="aic-row-sub">让悬浮球直接看懂你停在哪一题</text>
+              </view>
+              <view class="toggle aic-toggle-sm" :class="{ on: settings.aiFeatures.aiCurrentContext }"><view class="toggle-knob" /></view>
+            </view>
+            <view class="aic-item" role="switch" :aria-checked="settings.aiFeatures.aiStudyHistory" @click="toggleAiFeature('aiStudyHistory')">
+              <view class="aic-row-copy">
+                <text class="aic-row-name">注入热力图 / 宿敌 / 阅读战绩等长期学情</text>
+                <text class="aic-row-sub">提供更贴合薄弱点的复习建议</text>
+              </view>
+              <view class="toggle aic-toggle-sm" :class="{ on: settings.aiFeatures.aiStudyHistory }"><view class="toggle-knob" /></view>
+            </view>
+          </view>
+
+          <!-- 分组三：软件内工具箱 -->
+          <view class="aic-group">
+            <view class="aic-group-title">软件内工具箱</view>
+
+            <!-- 只读学情工具组 -->
+            <view class="aic-tool-group">
+              <view class="aic-item aic-item-head" role="switch" :aria-checked="settings.aiFeatures.aiReadToolsEnabled" @click="toggleAiFeature('aiReadToolsEnabled')">
+                <view class="aic-row-copy">
+                  <text class="aic-row-name">只读学情工具组（4 项）</text>
+                  <text class="aic-row-sub">{{ settings.aiFeatures.aiReadToolsEnabled ? '已开启 · 按下方勾选挂载工具定义' : '已关闭 · 子项显灰但保留勾选记忆' }}</text>
+                </view>
+                <view class="toggle aic-toggle-sm" :class="{ on: settings.aiFeatures.aiReadToolsEnabled }"><view class="toggle-knob" /></view>
+              </view>
+              <view class="aic-tool-sublist" :class="{ 'is-group-off': !settings.aiFeatures.aiReadToolsEnabled }">
+                <view
+                  v-for="toolId in AI_READ_TOOL_IDS"
+                  :key="toolId"
+                  class="aic-tool-item"
+                  role="switch"
+                  :aria-checked="settings.aiFeatures.aiEnabledTools[toolId]"
+                  @click="toggleAiTool(toolId)"
+                >
+                  <view class="aic-row-copy">
+                    <text class="aic-tool-name">{{ AI_TOOL_META[toolId].label }}</text>
+                    <text class="aic-row-sub">{{ AI_TOOL_META[toolId].description }}</text>
+                  </view>
+                  <view class="toggle aic-toggle-xs" :class="{ on: settings.aiFeatures.aiEnabledTools[toolId] }"><view class="toggle-knob" /></view>
+                </view>
+              </view>
+            </view>
+
+            <!-- 写入操作工具组 -->
+            <view class="aic-tool-group">
+              <view class="aic-item aic-item-head" role="switch" :aria-checked="settings.aiFeatures.aiWriteToolsEnabled" @click="toggleAiFeature('aiWriteToolsEnabled')">
+                <view class="aic-row-copy">
+                  <text class="aic-row-name">写入操作工具组（4 项）</text>
+                  <text class="aic-row-sub">{{ settings.aiFeatures.aiWriteToolsEnabled ? '已开启 · 所有写入均附带撤销按钮' : '已关闭 · 子项显灰但保留勾选记忆' }}</text>
+                </view>
+                <view class="toggle aic-toggle-sm" :class="{ on: settings.aiFeatures.aiWriteToolsEnabled }"><view class="toggle-knob" /></view>
+              </view>
+              <view class="aic-tool-sublist" :class="{ 'is-group-off': !settings.aiFeatures.aiWriteToolsEnabled }">
+                <view
+                  v-for="toolId in AI_WRITE_TOOL_IDS"
+                  :key="toolId"
+                  class="aic-tool-item"
+                  role="switch"
+                  :aria-checked="settings.aiFeatures.aiEnabledTools[toolId]"
+                  @click="toggleAiTool(toolId)"
+                >
+                  <view class="aic-row-copy">
+                    <text class="aic-tool-name">{{ AI_TOOL_META[toolId].label }}</text>
+                    <text class="aic-row-sub">{{ AI_TOOL_META[toolId].description }}</text>
+                  </view>
+                  <view class="toggle aic-toggle-xs" :class="{ on: settings.aiFeatures.aiEnabledTools[toolId] }"><view class="toggle-knob" /></view>
+                </view>
+              </view>
+            </view>
+          </view>
+        </view>
+
+        <!-- 4. 可选联网搜索 API 配置区（独立折叠） -->
+        <button
+          class="aic-fold-btn aic-ws-fold"
+          :aria-expanded="showWebSearchConfig"
+          @click="toggleWebSearchConfig"
+        >
+          <text class="aic-fold-title">联网搜索 API 配置（可选）</text>
+          <text class="aic-fold-meta">{{ settings.webSearchEnabled ? webSearchProviderLabel : '未启用' }}</text>
+          <view class="aic-fold-arrow" :class="{ 'is-open': showWebSearchConfig }">
+            <AppIcon name="back" :size="13" />
+          </view>
+        </button>
+
+        <view v-if="showWebSearchConfig" class="aic-ws-panel">
+          <view class="aic-item" role="switch" :aria-checked="settings.webSearchEnabled" aria-label="启用联网搜索开关" @click="toggleWebSearchEnabled">
+            <view class="aic-row-copy">
+              <text class="aic-row-name">启用联网搜索</text>
+              <text class="aic-row-sub">仅在查设未命中本地设定卡时调用</text>
+            </view>
+            <view class="toggle aic-toggle-sm" :class="{ on: settings.webSearchEnabled }"><view class="toggle-knob" /></view>
+          </view>
+
+          <view v-if="!lab.ai.network" class="aic-ws-warn">
+            <text>当前「实验室 → 联网」总开关已关闭，请先开启联网总开关后方可发出外部搜索请求。</text>
+          </view>
+
+          <view class="aic-ws-field">
+            <text class="aic-ws-label">服务商</text>
+            <view class="aic-ws-providers">
+              <button
+                v-for="item in WEB_SEARCH_PROVIDERS"
+                :key="item.id"
+                class="aic-ws-chip"
+                :class="{ active: settings.webSearchProvider === item.id }"
+                :aria-pressed="settings.webSearchProvider === item.id"
+                @click="pickWebSearchProvider(item.id)"
+              >{{ item.label }}</button>
+            </view>
+          </view>
+
+          <view class="aic-ws-field">
+            <text class="aic-ws-label">
+              接口地址{{ settings.webSearchProvider === 'custom' ? '（必填）' : '（留空使用默认）' }}
+            </text>
+            <input
+              v-model="wsEndpointDraft"
+              class="aic-ws-input"
+              type="text"
+              :placeholder="wsEndpointPlaceholder"
+              @blur="commitWebSearchFields"
+            />
+          </view>
+
+          <view class="aic-ws-field">
+            <text class="aic-ws-label">API Key（仅存本机，不随备份导出）</text>
+            <input
+              v-model="wsKeyDraft"
+              class="aic-ws-input"
+              password
+              placeholder="输入搜索服务 API Key"
+              @blur="commitWebSearchFields"
+            />
+          </view>
+
+          <view class="aic-ws-actions">
+            <button
+              class="aic-ws-test-btn"
+              :disabled="wsTesting"
+              @click="onTestWebSearch"
+            >{{ wsTesting ? '测试中…' : '测试连通' }}</button>
+          </view>
+
+          <view
+            v-if="wsTestResult"
+            class="aic-ws-result"
+            :class="wsTestResult.ok ? 'is-ok' : 'is-fail'"
+          >
+            {{ wsTestResult.text }}
+          </view>
+        </view>
+      </view>
+      </view>
+
+      <view class="setting-block">
       <view class="section-label">实验室</view>
       <view class="card glass-card fade-up lab-card">
         <view class="row-line" role="switch" :aria-checked="settings.experimental" @click="toggleExperimental">
@@ -647,6 +903,17 @@ import CheerBanner from '@/components/CheerBanner.vue';
 import { APP_VERSION } from '@/config/app';
 import { useSettingsStore } from '@/stores/settings';
 import { useLabStore } from '@/stores/lab';
+import {
+  AI_COMPLEXITY_PRESETS,
+  AI_READ_TOOL_IDS,
+  AI_TOOL_META,
+  AI_WRITE_TOOL_IDS,
+  countActiveAiTools,
+  type AiFeatureFlags,
+  type AiToolId,
+  type WebSearchProvider
+} from '@/utils/aiComplexity';
+import { DEFAULT_SEARCH_ENDPOINTS, testWebSearchConnection } from '@/utils/webSearch';
 import { DIM_PRESETS, replaceWallpaperData, wallpaperUsage, type ThemeMode } from '@/utils/storage';
 import {
   ACCENT_THEMES,
@@ -738,6 +1005,146 @@ const promptSummary = computed(() => {
   return lab.systemPrompt && lab.systemPrompt !== SYSTEM_PROMPT ? `自定义 · ${cut}` : `默认 · ${cut}`;
 });
 
+/* ── AI 私教与任务复杂度 ── */
+const AI_PRESET_LIST = [
+  AI_COMPLEXITY_PRESETS.lite,
+  AI_COMPLEXITY_PRESETS.standard,
+  AI_COMPLEXITY_PRESETS.pro
+] as const;
+
+const WEB_SEARCH_PROVIDERS: ReadonlyArray<{ id: WebSearchProvider; label: string }> = [
+  { id: 'tavily', label: 'Tavily' },
+  { id: 'bocha', label: '博查 (Bocha)' },
+  { id: 'serper', label: 'Serper' },
+  { id: 'custom', label: '自定义 JSON' }
+];
+
+const showAiDeepCustom = ref(false);
+const showWebSearchConfig = ref(false);
+const wsEndpointDraft = ref(settings.webSearchEndpoint || '');
+const wsKeyDraft = ref(settings.webSearchKey || '');
+const wsTesting = ref(false);
+const wsTestResult = ref<{ ok: boolean; text: string } | null>(null);
+
+const aiPresetBadgeLabel = computed(() => {
+  const p = settings.aiComplexityPreset;
+  if (p === 'custom') return '自定义';
+  return AI_COMPLEXITY_PRESETS[p].label;
+});
+
+const activeAiPresetSubtitle = computed(() => {
+  const p = settings.aiComplexityPreset;
+  if (p === 'custom') {
+    return `已进入自定义微调模式 · 当前激活 ${settings.activeAiToolCount}/8 项工具定义`;
+  }
+  return AI_COMPLEXITY_PRESETS[p].subtitle;
+});
+
+const webSearchProviderLabel = computed(
+  () => WEB_SEARCH_PROVIDERS.find((item) => item.id === settings.webSearchProvider)?.label ?? 'Tavily'
+);
+
+const wsEndpointPlaceholder = computed(() =>
+  DEFAULT_SEARCH_ENDPOINTS[settings.webSearchProvider] || '请输入自定义搜索 JSON 接口地址'
+);
+
+function presetToolCount(id: 'lite' | 'standard' | 'pro'): number {
+  return countActiveAiTools(AI_COMPLEXITY_PRESETS[id].features);
+}
+
+function toggleAiOrb() {
+  settings.setAiOrbEnabled(!settings.aiOrbEnabled);
+  void playTapFeedback();
+}
+
+function pickAiPreset(id: 'lite' | 'standard' | 'pro') {
+  settings.setAiComplexityPreset(id);
+  void playTapFeedback();
+}
+
+function toggleAiDeepCustom() {
+  showAiDeepCustom.value = !showAiDeepCustom.value;
+  void playTapFeedback();
+}
+
+function toggleWebSearchConfig() {
+  showWebSearchConfig.value = !showWebSearchConfig.value;
+  void playTapFeedback();
+}
+
+function toggleAiFeature(key: Exclude<keyof AiFeatureFlags, 'aiEnabledTools'>) {
+  settings.setAiFeature(key, !settings.aiFeatures[key]);
+  void playTapFeedback();
+}
+
+function toggleAiTool(toolId: AiToolId) {
+  settings.setAiToolEnabled(toolId, !settings.aiFeatures.aiEnabledTools[toolId]);
+  void playTapFeedback();
+}
+
+function toggleWebSearchEnabled() {
+  settings.setWebSearchConfig({ webSearchEnabled: !settings.webSearchEnabled });
+  wsTestResult.value = null;
+  void playTapFeedback();
+}
+
+function pickWebSearchProvider(provider: WebSearchProvider) {
+  if (settings.webSearchProvider === provider) return;
+  const prevDefault = DEFAULT_SEARCH_ENDPOINTS[settings.webSearchProvider] || '';
+  const currentDraft = wsEndpointDraft.value.trim();
+  const nextEndpoint = (!currentDraft || currentDraft === prevDefault)
+    ? ''
+    : currentDraft;
+  wsEndpointDraft.value = nextEndpoint;
+  settings.setWebSearchConfig({
+    webSearchProvider: provider,
+    webSearchEndpoint: nextEndpoint
+  });
+  wsTestResult.value = null;
+  void playTapFeedback();
+}
+
+function commitWebSearchFields() {
+  settings.setWebSearchConfig({
+    webSearchEndpoint: wsEndpointDraft.value.trim(),
+    webSearchKey: wsKeyDraft.value.trim()
+  });
+}
+
+async function onTestWebSearch() {
+  if (wsTesting.value) return;
+  commitWebSearchFields();
+  wsTestResult.value = null;
+  if (!lab.ai.network) {
+    wsTestResult.value = { ok: false, text: '测试未发起：请先开启「实验室 → 联网」总开关。' };
+    return;
+  }
+  if (!settings.webSearchEnabled) {
+    wsTestResult.value = { ok: false, text: '测试未发起：请先开启上方的「启用联网搜索」开关。' };
+    return;
+  }
+  wsTesting.value = true;
+  try {
+    const res = await testWebSearchConnection({
+      networkEnabled: lab.ai.network,
+      webSearchEnabled: settings.webSearchEnabled,
+      provider: settings.webSearchProvider,
+      endpoint: settings.webSearchEndpoint,
+      apiKey: settings.webSearchKey
+    });
+    if (res.ok) {
+      const preview = res.summary.length > 60 ? `${res.summary.slice(0, 60)}…` : res.summary;
+      wsTestResult.value = { ok: true, text: `连通成功：${preview}` };
+    } else {
+      wsTestResult.value = { ok: false, text: res.error || '连通失败，请检查接口地址与 API Key。' };
+    }
+  } catch (err) {
+    wsTestResult.value = { ok: false, text: `测试异常：${(err as Error)?.message ?? String(err)}` };
+  } finally {
+    wsTesting.value = false;
+  }
+}
+
 function openPromptDialog() {
   void playTapFeedback();
   promptDialog.value = true;
@@ -752,6 +1159,8 @@ function onPromptSaved(text: string) {
 onShow(() => {
   lab.init();
   cheerDraft.value = { ...settings.cheerCustom };
+  wsEndpointDraft.value = settings.webSearchEndpoint || '';
+  wsKeyDraft.value = settings.webSearchKey || '';
 });
 
 /** 三档主题：自动跟随系统 / 固定浅色 / 固定深色 */
@@ -1393,6 +1802,215 @@ html[data-theme="dark"] :deep(.uni-slider-thumb) { box-shadow: 0 0 0 6rpx rgba(2
 .setting-block:nth-child(6) .card { --fade-delay: 350ms; }
 .setting-block:nth-child(7) .card { --fade-delay: 420ms; }
 .setting-block:nth-child(8) .card { --fade-delay: 490ms; }
+.setting-block:nth-child(9) .card { --fade-delay: 540ms; }
+
+/* ── AI 私教与任务复杂度 ── */
+.aic-status-wrap { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 6rpx; }
+.aic-status-badge {
+  padding: 6rpx 16rpx;
+  border-radius: 999rpx;
+  background: var(--surface-soft);
+  border: 1rpx solid var(--line);
+  color: var(--accent-ink);
+  font-size: 20rpx;
+  font-weight: 740;
+  white-space: nowrap;
+}
+.aic-status-badge.is-custom {
+  border-color: rgba(235, 148, 56, .5);
+  background: rgba(235, 148, 56, .16);
+  color: #c26a12;
+}
+.aic-tool-summary { color: var(--text-secondary); font-size: 18rpx; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.aic-orb-row {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  margin-top: 22rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 18rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+}
+.aic-row-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }
+.aic-row-name { color: var(--text); font-size: 24rpx; font-weight: 700; line-height: 1.35; }
+.aic-row-sub { color: var(--text-secondary); font-size: 19rpx; line-height: 1.45; }
+.aic-preset-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10rpx; margin-top: 20rpx; }
+.aic-preset-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4rpx;
+  min-height: 82rpx;
+  margin: 0;
+  padding: 12rpx 8rpx;
+  border-radius: 18rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  line-height: 1.25;
+  transition: transform 120ms ease, opacity 160ms ease;
+}
+.aic-preset-chip::after { border: 0; }
+.aic-preset-chip:active { transform: scale(.96); }
+.aic-preset-chip.active {
+  border-color: var(--accent-ink);
+  background: var(--accent-gradient-soft);
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 3rpx var(--glow);
+}
+.aic-preset-label { font-size: 22rpx; font-weight: 740; white-space: nowrap; }
+.aic-preset-count { font-size: 17rpx; opacity: .82; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.aic-preset-subtitle { margin-top: 12rpx; color: var(--text-secondary); font-size: 20rpx; line-height: 1.5; padding: 0 4rpx; }
+.aic-zero-tip {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  margin-top: 14rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid rgba(67, 182, 141, .34);
+  background: rgba(67, 182, 141, .12);
+  color: #248462;
+  font-size: 20rpx;
+  font-weight: 680;
+  line-height: 1.4;
+}
+.aic-fold-btn {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  width: 100%;
+  margin: 18rpx 0 0;
+  padding: 16rpx 18rpx;
+  border-radius: 16rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text);
+  text-align: left;
+  line-height: 1.3;
+  transition: transform 120ms ease, opacity 160ms ease;
+}
+.aic-fold-btn::after { border: 0; }
+.aic-fold-btn:active { transform: scale(.99); opacity: .85; }
+.aic-fold-title { flex: 1; min-width: 0; font-size: 23rpx; font-weight: 700; }
+.aic-fold-meta { flex: 0 0 auto; color: var(--text-secondary); font-size: 20rpx; font-weight: 650; }
+.aic-fold-arrow { display: flex; color: var(--text-secondary); transform: rotate(-90deg); transition: transform 180ms ease; }
+.aic-fold-arrow.is-open { transform: rotate(90deg); }
+.aic-deep-panel,
+.aic-ws-panel {
+  margin-top: 12rpx;
+  padding: 18rpx;
+  border-radius: 18rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 18rpx;
+}
+.aic-group { display: flex; flex-direction: column; gap: 10rpx; }
+.aic-group + .aic-group { padding-top: 14rpx; border-top: 1rpx solid var(--line); }
+.aic-group-title { color: var(--accent-ink); font-size: 20rpx; font-weight: 760; letter-spacing: 1rpx; padding: 0 2rpx; }
+.aic-item { display: flex; align-items: center; gap: 14rpx; padding: 10rpx 2rpx; }
+.aic-item-head { padding: 12rpx 14rpx; border-radius: 14rpx; background: var(--surface); border: 1rpx solid var(--line); }
+.aic-tool-group { display: flex; flex-direction: column; gap: 8rpx; margin-top: 4rpx; }
+.aic-tool-sublist {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+  padding: 6rpx 10rpx 6rpx 18rpx;
+  border-left: 3rpx solid var(--line);
+  transition: opacity 180ms ease;
+}
+.aic-tool-sublist.is-group-off { opacity: .45; }
+.aic-tool-item { display: flex; align-items: center; gap: 12rpx; padding: 8rpx 0; }
+.aic-tool-name { color: var(--text); font-size: 22rpx; font-weight: 680; line-height: 1.3; }
+.aic-toggle-sm { width: 78rpx; height: 46rpx; margin-top: 0; }
+.aic-toggle-sm .toggle-knob { top: 4rpx; left: 4rpx; width: 38rpx; height: 38rpx; }
+.aic-toggle-sm.on .toggle-knob { transform: translateX(32rpx); }
+.aic-toggle-xs { width: 68rpx; height: 40rpx; margin-top: 0; }
+.aic-toggle-xs .toggle-knob { top: 4rpx; left: 4rpx; width: 32rpx; height: 32rpx; }
+.aic-toggle-xs.on .toggle-knob { transform: translateX(28rpx); }
+.aic-ws-fold { margin-top: 14rpx; }
+.aic-ws-warn {
+  padding: 12rpx 16rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid rgba(235, 148, 56, .42);
+  background: rgba(235, 148, 56, .14);
+  color: #b8620c;
+  font-size: 20rpx;
+  line-height: 1.45;
+}
+.aic-ws-field { display: flex; flex-direction: column; gap: 8rpx; }
+.aic-ws-label { color: var(--text); font-size: 21rpx; font-weight: 700; padding: 0 2rpx; }
+.aic-ws-providers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10rpx; }
+.aic-ws-chip {
+  height: 66rpx;
+  line-height: 66rpx;
+  margin: 0;
+  padding: 0 12rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 21rpx;
+  font-weight: 680;
+  transition: transform 120ms ease, opacity 160ms ease;
+}
+.aic-ws-chip::after { border: 0; }
+.aic-ws-chip:active { transform: scale(.97); }
+.aic-ws-chip.active {
+  border-color: var(--accent-ink);
+  background: var(--accent-gradient-soft);
+  color: var(--accent-ink);
+}
+.aic-ws-input {
+  width: 100%;
+  height: 76rpx;
+  padding: 0 18rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 22rpx;
+  box-sizing: border-box;
+}
+.aic-ws-actions { display: flex; gap: 12rpx; }
+.aic-ws-test-btn {
+  flex: 1;
+  height: 76rpx;
+  line-height: 76rpx;
+  margin: 0;
+  padding: 0 20rpx;
+  border-radius: 16rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), .4);
+  background: var(--surface);
+  color: var(--accent-ink);
+  font-size: 23rpx;
+  font-weight: 720;
+  transition: transform 120ms ease, opacity 160ms ease;
+}
+.aic-ws-test-btn::after { border: 0; }
+.aic-ws-test-btn:active { transform: scale(.98); }
+.aic-ws-test-btn[disabled] { opacity: .6; }
+.aic-ws-result {
+  padding: 12rpx 16rpx;
+  border-radius: 14rpx;
+  font-size: 20rpx;
+  line-height: 1.45;
+  word-break: break-word;
+}
+.aic-ws-result.is-ok {
+  border: 1rpx solid rgba(67, 182, 141, .38);
+  background: rgba(67, 182, 141, .14);
+  color: #248462;
+}
+.aic-ws-result.is-fail {
+  border: 1rpx solid rgba(217, 85, 109, .38);
+  background: rgba(217, 85, 109, .12);
+  color: #c84058;
+}
 /* 用多列而不是 grid：设置项高矮差很多（自定义背景那块特别高），
    grid 会被最高的一项牵着走，右列底下空一大片；多列会自己找平衡点 */
 html.is-wide .settings-grid { columns: 2; column-gap: 28rpx; }
@@ -1410,5 +2028,38 @@ html.photo-dark .bgm-mood-card .bgm-mood-pill.is-chill {
   border-color: rgba(110, 224, 182, .42);
   background: rgba(67, 182, 141, .22);
   color: #8ee8c6;
+}
+html[data-theme="dark"] .settings-page .aic-status-badge.is-custom,
+html.has-photo.photo-dark .settings-page .aic-status-badge.is-custom {
+  border-color: rgba(246, 178, 92, .48);
+  background: rgba(246, 178, 92, .20);
+  color: #ffc57c;
+}
+html[data-theme="dark"] .settings-page .aic-zero-tip,
+html.has-photo.photo-dark .settings-page .aic-zero-tip,
+html[data-theme="dark"] .settings-page .aic-ws-result.is-ok,
+html.has-photo.photo-dark .settings-page .aic-ws-result.is-ok {
+  border-color: rgba(110, 224, 182, .40);
+  background: rgba(67, 182, 141, .20);
+  color: #8ee8c6;
+}
+html[data-theme="dark"] .settings-page .aic-ws-warn,
+html.has-photo.photo-dark .settings-page .aic-ws-warn {
+  border-color: rgba(246, 178, 92, .45);
+  background: rgba(246, 178, 92, .18);
+  color: #ffc883;
+}
+html[data-theme="dark"] .settings-page .aic-ws-result.is-fail,
+html.has-photo.photo-dark .settings-page .aic-ws-result.is-fail {
+  border-color: rgba(242, 118, 138, .44);
+  background: rgba(217, 85, 109, .22);
+  color: #ff9eb0;
+}
+html.glass-off .settings-page .ai-complexity-card {
+  background: var(--surface-strong);
+  border-color: var(--line);
+}
+html.is-wide .settings-page .aic-ws-providers {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 </style>

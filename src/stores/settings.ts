@@ -40,6 +40,25 @@ import {
   type CheerStyle
 } from '@/utils/cheer';
 import type { BgmMood } from '@/utils/bgmMood';
+import {
+  applyAiComplexityPreset,
+  countActiveAiTools,
+  defaultAiFeatures,
+  detectAiComplexityPreset,
+  getActiveAiToolIds,
+  normalizeWebSearchProvider,
+  type AiComplexityPreset,
+  type AiFeatureFlags,
+  type AiToolId,
+  type WebSearchProvider
+} from '@/utils/aiComplexity';
+
+function cloneAiFeatures(features: AiFeatureFlags): AiFeatureFlags {
+  return {
+    ...features,
+    aiEnabledTools: { ...features.aiEnabledTools }
+  };
+}
 
 function systemTheme(): 'light' | 'dark' {
   // #ifdef H5
@@ -201,8 +220,30 @@ export const useSettingsStore = defineStore('settings', {
     /** 燃曲曲库（曲目 ID 列表） */
     bgmHypeIds: [] as string[],
     /** 实验性功能总开关：控制底部功能栏与设置里的实验选项是否出现 */
-    experimental: false
+    experimental: false,
+    /** AI 全局悬浮球开关 */
+    aiOrbEnabled: true,
+    /** AI 能力复杂度预设：lite / standard / pro / custom */
+    aiComplexityPreset: 'standard' as AiComplexityPreset,
+    /** AI 细粒度能力开关与可卸载工具箱 */
+    aiFeatures: defaultAiFeatures() as AiFeatureFlags,
+    /** 联网查设总开关 */
+    webSearchEnabled: false,
+    /** 联网查设服务商 */
+    webSearchProvider: 'tavily' as WebSearchProvider,
+    /** 自定义联网查设端点 */
+    webSearchEndpoint: '',
+    /** 联网查设 API Key（仅存本机） */
+    webSearchKey: ''
   }),
+  getters: {
+    activeAiToolIds(state): AiToolId[] {
+      return getActiveAiToolIds(state.aiFeatures);
+    },
+    activeAiToolCount(state): number {
+      return countActiveAiTools(state.aiFeatures);
+    }
+  },
   actions: {
     init() {
       initStorage();
@@ -228,6 +269,13 @@ export const useSettingsStore = defineStore('settings', {
       this.bgmChillIds = [...saved.bgmChillIds];
       this.bgmHypeIds = [...saved.bgmHypeIds];
       this.experimental = saved.experimental === true;
+      this.aiOrbEnabled = saved.aiOrbEnabled !== false;
+      this.aiComplexityPreset = saved.aiComplexityPreset;
+      this.aiFeatures = cloneAiFeatures(saved.aiFeatures);
+      this.webSearchEnabled = saved.webSearchEnabled === true;
+      this.webSearchProvider = saved.webSearchProvider;
+      this.webSearchEndpoint = saved.webSearchEndpoint;
+      this.webSearchKey = saved.webSearchKey;
       setHapticEnabled(this.haptic);
       setSoundEnabled(this.sound);
       setSoundChoice('correct', this.correctSound);
@@ -268,7 +316,14 @@ export const useSettingsStore = defineStore('settings', {
         bgmAutoSwitch: this.bgmAutoSwitch,
         bgmChillIds: [...this.bgmChillIds],
         bgmHypeIds: [...this.bgmHypeIds],
-        experimental: this.experimental
+        experimental: this.experimental,
+        aiOrbEnabled: this.aiOrbEnabled,
+        aiComplexityPreset: this.aiComplexityPreset,
+        aiFeatures: cloneAiFeatures(this.aiFeatures),
+        webSearchEnabled: this.webSearchEnabled,
+        webSearchProvider: this.webSearchProvider,
+        webSearchEndpoint: this.webSearchEndpoint,
+        webSearchKey: this.webSearchKey
       });
     },
     apply() {
@@ -610,6 +665,64 @@ export const useSettingsStore = defineStore('settings', {
       this.experimental = on === true;
       this.persist();
     },
+    setAiOrbEnabled(on: boolean) {
+      this.aiOrbEnabled = on === true;
+      this.persist();
+    },
+    setAiComplexityPreset(preset: 'lite' | 'standard' | 'pro') {
+      this.aiFeatures = applyAiComplexityPreset(preset);
+      this.aiComplexityPreset = detectAiComplexityPreset(this.aiFeatures);
+      this.persist();
+    },
+    setAiFeature<K extends keyof Omit<AiFeatureFlags, 'aiEnabledTools'>>(
+      key: K,
+      value: AiFeatureFlags[K]
+    ) {
+      this.aiFeatures = {
+        ...this.aiFeatures,
+        [key]: value,
+        aiEnabledTools: { ...this.aiFeatures.aiEnabledTools }
+      };
+      this.aiComplexityPreset = detectAiComplexityPreset(this.aiFeatures);
+      this.persist();
+    },
+    setAiToolEnabled(toolId: AiToolId, on: boolean) {
+      this.aiFeatures = {
+        ...this.aiFeatures,
+        aiEnabledTools: {
+          ...this.aiFeatures.aiEnabledTools,
+          [toolId]: on === true
+        }
+      };
+      this.aiComplexityPreset = detectAiComplexityPreset(this.aiFeatures);
+      this.persist();
+    },
+    setWebSearchConfig(
+      patch: Partial<{
+        webSearchEnabled: boolean;
+        webSearchProvider: WebSearchProvider;
+        webSearchEndpoint: string;
+        webSearchKey: string;
+      }>
+    ) {
+      if (patch.webSearchEnabled !== undefined) {
+        this.webSearchEnabled = patch.webSearchEnabled === true;
+      }
+      if (patch.webSearchProvider !== undefined) {
+        this.webSearchProvider = normalizeWebSearchProvider(patch.webSearchProvider);
+      }
+      if (patch.webSearchEndpoint !== undefined) {
+        this.webSearchEndpoint = typeof patch.webSearchEndpoint === 'string'
+          ? patch.webSearchEndpoint.trim()
+          : '';
+      }
+      if (patch.webSearchKey !== undefined) {
+        this.webSearchKey = typeof patch.webSearchKey === 'string'
+          ? patch.webSearchKey.trim()
+          : '';
+      }
+      this.persist();
+    },
     flipDirection() {
       this.setDirection(flipDirection(this.direction));
     },
@@ -636,6 +749,13 @@ export const useSettingsStore = defineStore('settings', {
       this.bgmChillIds = [...saved.bgmChillIds];
       this.bgmHypeIds = [...saved.bgmHypeIds];
       this.experimental = saved.experimental === true;
+      this.aiOrbEnabled = saved.aiOrbEnabled !== false;
+      this.aiComplexityPreset = saved.aiComplexityPreset;
+      this.aiFeatures = cloneAiFeatures(saved.aiFeatures);
+      this.webSearchEnabled = saved.webSearchEnabled === true;
+      this.webSearchProvider = saved.webSearchProvider;
+      this.webSearchEndpoint = saved.webSearchEndpoint;
+      this.webSearchKey = saved.webSearchKey;
       setHapticEnabled(this.haptic);
       setSoundEnabled(this.sound);
       setSoundChoice('correct', this.correctSound);

@@ -69,6 +69,20 @@
         "navigationBarTitleText": "考前保命急救包",
         "navigationStyle": "custom"
       }
+    },
+    {
+      "path": "pages/exam/exam",
+      "style": {
+        "navigationBarTitleText": "英语二真题工坊",
+        "navigationStyle": "custom"
+      }
+    },
+    {
+      "path": "pages/favorites/favorites",
+      "style": {
+        "navigationBarTitleText": "收藏夹与AI助记",
+        "navigationStyle": "custom"
+      }
     }
   ],
   "globalStyle": {

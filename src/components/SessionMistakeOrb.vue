@@ -238,6 +238,7 @@ function triggerBounce() {
 const DRAG_THRESHOLD_PX = 6;
 const SAFE_TOP_GAP_PX = 72;
 const SAFE_BOTTOM_GAP_PX = 92;
+const ORB_OFFSET_KEY = 'ky_v1_session_mistake_orb_offset_y';
 const TOUCH_OPTS: AddEventListenerOptions = { passive: false, capture: true };
 
 let boundEl: HTMLElement | null = null;
@@ -246,6 +247,23 @@ let startY = 0;
 let originOffsetY = 0;
 let moved = false;
 let ignoreClickUntil = 0;
+
+function readSavedOffsetY(): number {
+  try {
+    const saved = Number(uni.getStorageSync(ORB_OFFSET_KEY));
+    return Number.isFinite(saved) ? saved : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function persistOffsetY(val: number) {
+  try {
+    uni.setStorageSync(ORB_OFFSET_KEY, Math.round(val));
+  } catch {
+    // 忽略存储异常
+  }
+}
 
 function readInsetPx(varName: string): number {
   if (typeof window === 'undefined' || typeof document === 'undefined') return 0;
@@ -259,7 +277,7 @@ function clampOffset(nextOffset: number): number {
   const el = resolveOrbElement();
   const rect = el?.getBoundingClientRect();
   const orbHeight = rect?.height || 46;
-  const baseTop = rect ? rect.top - offsetY.value : window.innerHeight * 0.38;
+  const baseTop = rect ? rect.top - offsetY.value : window.innerHeight * 0.78;
   const safeTop = readInsetPx('--inset-top') + SAFE_TOP_GAP_PX;
   const safeBottom = readInsetPx('--inset-bottom') + SAFE_BOTTOM_GAP_PX;
   const minOffset = safeTop - baseTop;
@@ -314,6 +332,7 @@ function finishTouch(event: TouchEvent, cancelled: boolean) {
   activeTouchId = null;
   moved = false;
   isDragging.value = false;
+  if (wasDrag) persistOffsetY(offsetY.value);
   ignoreClickUntil = Date.now() + 500;
   if (!wasDrag && !cancelled) openPanel();
 }
@@ -368,7 +387,6 @@ watch(
         if (emittedOpen || isOpen.value || panelMounted.value) close();
         clearUnmountTimer();
         panelMounted.value = false;
-        offsetY.value = 0;
       }
       unbindTouch();
       return;
@@ -377,7 +395,7 @@ watch(
     if (prevLen === 0) {
       await nextTick();
       bindTouch();
-      offsetY.value = clampOffset(offsetY.value);
+      offsetY.value = clampOffset(readSavedOffsetY());
       triggerBounce();
       return;
     }
@@ -396,7 +414,7 @@ onMounted(async () => {
   if (props.items.length > 0) {
     await nextTick();
     bindTouch();
-    offsetY.value = clampOffset(offsetY.value);
+    offsetY.value = clampOffset(readSavedOffsetY());
   }
 });
 
@@ -424,7 +442,7 @@ defineExpose({ close });
 .mistake-orb-anchor {
   position: fixed;
   left: 16rpx;
-  top: 38%;
+  top: 78%;
   z-index: 58;
   width: 92rpx;
   height: 92rpx;

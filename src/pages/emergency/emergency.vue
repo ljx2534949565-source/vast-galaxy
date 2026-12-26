@@ -176,13 +176,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue';
-import { onLoad, onShow } from '@dcloudio/uni-app';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
 import WordAiHelperModal from '@/components/WordAiHelperModal.vue';
 import { useTTS } from '@/composables/useTTS';
 import { getRareMeaning } from '@/data/rareMeanings';
 import words from '@/data/wordsData';
+import { useAiContextStore } from '@/stores/aiContext';
 import { useProgressStore } from '@/stores/progress';
 import {
   buildEmergencyKit,
@@ -196,6 +197,7 @@ import type { WordItem } from '@/utils/quiz';
 import { getStubbornBadge } from '@/utils/wrongStats';
 
 const store = useProgressStore();
+const aiContext = useAiContextStore();
 const { speak, stop } = useTTS();
 
 if (!store.loaded) store.init();
@@ -213,12 +215,22 @@ onLoad((query) => {
   }
 });
 
+onMounted(() => {
+  syncAiContext();
+});
+
 onShow(() => {
   store.reload();
+  syncAiContext();
+});
+
+onUnload(() => {
+  aiContext.clearContext('other');
 });
 
 onBeforeUnmount(() => {
   stop();
+  aiContext.clearContext('other');
 });
 
 const kit = computed<{
@@ -244,6 +256,21 @@ const kit = computed<{
     confusables: store.confusables,
     limit: limit.value
   })
+);
+
+function syncAiContext() {
+  const b = kit.value.breakdown;
+  aiContext.setContext({
+    page: 'other',
+    label: '考前保命急救包',
+    word: null,
+    extraHint: `当前档位 ${limit.value} 词，已筛出 ${kit.value.items.length} 词（宿敌/高频错词 ${b.nemesisCount}、逾期易忘 ${b.overdueCount}、熟词僻义 ${b.rareCount}、易混双胞胎 ${b.confusableCount}${kit.value.coldStart ? '，冷启动模式' : ''}）。`
+  });
+}
+
+watch(
+  [limit, () => kit.value.items.length, () => kit.value.breakdown.nemesisCount],
+  syncAiContext
 );
 
 function selectLimit(next: EmergencyLimit) {

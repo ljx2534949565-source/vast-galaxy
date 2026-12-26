@@ -13,6 +13,10 @@
         </view>
       </view>
 
+      <view class="home-search">
+        <GlobalWordSearch compact placeholder="全局查 2192 词 · 收藏 / 已会 / AI 助记…" />
+      </view>
+
       <view class="hero glass-card fade-up home-hero">
         <view class="eyebrow">YOUR QUIET MOMENT</view>
         <view class="hero-title">{{ tagline }}</view>
@@ -46,10 +50,23 @@
         </button>
       </view>
       <view class="entry-list">
-        <button v-for="entry in entries" :key="entry.key" class="entry glass-card fade-up" @click="openEntry(entry.key)">
+        <button
+          v-for="entry in entries"
+          :key="entry.key"
+          class="entry glass-card fade-up"
+          :class="entry.key === 'new' && nextLessonTemp ? `is-temp-${nextLessonTemp.level}` : ''"
+          @click="openEntry(entry.key)"
+        >
           <view class="entry-icon" :class="entry.key"><AppIcon :name="entry.icon" :size="26" /></view>
           <view class="entry-copy">
-            <view class="entry-title">{{ entry.title }}</view>
+            <view class="entry-title-row">
+              <text class="entry-title">{{ entry.title }}</text>
+              <text
+                v-if="entry.key === 'new' && nextLessonTemp && (nextLessonTemp.level === 'burning' || nextLessonTemp.level === 'frozen')"
+                class="entry-temp-pill"
+                :class="`is-${nextLessonTemp.level}`"
+              >{{ nextLessonTemp.shortText }}</text>
+            </view>
             <view class="entry-description">{{ entry.description }}</view>
           </view>
           <view v-if="entry.badge !== undefined" class="entry-badge">{{ entry.badge }}</view>
@@ -99,6 +116,40 @@
           </view>
           <text class="entry-arrow emergency-entry-arrow">›</text>
         </button>
+        <button class="exam-entry glass-card fade-up" aria-label="打开英语二真题工坊（AI 阅读）" @click="openExam">
+          <view class="exam-entry-icon">
+            <AppIcon name="book" :size="24" />
+          </view>
+          <view class="exam-entry-copy">
+            <view class="exam-entry-head">
+              <text class="exam-entry-title">英语二真题工坊（AI 阅读）</text>
+              <text class="exam-entry-tag">真题</text>
+            </view>
+            <view class="exam-entry-desc">已刷 {{ exam.totalSubmittedCount }} 篇 · 阅读错题 {{ exam.wrongQuestions.length }} 道 · 点词定位与错词埋入</view>
+          </view>
+          <view v-if="exam.wrongQuestions.length > 0" class="exam-entry-badge">{{ exam.wrongQuestions.length }}</view>
+          <text class="entry-arrow exam-entry-arrow">›</text>
+        </button>
+        <button
+          class="favorites-entry glass-card fade-up"
+          :aria-label="`打开收藏夹与 AI 助记本，${favoriteCount} 词收藏，${aiNoteCount} 条助记`"
+          @click="openFavorites"
+        >
+          <view class="favorites-entry-icon" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+            </svg>
+          </view>
+          <view class="favorites-entry-copy">
+            <view class="favorites-entry-head">
+              <text class="favorites-entry-title">收藏夹 &amp; AI 助记</text>
+              <text class="favorites-entry-tag">助记本</text>
+            </view>
+            <view class="favorites-entry-desc">⭐ {{ favoriteCount }} 词收藏 · ✨ {{ aiNoteCount }} 条助记</view>
+          </view>
+          <view v-if="favoriteCount + aiNoteCount > 0" class="favorites-entry-badge">{{ favoriteCount + aiNoteCount }}</view>
+          <text class="entry-arrow favorites-entry-arrow">›</text>
+        </button>
       </view>
       </view>
 
@@ -133,6 +184,42 @@
           </view>
         </view>
 
+        <view v-if="frozenLessonCount > 0 || burningLessonCount > 0" class="temp-summary-row">
+          <button
+            v-if="frozenLessonCount > 0"
+            class="temp-summary-pill is-frozen"
+            :aria-label="`有 ${frozenLessonCount} 课已冰封待解冻，点击立即解冻最冷课程`"
+            @click="openScope(topFrozenLesson!.def.key)"
+          >
+            <text>🧊 {{ frozenLessonCount }} 课已结冰待解冻</text>
+            <text class="temp-summary-cta">去解冻 ›</text>
+          </button>
+          <view v-if="burningLessonCount > 0" class="temp-summary-pill is-burning">
+            <text>🔥 {{ burningLessonCount }} 课炽热</text>
+          </view>
+        </view>
+
+        <button
+          v-if="continueLessonCard"
+          class="continue-temp-card"
+          :class="`is-temp-${continueLessonCard.temp.level}`"
+          :aria-label="`继续学习 ${continueLessonCard.title}，${continueLessonCard.subtitle}`"
+          @click="openScope(continueLessonCard.key)"
+        >
+          <view class="continue-temp-copy">
+            <view class="continue-temp-head">
+              <text class="continue-temp-kicker">{{ continueLessonCard.kicker }}</text>
+              <text
+                class="continue-temp-badge"
+                :class="`is-${continueLessonCard.temp.level}`"
+              >{{ continueLessonCard.badgeText }}</text>
+            </view>
+            <view class="continue-temp-title">{{ continueLessonCard.title }}</view>
+            <view class="continue-temp-sub">{{ continueLessonCard.subtitle }}</view>
+          </view>
+          <text class="continue-temp-arrow">›</text>
+        </button>
+
         <view class="mode-switch">
           <button
             v-for="item in SCOPE_MODES"
@@ -145,14 +232,29 @@
 
         <view class="board-grid" :class="`grid-${mode}`">
           <button
-            v-for="cell in board"
+            v-for="cell in boardCells"
             :key="cell.key"
             class="board-cell"
-            :class="{ 'is-done': cell.done, 'is-inherited': cell.inherited, 'is-recommend': cell.recommend, 'is-active': !cell.done && !cell.inherited && !cell.recommend && cell.left < cell.total }"
+            :class="{
+              'is-done': cell.done,
+              'is-inherited': cell.inherited,
+              'is-recommend': cell.recommend,
+              'is-active': !cell.done && !cell.inherited && !cell.recommend && cell.left < cell.total,
+              'is-temp-burning': cell.temp?.level === 'burning',
+              'is-temp-frozen': cell.temp?.level === 'frozen'
+            }"
+            :aria-label="cellAriaLabel(cell)"
             @click="openScope(cell.key)"
           >
+            <text
+              v-if="cell.temp?.level === 'burning' || cell.temp?.level === 'frozen'"
+              class="temp-badge"
+              :class="`is-${cell.temp.level}`"
+              aria-hidden="true"
+            >{{ cell.temp.icon }}</text>
             <text class="cell-no">{{ cell.label }}</text>
             <text v-if="cell.best" class="cell-meta">{{ formatBest(cell.best) }}s</text>
+            <text v-else-if="cell.temp?.level === 'frozen'" class="cell-meta is-frozen-meta">{{ frozenCellText(cell.temp) }}</text>
             <text v-else-if="mode === 'astra'" class="cell-meta">{{ cell.total }} 词</text>
             <!-- 学完但没留下成绩（比如重置过用时）时别再显示 73/73，那看着像没学 -->
             <text v-else-if="cell.done" class="cell-meta">完成</text>
@@ -211,14 +313,17 @@
 import { computed, onMounted, ref } from 'vue';
 import { onShow } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
+import GlobalWordSearch from '@/components/GlobalWordSearch.vue';
 import StudyHeatmap from '@/components/StudyHeatmap.vue';
 import DailyReportModal from '@/components/DailyReportModal.vue';
 import CheerBanner from '@/components/CheerBanner.vue';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
 import { useLabStore } from '@/stores/lab';
+import { useExamStore } from '@/stores/exam';
 import { downloadBackup, importBackup } from '@/utils/storage';
-import { ASTRA_ROUND, CHUNK_SIZE, EPIC_UNITS, SCOPE_MODES, bestOf, doneCount, scopesOf, type ScopeMode } from '@/utils/scopes';
+import { ASTRA_ROUND, CHUNK_SIZE, EPIC_UNITS, SCOPE_MODES, bestOf, doneCount, scopeKey, scopesOf, type ScopeCell, type ScopeMode } from '@/utils/scopes';
+import { computeLessonTemperature, computeUnitTemperature, type MemoryTempInfo } from '@/utils/memoryTemp';
 import { buildDailyReport, computeStreak } from '@/utils/heatmap';
 import { buildStarMap } from '@/utils/starMap';
 import { getWordById } from '@/utils/wordLookup';
@@ -229,6 +334,7 @@ import { APP_VERSION } from '@/config/app';
 const store = useProgressStore();
 const settings = useSettingsStore();
 const lab = useLabStore();
+const exam = useExamStore();
 lab.init();
 const version = APP_VERSION;
 const showBackup = ref(false);
@@ -256,7 +362,106 @@ function pickMode(next: ScopeMode) {
     // 存不了就只在本次生效，不影响主流程
   }
 }
+const tempTick = ref(Date.now());
 const board = computed(() => store.boardOf(mode.value));
+const lessonTempMap = computed<Record<string, MemoryTempInfo>>(() => {
+  const now = tempTick.value;
+  const map: Record<string, MemoryTempInfo> = {};
+  for (const def of scopesOf('lesson')) {
+    map[def.key] = computeLessonTemperature(def.words, store.progress, {
+      lessonTimeAt: store.scopeTimes[def.key]?.at,
+      wrongCounts: store.wrongCounts,
+      now
+    });
+  }
+  return map;
+});
+const unitTempMap = computed<Record<string, MemoryTempInfo>>(() => {
+  const now = tempTick.value;
+  const map: Record<string, MemoryTempInfo> = {};
+  for (const def of scopesOf('unit')) {
+    map[def.key] = computeUnitTemperature(def.words, store.progress, {
+      lessonTimeAt: store.scopeTimes[def.key]?.at,
+      wrongCounts: store.wrongCounts,
+      now
+    });
+  }
+  return map;
+});
+function cellTempOf(key: string): MemoryTempInfo | null {
+  if (mode.value === 'lesson') return lessonTempMap.value[key] || null;
+  if (mode.value === 'unit') return unitTempMap.value[key] || null;
+  return null;
+}
+const boardCells = computed<Array<ScopeCell & { temp: MemoryTempInfo | null }>>(() =>
+  board.value.map((cell) => ({ ...cell, temp: cellTempOf(cell.key) }))
+);
+const frozenLessonList = computed(() =>
+  scopesOf('lesson')
+    .map((def) => ({ def, temp: lessonTempMap.value[def.key] }))
+    .filter((item): item is { def: ReturnType<typeof scopesOf>[number]; temp: MemoryTempInfo } => !!item.temp && item.temp.level === 'frozen')
+    .sort((a, b) => (b.temp.daysSince ?? 0) - (a.temp.daysSince ?? 0))
+);
+const frozenLessonCount = computed(() => frozenLessonList.value.length);
+const topFrozenLesson = computed(() => frozenLessonList.value[0] || null);
+const burningLessonCount = computed(() =>
+  Object.values(lessonTempMap.value).filter((t) => t.level === 'burning').length
+);
+const nextLessonTemp = computed<MemoryTempInfo | null>(() => {
+  const key = scopeKey('lesson', store.nextLessonPoint.lesson);
+  return lessonTempMap.value[key] || null;
+});
+const continueLessonCard = computed(() => {
+  const frozen = topFrozenLesson.value;
+  const nextPt = store.nextLessonPoint;
+  const nextKey = scopeKey('lesson', nextPt.lesson);
+  const nextTemp = lessonTempMap.value[nextKey] || null;
+
+  if (frozen && (!nextTemp || nextTemp.level !== 'burning')) {
+    const days = frozen.temp.daysSince ?? 14;
+    return {
+      key: frozen.def.key,
+      kicker: '待解冻课程',
+      title: `继续学习 · ${frozen.def.name}`,
+      subtitle: days > 0 ? `🧊 冰封 ${days} 天 · 立即解冻唤醒记忆` : '🧊 急需解冻 · 立即回顾巩固',
+      badgeText: days > 0 ? `🧊 冰封 ${days} 天` : '🧊 待解冻',
+      temp: frozen.temp
+    };
+  }
+  if (nextTemp && (nextTemp.level === 'burning' || nextTemp.level === 'frozen' || nextTemp.level === 'warm' || nextTemp.level === 'cool')) {
+    const unitLabel = `Unit ${nextPt.unit} · Lesson ${nextPt.lesson}`;
+    const subtitle = nextTemp.level === 'frozen'
+      ? `🧊 冰封 ${nextTemp.daysSince ?? 14} 天 · 立即解冻`
+      : nextTemp.level === 'burning'
+        ? `${nextTemp.shortText} · 趁热巩固效果翻倍`
+        : `${nextTemp.shortText} · 接续今日进度`;
+    return {
+      key: nextKey,
+      kicker: '继续学习',
+      title: unitLabel,
+      subtitle,
+      badgeText: nextTemp.shortText,
+      temp: nextTemp
+    };
+  }
+  return null;
+});
+const favoriteCount = computed(() => store.favoriteWordIds.length);
+const aiNoteCount = computed(() => store.allAiNoteWordIds.length);
+function frozenCellText(temp: MemoryTempInfo): string {
+  return temp.daysSince && temp.daysSince > 0 ? `冰封${temp.daysSince}天` : '待解冻';
+}
+function cellAriaLabel(cell: ScopeCell & { temp: MemoryTempInfo | null }): string {
+  const base = `${cell.label}`;
+  if (cell.temp?.level === 'frozen') {
+    const days = cell.temp.daysSince && cell.temp.daysSince > 0 ? `冰封 ${cell.temp.daysSince} 天` : '急需解冻';
+    return `${base}，${days}，点击立即解冻`;
+  }
+  if (cell.temp?.level === 'burning') {
+    return `${base}，${cell.temp.shortText}`;
+  }
+  return base;
+}
 const hasRanks = computed(() => board.value.some((cell) => !!cell.rank));
 const noun = computed(() => SCOPE_MODES.find((item) => item.key === mode.value)?.label ?? 'Lesson');
 /**
@@ -388,14 +593,18 @@ function maybeShowStreakCheer() {
 
 onMounted(() => {
   todayKey.value = dayKey(new Date());
+  tempTick.value = Date.now();
   if (!store.loaded) store.init();
+  exam.init();
   maybeShowStreakCheer();
 });
 
 onShow(() => {
   todayKey.value = dayKey(new Date());
+  tempTick.value = Date.now();
   if (!store.loaded) store.init();
   else store.reload();
+  exam.init();
   maybeShowStreakCheer();
 });
 
@@ -406,13 +615,23 @@ const statCards = computed(() => [
   { label: '待复习', value: Number(store.dueCount) || 0, color: '#5b9fd6' },
   { label: '错题本', value: Number(store.mistakes.length) || 0, color: '#dc7187' }
 ]);
-const entries = computed(() => [
-  { key: 'review', title: '今日复习', description: '按记忆曲线，巩固到期词汇', icon: 'review', badge: store.dueCount },
-  { key: 'new', title: '学新词', description: store.finishedLessons >= 40 ? '40 Lessons 已全部学完' : `Lesson ${store.finishedLessons}/40 · 下一课 U${store.nextLessonPoint.unit} L${store.nextLessonPoint.lesson}`, icon: 'book' },
-  { key: 'words', title: '看单词', description: '逐词过一遍词义和发音，先看懂再去做题', icon: 'list' },
-  { key: 'mistakes', title: '错题本', description: '集中攻克失误 · 悬赏通缉顽固宿敌', icon: 'target', badge: store.mistakes.length },
-  { key: 'quiz', title: '快速测验', description: '10 / 20 / 30 题自由挑战', icon: 'quiz' }
-]);
+const entries = computed(() => {
+  const nextTemp = nextLessonTemp.value;
+  let newDesc = store.finishedLessons >= 40
+    ? '40 Lessons 已全部学完'
+    : `Lesson ${store.finishedLessons}/40 · 下一课 U${store.nextLessonPoint.unit} L${store.nextLessonPoint.lesson}`;
+  if (nextTemp?.level === 'frozen') {
+    const days = nextTemp.daysSince && nextTemp.daysSince > 0 ? `冰封 ${nextTemp.daysSince} 天` : '急需解冻';
+    newDesc += ` · 🧊 ${days} · 立即解冻`;
+  }
+  return [
+    { key: 'review', title: '今日复习', description: '按记忆曲线，巩固到期词汇', icon: 'review', badge: store.dueCount },
+    { key: 'new', title: '学新词', description: newDesc, icon: 'book' },
+    { key: 'words', title: '看单词', description: '逐词过一遍词义和发音，先看懂再去做题', icon: 'list' },
+    { key: 'mistakes', title: '错题本', description: '集中攻克失误 · 悬赏通缉顽固宿敌', icon: 'target', badge: store.mistakes.length },
+    { key: 'quiz', title: '快速测验', description: '10 / 20 / 30 题自由挑战', icon: 'quiz' }
+  ];
+});
 
 function openReport() {
   void playTapFeedback();
@@ -429,6 +648,14 @@ function openStarMap() {
 function openEmergency() {
   void playTapFeedback();
   uni.navigateTo({ url: '/pages/emergency/emergency' });
+}
+function openExam() {
+  void playTapFeedback();
+  uni.navigateTo({ url: '/pages/exam/exam' });
+}
+function openFavorites() {
+  void playTapFeedback();
+  uni.navigateTo({ url: '/pages/favorites/favorites' });
 }
 function openSettings() {
   uni.navigateTo({ url: '/pages/settings/settings' });
@@ -488,6 +715,7 @@ function confirmImport() {
   color: var(--text-secondary);
 }
 .page-content .top-bar .icon-button::before { display: none; }
+.home-search { position: relative; z-index: 40; margin-top: 16rpx; }
 .hero { padding: 36rpx; margin-top: 16rpx; }
 .eyebrow { color: var(--accent-ink); font-size: 18rpx; font-weight: 800; letter-spacing: 4rpx; }
 .hero-title { margin-top: 20rpx; font-size: 48rpx; line-height: 1.35; font-weight: 750; letter-spacing: .5rpx; text-wrap: balance; }
@@ -534,7 +762,38 @@ function confirmImport() {
 .entry-icon.review { background: linear-gradient(145deg, var(--accent-3), var(--accent-2)); }
 .entry-icon.mistakes { background: linear-gradient(145deg, var(--accent-2), var(--accent)); }
 .entry-copy { flex: 1; min-width: 0; margin-left: 22rpx; }
+.entry-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10rpx; }
 .entry-title { font-size: 30rpx; font-weight: 720; }
+.entry-temp-pill {
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid transparent;
+  font-size: 18rpx;
+  font-weight: 720;
+  line-height: 1.3;
+}
+.entry-temp-pill.is-burning {
+  color: #c2410c;
+  background: rgba(249, 115, 22, 0.14);
+  border-color: rgba(249, 115, 22, 0.36);
+}
+.entry-temp-pill.is-frozen {
+  color: #1d4ed8;
+  background: rgba(96, 165, 250, 0.16);
+  border-color: rgba(96, 165, 250, 0.42);
+}
+.entry.is-temp-burning {
+  border-color: rgba(249, 115, 22, 0.40);
+  background:
+    radial-gradient(96% 120% at 0% 0%, rgba(251, 146, 60, 0.16), transparent 58%),
+    linear-gradient(135deg, rgba(244, 63, 94, 0.06), var(--surface) 64%);
+}
+.entry.is-temp-frozen {
+  border-color: rgba(96, 165, 250, 0.44);
+  background:
+    radial-gradient(100% 100% at 50% 0%, rgba(186, 230, 253, 0.28), transparent 60%),
+    linear-gradient(155deg, rgba(96, 165, 250, 0.10), var(--surface) 64%);
+}
 .entry-description { margin-top: 8rpx; color: var(--text-secondary); font-size: 22rpx; }
 .entry-badge { min-width: 43rpx; height: 43rpx; line-height: 43rpx; padding: 0 10rpx; border-radius: 22rpx; background: var(--surface-strong); color: var(--accent-ink); text-align: center; font-size: 22rpx; font-weight: 750; }
 .entry-arrow { margin-left: 16rpx; color: var(--text-secondary); font-size: 43rpx; }
@@ -635,6 +894,105 @@ function confirmImport() {
 .best-value { font-size: 42rpx; font-weight: 750; color: var(--bd-best); font-variant-numeric: tabular-nums; line-height: 1; }
 .best-unit { color: var(--bd-copy); font-size: 18rpx; }
 .best-label { color: var(--bd-copy); font-size: 17rpx; white-space: nowrap; }
+.temp-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10rpx;
+  margin-top: 18rpx;
+}
+.temp-summary-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10rpx;
+  margin: 0;
+  padding: 7rpx 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid transparent;
+  font-size: 20rpx;
+  font-weight: 700;
+  line-height: 1.3;
+  transition: transform 120ms ease;
+}
+.temp-summary-pill::after { border: 0; }
+button.temp-summary-pill:active { transform: scale(.96); }
+.temp-summary-pill.is-frozen {
+  color: #1d4ed8;
+  background: linear-gradient(135deg, rgba(186, 230, 253, 0.42), rgba(96, 165, 250, 0.18));
+  border-color: rgba(56, 189, 248, 0.46);
+}
+.temp-summary-pill.is-burning {
+  color: #c2410c;
+  background: linear-gradient(135deg, rgba(254, 215, 170, 0.42), rgba(249, 115, 22, 0.16));
+  border-color: rgba(249, 115, 22, 0.42);
+}
+.temp-summary-cta { font-weight: 780; opacity: .92; }
+
+.continue-temp-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14rpx;
+  margin: 16rpx 0 0;
+  padding: 18rpx 22rpx;
+  border-radius: 22rpx;
+  border: 1rpx solid var(--bd-live-border);
+  background: var(--bd-live-bg);
+  text-align: left;
+  transition: transform 120ms ease;
+}
+.continue-temp-card::after { border: 0; }
+.continue-temp-card:active { transform: scale(.985); }
+.continue-temp-card.is-temp-burning {
+  border-color: rgba(249, 115, 22, 0.56);
+  background:
+    radial-gradient(96% 120% at 0% 0%, rgba(251, 146, 60, 0.24), transparent 58%),
+    linear-gradient(135deg, rgba(244, 63, 94, 0.12), rgba(255, 247, 237, 0.52) 68%);
+  box-shadow: inset 0 1rpx 0 rgba(255, 237, 213, 0.72), 0 8rpx 22rpx -14rpx rgba(249, 115, 22, 0.52);
+}
+.continue-temp-card.is-temp-frozen {
+  border-color: rgba(56, 189, 248, 0.58);
+  background:
+    radial-gradient(110% 110% at 50% 0%, rgba(186, 230, 253, 0.44), transparent 62%),
+    linear-gradient(155deg, rgba(125, 211, 252, 0.22), rgba(59, 130, 246, 0.12));
+  box-shadow: inset 0 1rpx 0 rgba(240, 249, 255, 0.85), 0 8rpx 22rpx -14rpx rgba(56, 189, 248, 0.48);
+}
+.continue-temp-copy { flex: 1; min-width: 0; }
+.continue-temp-head { display: flex; align-items: center; gap: 10rpx; flex-wrap: wrap; }
+.continue-temp-kicker { color: var(--bd-copy); font-size: 18rpx; font-weight: 760; letter-spacing: 1rpx; }
+.continue-temp-badge {
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid transparent;
+  font-size: 18rpx;
+  font-weight: 720;
+  line-height: 1.3;
+}
+.continue-temp-badge.is-burning {
+  color: #c2410c;
+  background: rgba(249, 115, 22, 0.16);
+  border-color: rgba(249, 115, 22, 0.36);
+}
+.continue-temp-badge.is-frozen {
+  color: #1d4ed8;
+  background: rgba(96, 165, 250, 0.18);
+  border-color: rgba(96, 165, 250, 0.42);
+}
+.continue-temp-badge.is-warm {
+  color: #a16207;
+  background: rgba(234, 179, 8, 0.14);
+  border-color: rgba(234, 179, 8, 0.34);
+}
+.continue-temp-badge.is-cool {
+  color: #0369a1;
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.34);
+}
+.continue-temp-title { margin-top: 6rpx; color: var(--bd-title); font-size: 26rpx; font-weight: 750; line-height: 1.3; }
+.continue-temp-sub { margin-top: 4rpx; color: var(--bd-copy); font-size: 20rpx; line-height: 1.4; }
+.continue-temp-arrow { flex: 0 0 auto; color: var(--bd-title); font-size: 38rpx; opacity: .72; }
+
 .mode-switch { display: flex; gap: 8rpx; margin-top: 22rpx; padding: 6rpx; border-radius: 18rpx; background: var(--bd-chip-bg); }
 .mode-chip { flex: 1; min-width: 0; height: 56rpx; line-height: 56rpx; margin: 0; padding: 0; border: none; border-radius: 13rpx; background: transparent; color: var(--bd-chip-fg); font-size: 21rpx; font-weight: 650; }
 .mode-chip::after { border: none; }
@@ -658,10 +1016,12 @@ function confirmImport() {
 .cell-no { font-size: 24rpx; font-weight: 700; line-height: 1.15; }
 /* 称号圆点：12rpx 太小看不见、太大抢格子，配一圈浅描边更像"徽章" */
 .rank-dot { position: absolute; top: 9rpx; right: 9rpx; width: 13rpx; height: 13rpx; border-radius: 50%; box-shadow: 0 0 0 2rpx rgba(255, 255, 255, .55), 0 2rpx 6rpx rgba(10, 16, 30, .28); }
+.temp-badge { position: absolute; top: 5rpx; left: 7rpx; font-size: 16rpx; line-height: 1; pointer-events: none; }
 .grid-astra .rank-dot { top: 14rpx; right: 16rpx; width: 15rpx; height: 15rpx; }
 .rank-legend { display: flex; align-items: flex-start; gap: 10rpx; margin-top: 16rpx; color: var(--bd-copy); font-size: 18rpx; line-height: 1.5; }
 .rank-legend-dot { flex: 0 0 auto; width: 12rpx; height: 12rpx; margin-top: 5rpx; border-radius: 50%; background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 0 0 2rpx rgba(255, 255, 255, .5); }
 .cell-meta { margin-top: 3rpx; font-size: 17rpx; font-variant-numeric: tabular-nums; opacity: .82; }
+.cell-meta.is-frozen-meta { font-weight: 700; opacity: .96; }
 .board-cell.is-active { border-color: var(--bd-live-border); background: var(--bd-live-bg); color: var(--bd-live-fg); }
 .board-cell.is-done { border-color: var(--bd-done-border); background: var(--bd-done-bg); color: var(--bd-done-fg); }
 .board-cell.is-done .cell-meta { opacity: 1; font-weight: 650; }
@@ -672,6 +1032,23 @@ function confirmImport() {
 /* 推荐学习：词已学过、但这块还没按整块走过。虚线边框和「完成」的实线绿区分开 */
 .board-cell.is-recommend { border-color: var(--bd-live-border); border-style: dashed; background: var(--bd-live-bg); color: var(--bd-live-fg); }
 .board-cell.is-recommend .cell-meta { opacity: 1; font-weight: 700; }
+/* ── 记忆温度纯静态冰火视觉（零 blur 动效） ── */
+.board-cell.is-temp-burning {
+  border-color: rgba(249, 115, 22, 0.62);
+  background:
+    radial-gradient(100% 90% at 15% 0%, rgba(251, 146, 60, 0.28), transparent 62%),
+    linear-gradient(155deg, rgba(249, 115, 22, 0.16), rgba(244, 63, 94, 0.10));
+  box-shadow: inset 0 1rpx 0 rgba(255, 237, 213, 0.72), 0 4rpx 14rpx -6rpx rgba(249, 115, 22, 0.42);
+  color: #c2410c;
+}
+.board-cell.is-temp-frozen {
+  border-color: rgba(56, 189, 248, 0.68);
+  background:
+    radial-gradient(115% 88% at 50% 0%, rgba(186, 230, 253, 0.46), transparent 62%),
+    linear-gradient(165deg, rgba(125, 211, 252, 0.24), rgba(59, 130, 246, 0.12));
+  box-shadow: inset 0 1rpx 0 rgba(240, 249, 255, 0.85), 0 4rpx 14rpx -6rpx rgba(56, 189, 248, 0.40);
+  color: #1d4ed8;
+}
 
 /* ── Lesson：默认一档，只铺一层极淡的冷紫，点回来时有落定感 ── */
 .theme-lesson {
@@ -922,7 +1299,9 @@ html.is-tablet.is-landscape .board-copy { display: none; }
   margin-top: 16rpx;
 }
 .words-panel .starmap-entry,
-.words-panel .emergency-entry {
+.words-panel .emergency-entry,
+.words-panel .exam-entry,
+.words-panel .favorites-entry {
   box-sizing: border-box;
   width: 100%;
   min-height: 118rpx;
@@ -934,9 +1313,13 @@ html.is-tablet.is-landscape .board-copy { display: none; }
   transition: transform 120ms ease;
 }
 .words-panel .starmap-entry::after,
-.words-panel .emergency-entry::after { border: 0; }
+.words-panel .emergency-entry::after,
+.words-panel .exam-entry::after,
+.words-panel .favorites-entry::after { border: 0; }
 .words-panel .starmap-entry:active,
-.words-panel .emergency-entry:active { transform: scale(.98); }
+.words-panel .emergency-entry:active,
+.words-panel .exam-entry:active,
+.words-panel .favorites-entry:active { transform: scale(.98); }
 .words-panel .starmap-entry {
   --fade-delay: 420ms;
   border-color: rgba(126, 168, 255, .36);
@@ -952,8 +1335,26 @@ html.is-tablet.is-landscape .board-copy { display: none; }
     radial-gradient(110% 140% at 0% 0%, rgba(240, 118, 92, .18), transparent 58%),
     linear-gradient(135deg, rgba(245, 164, 78, .12), var(--surface) 66%);
 }
+.words-panel .exam-entry {
+  --fade-delay: 450ms;
+  border-color: rgba(67, 182, 141, .34);
+  background:
+    radial-gradient(110% 140% at 0% 0%, rgba(67, 182, 141, .18), transparent 58%),
+    radial-gradient(90% 120% at 100% 100%, rgba(var(--accent-rgb), .12), transparent 62%),
+    linear-gradient(135deg, rgba(67, 182, 141, .08), var(--surface) 66%);
+}
+.words-panel .favorites-entry {
+  --fade-delay: 465ms;
+  border-color: rgba(245, 158, 11, .36);
+  background:
+    radial-gradient(110% 140% at 0% 0%, rgba(245, 158, 11, .18), transparent 58%),
+    radial-gradient(90% 120% at 100% 100%, rgba(168, 85, 247, .12), transparent 62%),
+    linear-gradient(135deg, rgba(251, 191, 36, .08), var(--surface) 66%);
+}
 .words-panel .starmap-entry-icon,
-.words-panel .emergency-entry-icon {
+.words-panel .emergency-entry-icon,
+.words-panel .exam-entry-icon,
+.words-panel .favorites-entry-icon {
   width: 72rpx;
   height: 72rpx;
   display: flex;
@@ -971,21 +1372,35 @@ html.is-tablet.is-landscape .board-copy { display: none; }
   background: linear-gradient(145deg, #F06272, #EA9248);
   box-shadow: 6rpx 8rpx 18rpx rgba(236, 108, 104, .30);
 }
+.words-panel .exam-entry-icon {
+  background: linear-gradient(145deg, #2FA37C, #4C9FD6);
+  box-shadow: 6rpx 8rpx 18rpx rgba(47, 163, 124, .30);
+}
+.words-panel .favorites-entry-icon {
+  background: linear-gradient(145deg, #F59E0B, #A855F7);
+  box-shadow: 6rpx 8rpx 18rpx rgba(245, 158, 11, .30);
+}
 .words-panel .starmap-entry-copy,
-.words-panel .emergency-entry-copy {
+.words-panel .emergency-entry-copy,
+.words-panel .exam-entry-copy,
+.words-panel .favorites-entry-copy {
   flex: 1;
   min-width: 0;
   margin-left: 22rpx;
 }
 .words-panel .starmap-entry-head,
-.words-panel .emergency-entry-head {
+.words-panel .emergency-entry-head,
+.words-panel .exam-entry-head,
+.words-panel .favorites-entry-head {
   display: flex;
   align-items: center;
   gap: 10rpx;
   min-width: 0;
 }
 .words-panel .starmap-entry-title,
-.words-panel .emergency-entry-title {
+.words-panel .emergency-entry-title,
+.words-panel .exam-entry-title,
+.words-panel .favorites-entry-title {
   min-width: 0;
   font-size: 29rpx;
   font-weight: 740;
@@ -995,7 +1410,9 @@ html.is-tablet.is-landscape .board-copy { display: none; }
   white-space: nowrap;
 }
 .words-panel .starmap-entry-tag,
-.words-panel .emergency-entry-tag {
+.words-panel .emergency-entry-tag,
+.words-panel .exam-entry-tag,
+.words-panel .favorites-entry-tag {
   flex: 0 0 auto;
   padding: 3rpx 11rpx;
   border-radius: 999rpx;
@@ -1014,8 +1431,41 @@ html.is-tablet.is-landscape .board-copy { display: none; }
   background: rgba(235, 112, 92, .14);
   color: #D14E5A;
 }
+.words-panel .exam-entry-tag {
+  border: 1rpx solid rgba(47, 163, 124, .38);
+  background: rgba(47, 163, 124, .14);
+  color: #248462;
+}
+.words-panel .favorites-entry-tag {
+  border: 1rpx solid rgba(245, 158, 11, .40);
+  background: rgba(245, 158, 11, .14);
+  color: #B45309;
+}
+.words-panel .exam-entry-badge,
+.words-panel .favorites-entry-badge {
+  flex: 0 0 auto;
+  min-width: 40rpx;
+  height: 40rpx;
+  line-height: 40rpx;
+  padding: 0 10rpx;
+  border-radius: 999rpx;
+  text-align: center;
+  font-size: 20rpx;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+.words-panel .exam-entry-badge {
+  background: rgba(220, 113, 135, .16);
+  color: #c84b66;
+}
+.words-panel .favorites-entry-badge {
+  background: rgba(245, 158, 11, .16);
+  color: #b45309;
+}
 .words-panel .starmap-entry-desc,
-.words-panel .emergency-entry-desc {
+.words-panel .emergency-entry-desc,
+.words-panel .exam-entry-desc,
+.words-panel .favorites-entry-desc {
   margin-top: 7rpx;
   color: var(--text-secondary);
   font-size: 21rpx;
@@ -1038,6 +1488,8 @@ html.is-tablet.is-landscape .board-copy { display: none; }
 }
 .words-panel .starmap-entry-arrow { color: #5B8CFF; }
 .words-panel .emergency-entry-arrow { color: #E25E66; }
+.words-panel .exam-entry-arrow { color: #2FA37C; }
+.words-panel .favorites-entry-arrow { color: #D97706; }
 
 html[data-theme="dark"] .words-panel .starmap-entry,
 html.has-photo.photo-dark .words-panel .starmap-entry {
@@ -1046,6 +1498,22 @@ html.has-photo.photo-dark .words-panel .starmap-entry {
     radial-gradient(110% 140% at 0% 0%, rgba(96, 140, 255, .24), transparent 58%),
     radial-gradient(90% 120% at 100% 100%, rgba(192, 132, 252, .18), transparent 62%),
     linear-gradient(135deg, rgba(16, 28, 60, .46), var(--surface) 66%);
+}
+html[data-theme="dark"] .words-panel .exam-entry,
+html.has-photo.photo-dark .words-panel .exam-entry {
+  border-color: rgba(94, 214, 170, .34);
+  background:
+    radial-gradient(110% 140% at 0% 0%, rgba(67, 182, 141, .22), transparent 58%),
+    radial-gradient(90% 120% at 100% 100%, rgba(var(--accent-rgb), .16), transparent 62%),
+    linear-gradient(135deg, rgba(14, 42, 36, .42), var(--surface) 66%);
+}
+html[data-theme="dark"] .words-panel .favorites-entry,
+html.has-photo.photo-dark .words-panel .favorites-entry {
+  border-color: rgba(251, 191, 36, .34);
+  background:
+    radial-gradient(110% 140% at 0% 0%, rgba(245, 158, 11, .22), transparent 58%),
+    radial-gradient(90% 120% at 100% 100%, rgba(168, 85, 247, .16), transparent 62%),
+    linear-gradient(135deg, rgba(46, 28, 12, .44), var(--surface) 66%);
 }
 html[data-theme="dark"] .words-panel .starmap-entry-tag,
 html.has-photo.photo-dark .words-panel .starmap-entry-tag {
@@ -1057,15 +1525,136 @@ html.has-photo.photo-dark .words-panel .emergency-entry-tag {
   color: #FFA69E;
   background: rgba(240, 118, 92, .20);
 }
+html[data-theme="dark"] .words-panel .exam-entry-tag,
+html.has-photo.photo-dark .words-panel .exam-entry-tag {
+  color: #8EE8C6;
+  background: rgba(67, 182, 141, .22);
+  border-color: rgba(110, 224, 182, .42);
+}
+html[data-theme="dark"] .words-panel .favorites-entry-tag,
+html.has-photo.photo-dark .words-panel .favorites-entry-tag {
+  color: #FCD34D;
+  background: rgba(245, 158, 11, .22);
+  border-color: rgba(251, 191, 36, .42);
+}
+html[data-theme="dark"] .words-panel .exam-entry-badge,
+html.has-photo.photo-dark .words-panel .exam-entry-badge {
+  color: #FFADBD;
+  background: rgba(220, 113, 135, .24);
+}
+html[data-theme="dark"] .words-panel .favorites-entry-badge,
+html.has-photo.photo-dark .words-panel .favorites-entry-badge {
+  color: #FDE68A;
+  background: rgba(245, 158, 11, .24);
+}
 html[data-theme="dark"] .words-panel .starmap-entry-arrow,
 html.has-photo.photo-dark .words-panel .starmap-entry-arrow { color: #9CC5FF; }
 html[data-theme="dark"] .words-panel .emergency-entry-arrow,
 html.has-photo.photo-dark .words-panel .emergency-entry-arrow { color: #FF9C90; }
+html[data-theme="dark"] .words-panel .exam-entry-arrow,
+html.has-photo.photo-dark .words-panel .exam-entry-arrow { color: #7EE3BD; }
+html[data-theme="dark"] .words-panel .favorites-entry-arrow,
+html.has-photo.photo-dark .words-panel .favorites-entry-arrow { color: #FCD34D; }
+
+/* ── 深色模式 & 深色壁纸：冰火记忆温度可读性覆盖 ── */
+html[data-theme="dark"] .words-panel .entry-temp-pill.is-burning,
+html.has-photo.photo-dark .words-panel .entry-temp-pill.is-burning,
+html[data-theme="dark"] .words-panel .continue-temp-badge.is-burning,
+html.has-photo.photo-dark .words-panel .continue-temp-badge.is-burning,
+html[data-theme="dark"] .words-panel .temp-summary-pill.is-burning,
+html.has-photo.photo-dark .words-panel .temp-summary-pill.is-burning {
+  color: #FDBA74;
+  background: rgba(249, 115, 22, 0.22);
+  border-color: rgba(251, 146, 60, 0.44);
+}
+html[data-theme="dark"] .words-panel .entry-temp-pill.is-frozen,
+html.has-photo.photo-dark .words-panel .entry-temp-pill.is-frozen,
+html[data-theme="dark"] .words-panel .continue-temp-badge.is-frozen,
+html.has-photo.photo-dark .words-panel .continue-temp-badge.is-frozen,
+html[data-theme="dark"] .words-panel .temp-summary-pill.is-frozen,
+html.has-photo.photo-dark .words-panel .temp-summary-pill.is-frozen {
+  color: #BAE6FD;
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(125, 211, 252, 0.46);
+}
+html[data-theme="dark"] .words-panel .continue-temp-badge.is-warm,
+html.has-photo.photo-dark .words-panel .continue-temp-badge.is-warm {
+  color: #FDE047;
+  background: rgba(234, 179, 8, 0.20);
+  border-color: rgba(250, 204, 21, 0.42);
+}
+html[data-theme="dark"] .words-panel .continue-temp-badge.is-cool,
+html.has-photo.photo-dark .words-panel .continue-temp-badge.is-cool {
+  color: #7DD3FC;
+  background: rgba(56, 189, 248, 0.20);
+  border-color: rgba(56, 189, 248, 0.42);
+}
+html[data-theme="dark"] .words-panel .continue-temp-card.is-temp-burning,
+html.has-photo.photo-dark .words-panel .continue-temp-card.is-temp-burning {
+  border-color: rgba(251, 146, 60, 0.52);
+  background:
+    radial-gradient(96% 120% at 0% 0%, rgba(249, 115, 22, 0.28), transparent 58%),
+    linear-gradient(135deg, rgba(225, 29, 72, 0.16), rgba(30, 18, 16, 0.56) 68%);
+  box-shadow: inset 0 1rpx 0 rgba(254, 215, 170, 0.22), 0 8rpx 22rpx -14rpx rgba(249, 115, 22, 0.58);
+}
+html[data-theme="dark"] .words-panel .continue-temp-card.is-temp-frozen,
+html.has-photo.photo-dark .words-panel .continue-temp-card.is-temp-frozen {
+  border-color: rgba(125, 211, 252, 0.54);
+  background:
+    radial-gradient(110% 110% at 50% 0%, rgba(125, 211, 252, 0.26), transparent 62%),
+    linear-gradient(155deg, rgba(56, 189, 248, 0.20), rgba(15, 28, 52, 0.58));
+  box-shadow: inset 0 1rpx 0 rgba(224, 242, 254, 0.24), 0 8rpx 22rpx -14rpx rgba(56, 189, 248, 0.52);
+}
+html[data-theme="dark"] .words-panel .board-cell.is-temp-burning,
+html.has-photo.photo-dark .words-panel .board-cell.is-temp-burning {
+  border-color: rgba(251, 146, 60, 0.58);
+  background:
+    radial-gradient(100% 90% at 15% 0%, rgba(249, 115, 22, 0.30), transparent 62%),
+    linear-gradient(155deg, rgba(249, 115, 22, 0.18), rgba(225, 29, 72, 0.14));
+  box-shadow: inset 0 1rpx 0 rgba(254, 215, 170, 0.22), 0 4rpx 14rpx -6rpx rgba(249, 115, 22, 0.50);
+  color: #FED7AA;
+}
+html[data-theme="dark"] .words-panel .board-cell.is-temp-frozen,
+html.has-photo.photo-dark .words-panel .board-cell.is-temp-frozen {
+  border-color: rgba(125, 211, 252, 0.62);
+  background:
+    radial-gradient(115% 88% at 50% 0%, rgba(125, 211, 252, 0.32), transparent 62%),
+    linear-gradient(165deg, rgba(56, 189, 248, 0.22), rgba(30, 64, 175, 0.18));
+  box-shadow: inset 0 1rpx 0 rgba(224, 242, 254, 0.26), 0 4rpx 14rpx -6rpx rgba(56, 189, 248, 0.48);
+  color: #E0F2FE;
+}
+
+/* ── 宽屏/平板网格接入顶部全局搜索条 ── */
+html.is-wide .words-panel .page-content {
+  grid-template-areas:
+    "top    top"
+    "search search"
+    "hero   hero"
+    "count  stats"
+    "heat   heat"
+    "today  board"
+    "backup board"
+    "foot   foot";
+}
+html.is-wide .words-panel .home-search { grid-area: search; margin-top: 14rpx; }
+html.is-tablet.is-landscape .words-panel .page-content {
+  grid-template-areas:
+    "top    top"
+    "search search"
+    "hero   hero"
+    "count  stats"
+    "today  board"
+    "backup board"
+    "heat   heat"
+    "foot   foot";
+}
 
 html.is-wide .words-panel .radio-entry { margin-top: 16rpx; min-height: 112rpx; }
 html.is-wide .words-panel .galaxy-hub { gap: 14rpx; margin-top: 14rpx; }
 html.is-wide .words-panel .starmap-entry,
-html.is-wide .words-panel .emergency-entry { min-height: 108rpx; padding: 18rpx 24rpx; }
+html.is-wide .words-panel .emergency-entry,
+html.is-wide .words-panel .exam-entry,
+html.is-wide .words-panel .favorites-entry { min-height: 108rpx; padding: 18rpx 24rpx; }
 
 html.is-tablet.is-landscape .words-panel .radio-entry {
   margin-top: 14rpx;
@@ -1077,12 +1666,16 @@ html.is-tablet.is-landscape .words-panel .galaxy-hub {
   margin-top: 12rpx;
 }
 html.is-tablet.is-landscape .words-panel .starmap-entry,
-html.is-tablet.is-landscape .words-panel .emergency-entry {
+html.is-tablet.is-landscape .words-panel .emergency-entry,
+html.is-tablet.is-landscape .words-panel .exam-entry,
+html.is-tablet.is-landscape .words-panel .favorites-entry {
   min-height: 98rpx;
   padding: 15rpx 22rpx;
 }
 html.is-tablet.is-landscape .words-panel .starmap-entry-icon,
-html.is-tablet.is-landscape .words-panel .emergency-entry-icon {
+html.is-tablet.is-landscape .words-panel .emergency-entry-icon,
+html.is-tablet.is-landscape .words-panel .exam-entry-icon,
+html.is-tablet.is-landscape .words-panel .favorites-entry-icon {
   width: 64rpx;
   height: 64rpx;
   border-radius: 20rpx;
@@ -1099,5 +1692,13 @@ html.glass-off .words-panel .starmap-entry {
 html.glass-off .words-panel .emergency-entry {
   background: var(--surface-strong);
   border-color: rgba(235, 112, 92, .40);
+}
+html.glass-off .words-panel .exam-entry {
+  background: var(--surface-strong);
+  border-color: rgba(67, 182, 141, .40);
+}
+html.glass-off .words-panel .favorites-entry {
+  background: var(--surface-strong);
+  border-color: rgba(245, 158, 11, .42);
 }
 </style>

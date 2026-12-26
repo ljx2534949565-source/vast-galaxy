@@ -16,7 +16,7 @@
       <view class="glass-card music-mood-bar fade-up">
         <view class="music-mood-meta">
           <text class="music-mood-title">刷词 BGM 氛围自动切换</text>
-          <text class="music-mood-stats">舒缓 {{ chillCount }} 首 · 燃曲 {{ hypeCount }} 首</text>
+          <text v-if="settings.bgmAutoSwitch" class="music-mood-stats">舒缓 {{ chillCount }} 首 · 燃曲 {{ hypeCount }} 首</text>
         </view>
         <button
           class="music-mood-switch"
@@ -110,7 +110,7 @@
               <view class="track-dot">{{ isCurrentTrack(idx) && player.playing ? '♪' : '' }}</view>
               <text class="track-name">{{ track.name }}</text>
               <text class="track-size">{{ formatDuration(track.duration) || formatBytes(track.size) }}</text>
-              <view class="music-mood-pills" @click.stop>
+              <view v-if="settings.bgmAutoSwitch" class="music-mood-pills" @click.stop>
                 <button
                   class="music-mood-pill is-chill"
                   :class="{ 'is-active': chillIdSet.has(track.id) }"
@@ -184,7 +184,7 @@
                 <view v-if="!playlistCount(list)" class="pl-track-empty">空的，去「本地曲库」点 ＋ 添加</view>
                 <view v-for="track in playlistTracks(list)" :key="track.id" class="pl-track">
                   <text class="pl-track-name">{{ track.name }}</text>
-                  <view class="music-mood-pills" @click.stop>
+                  <view v-if="settings.bgmAutoSwitch" class="music-mood-pills" @click.stop>
                     <button
                       class="music-mood-pill is-chill"
                       :class="{ 'is-active': chillIdSet.has(track.id) }"

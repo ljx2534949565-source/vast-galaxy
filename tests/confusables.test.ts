@@ -5,6 +5,7 @@ import {
   buildConfusableChoices,
   confusablePairKey,
   diffWordChars,
+  isGenuineConfusable,
   isVisualTwin,
   levenshteinDistance,
   recordConfusablePair,
@@ -31,8 +32,9 @@ describe('confusables 纯函数（编辑距离 / 形近判定 / LCS 高亮 / 去
     expect(levenshteinDistance('same', 'same')).toBe(0);
   });
 
-  it('isVisualTwin 正确区分形近正例、形异反例与同词/空词反例', () => {
+  it('isGenuineConfusable 与 isVisualTwin 严格区分形近正例与无关反例', () => {
     // 形近正例
+    expect(isGenuineConfusable('adapt', 'adopt')).toBe(true);
     expect(isVisualTwin('adapt', 'adopt')).toBe(true);
     expect(isVisualTwin('desert', 'dessert')).toBe(true);
     expect(isVisualTwin('complement', 'compliment')).toBe(true);
@@ -40,8 +42,10 @@ describe('confusables 纯函数（编辑距离 / 形近判定 / LCS 高亮 / 去
     expect(isVisualTwin('accept', 'except')).toBe(true);
     expect(isVisualTwin('principal', 'principle')).toBe(true);
     expect(isVisualTwin('through', 'thorough')).toBe(true);
+    expect(isVisualTwin('preserve', 'reserve')).toBe(true);
+    expect(isVisualTwin('considerate', 'considerable')).toBe(true);
     expect(isVisualTwin(' Adapt ', 'ADOPT')).toBe(true);
-    // 同缀 + dist === 3 的长词（affixRatio >= 0.6）
+    // 共享长前缀 + dist === 2
     expect(isVisualTwin('interconnect', 'intercollect')).toBe(true);
 
     // 同词 / 空串反例
@@ -50,7 +54,11 @@ describe('confusables 纯函数（编辑距离 / 形近判定 / LCS 高亮 / 去
     expect(isVisualTwin('', 'adapt')).toBe(false);
     expect(isVisualTwin('   ', '')).toBe(false);
 
-    // 形异反例 / 过短词
+    // 无关词对 / 凑巧噪音 / 过短词反例
+    expect(isGenuineConfusable('behave', 'expire')).toBe(false);
+    expect(isGenuineConfusable('semiconductor', 'addict')).toBe(false);
+    expect(isGenuineConfusable('exact', 'permanent')).toBe(false);
+    expect(isGenuineConfusable('apple', 'table')).toBe(false);
     expect(isVisualTwin('apple', 'banana')).toBe(false);
     expect(isVisualTwin('abandon', 'keyboard')).toBe(false);
     expect(isVisualTwin('go', 'do')).toBe(false);
@@ -168,61 +176,118 @@ describe('confusables Store 联动、清洗与备份往返', () => {
     setActivePinia(createPinia());
   });
 
-  it('store.recordConfusion / confusablePairs / confusableWords / removeConfusablePair 正常工作并持久化', async () => {
-    const words = (await import('@/data/wordsData')).default as WordItem[];
+  it('store.recordConfusion 严格门控无关词对，仅对真实易混词对持久化并正确排序', async () => {
+    const { wordById } = await import('@/utils/wordLookup');
+    const words = [...wordById.values()];
     const { useProgressStore } = await import('@/stores/progress');
     const storage = await import('@/utils/storage');
 
-    const w1 = words[0];
-    const w2 = words[1];
-    const w3 = words[2];
+    const byWord = (text: string) => {
+      const hit = words.find((w) => w.word.toLowerCase() === text);
+      if (!hit) throw new Error(`Missing word in test: ${text}`);
+      return hit;
+    };
+
+    const adapt = byWord('adapt');
+    const adopt = byWord('adopt');
+    const affect = byWord('affect');
+    const effect = byWord('effect');
+    const behave = byWord('behave');
+    const expire = byWord('expire');
+    const semiconductor = byWord('semiconductor');
+    const addict = byWord('addict');
 
     const store = useProgressStore();
     store.init();
     expect(store.confusables).toEqual([]);
 
-    const rec1 = store.recordConfusion(w2.id, w1.id);
+    // 无关词对必须被拒绝，返回 null 且不落盘
+    expect(store.recordConfusion(behave.id, expire.id)).toBeNull();
+    expect(store.recordConfusion(semiconductor.id, addict.id)).toBeNull();
+    expect(store.confusables).toEqual([]);
+    expect(storage.getConfusables()).toEqual([]);
+
+    // 真实形近词对正常写入
+    const rec1 = store.recordConfusion(adopt.id, adapt.id);
     expect(rec1).not.toBeNull();
-    expect(rec1!.key).toBe(confusablePairKey(w1.id, w2.id));
+    expect(rec1!.key).toBe(confusablePairKey(adapt.id, adopt.id));
     expect(rec1!.count).toBe(1);
+    expect(rec1!.visualTwin).toBe(true);
 
     // 同词返回 null
-    expect(store.recordConfusion(w1.id, w1.id)).toBeNull();
+    expect(store.recordConfusion(adapt.id, adapt.id)).toBeNull();
 
-    // 记录另一对并让它 count 更大，验证排序降序
-    store.recordConfusion(w1.id, w3.id);
-    const rec2 = store.recordConfusion(w3.id, w1.id);
+    // 记录另一对真实形近词并让它 count 更大，验证排序降序
+    store.recordConfusion(affect.id, effect.id);
+    const rec2 = store.recordConfusion(effect.id, affect.id);
     expect(rec2!.count).toBe(2);
 
     expect(store.confusablePairs.map((p) => p.key)).toEqual([
-      confusablePairKey(w1.id, w3.id),
-      confusablePairKey(w1.id, w2.id)
+      confusablePairKey(affect.id, effect.id),
+      confusablePairKey(adapt.id, adopt.id)
     ]);
     expect(store.confusableWords).toHaveLength(2);
-    expect(store.confusableWords[0].wordA.id).toBe(Math.min(w1.id, w3.id));
-    expect(store.confusableWords[0].wordB.id).toBe(Math.max(w1.id, w3.id));
+    expect(store.confusableWords[0].wordA.id).toBe(Math.min(affect.id, effect.id));
+    expect(store.confusableWords[0].wordB.id).toBe(Math.max(affect.id, effect.id));
 
     // 确认落盘
     expect(storage.getConfusables()).toHaveLength(2);
 
     // 删除指定 pair
-    store.removeConfusablePair(confusablePairKey(w1.id, w3.id));
+    store.removeConfusablePair(confusablePairKey(affect.id, effect.id));
     expect(store.confusablePairs).toHaveLength(1);
     expect(storage.getConfusables()).toHaveLength(1);
   });
 
-  it('sanitizeConfusables 清洗脏项并合并重复无向对，备份导入导出正确往返', async () => {
+  it('sanitizeConfusables 与 getConfusables 自动净化历史假易混并合并重复无向对，备份导入导出正确往返', async () => {
+    const { wordById } = await import('@/utils/wordLookup');
+    const words = [...wordById.values()];
     const storage = await import('@/utils/storage');
+
+    const byWord = (text: string) => {
+      const hit = words.find((w) => w.word.toLowerCase() === text);
+      if (!hit) throw new Error(`Missing word in test: ${text}`);
+      return hit;
+    };
+
+    const adapt = byWord('adapt');
+    const adopt = byWord('adopt');
+    const behave = byWord('behave');
+    const expire = byWord('expire');
+    const semiconductor = byWord('semiconductor');
+    const addict = byWord('addict');
+    const exact = byWord('exact');
+    const permanent = byWord('permanent');
+
+    const minId = Math.min(adapt.id, adopt.id);
+    const maxId = Math.max(adapt.id, adopt.id);
+    const expectedKey = confusablePairKey(adapt.id, adopt.id);
+
     const cleaned = storage.sanitizeConfusables([
-      { key: '20:10', wordIdA: 20, wordIdB: 10, count: 2, lastConfusedAt: 1000, visualTwin: false },
-      { key: '10:20', wordIdA: 10, wordIdB: 20, count: 3, lastConfusedAt: 5000, visualTwin: true },
+      { key: `${maxId}:${minId}`, wordIdA: maxId, wordIdB: minId, count: 2, lastConfusedAt: 1000, visualTwin: false },
+      { key: expectedKey, wordIdA: minId, wordIdB: maxId, count: 3, lastConfusedAt: 5000, visualTwin: true },
+      { key: `${behave.id}:${expire.id}`, wordIdA: behave.id, wordIdB: expire.id, count: 4, lastConfusedAt: 6000, visualTwin: false },
+      { key: `${semiconductor.id}:${addict.id}`, wordIdA: semiconductor.id, wordIdB: addict.id, count: 2, lastConfusedAt: 6000, visualTwin: false },
+      { key: `${exact.id}:${permanent.id}`, wordIdA: exact.id, wordIdB: permanent.id, count: 1, lastConfusedAt: 6000, visualTwin: false },
       { key: '5:5', wordIdA: 5, wordIdB: 5, count: 1, lastConfusedAt: 2000, visualTwin: true }, // 同词丢弃
-      { key: 'bad', wordIdA: 1, wordIdB: 2, count: 0, lastConfusedAt: 2000, visualTwin: false }, // count < 1 丢弃
+      { key: 'bad', wordIdA: minId, wordIdB: maxId, count: 0, lastConfusedAt: 2000, visualTwin: false }, // count < 1 丢弃
       null
     ]);
     expect(cleaned).toEqual([
-      { key: '10:20', wordIdA: 10, wordIdB: 20, count: 5, lastConfusedAt: 5000, visualTwin: true }
+      { key: expectedKey, wordIdA: minId, wordIdB: maxId, count: 5, lastConfusedAt: 5000, visualTwin: true }
     ]);
+
+    // 模拟历史存档中混入假易混词对：getConfusables 自动净化并回写本地存储
+    bucket.set(storage.STORAGE_KEYS.confusables, [
+      { key: expectedKey, wordIdA: minId, wordIdB: maxId, count: 2, lastConfusedAt: 5000, visualTwin: true },
+      { key: `${behave.id}:${expire.id}`, wordIdA: behave.id, wordIdB: expire.id, count: 3, lastConfusedAt: 7000, visualTwin: false },
+      { key: `${semiconductor.id}:${addict.id}`, wordIdA: semiconductor.id, wordIdB: addict.id, count: 1, lastConfusedAt: 8000, visualTwin: false }
+    ]);
+    const purged = storage.getConfusables();
+    expect(purged).toEqual([
+      { key: expectedKey, wordIdA: minId, wordIdB: maxId, count: 2, lastConfusedAt: 5000, visualTwin: true }
+    ]);
+    expect(bucket.get(storage.STORAGE_KEYS.confusables)).toEqual(purged);
 
     storage.saveConfusables(cleaned);
     const exported = storage.exportBackup();

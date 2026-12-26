@@ -630,3 +630,264 @@ describe('BGM 心情自动切换设置与 store 动作', () => {
     expect(getSettings().bgmHypeIds).toEqual([]);
   });
 });
+
+describe('AI 复杂度预设、工具联动与联网查设密钥保护', () => {
+  beforeEach(() => {
+    bucket.clear();
+    const classList = { toggle: () => {}, add: () => {}, remove: () => {} };
+    const style = { colorScheme: '', setProperty: () => {}, removeProperty: () => {} };
+    vi.stubGlobal('window', {
+      matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+      addEventListener: () => {}
+    });
+    vi.stubGlobal('document', {
+      documentElement: { dataset: {}, style, classList },
+      querySelector: () => null
+    });
+  });
+
+  it('默认值：悬浮球开、standard 预设（4 个只读工具）、联网查设关', async () => {
+    const { createPinia, setActivePinia } = await import('pinia');
+    const { useSettingsStore } = await import('@/stores/settings');
+    setActivePinia(createPinia());
+    const store = useSettingsStore();
+    store.init();
+
+    expect(store.aiOrbEnabled).toBe(true);
+    expect(store.aiComplexityPreset).toBe('standard');
+    expect(store.activeAiToolCount).toBe(4);
+    expect(store.activeAiToolIds).toEqual([
+      'get_study_summary',
+      'get_current_context',
+      'lookup_word_location',
+      'get_exam_mistakes'
+    ]);
+    expect(store.webSearchEnabled).toBe(false);
+    expect(store.webSearchProvider).toBe('tavily');
+    expect(store.webSearchEndpoint).toBe('');
+    expect(store.webSearchKey).toBe('');
+  });
+
+  it('三档预设一键切换与单项微调自动联动 custom / 恢复预设名', async () => {
+    const { createPinia, setActivePinia } = await import('pinia');
+    const { useSettingsStore } = await import('@/stores/settings');
+    setActivePinia(createPinia());
+    const store = useSettingsStore();
+    store.init();
+
+    store.setAiComplexityPreset('lite');
+    expect(store.aiComplexityPreset).toBe('lite');
+    expect(store.activeAiToolCount).toBe(0);
+    expect(getSettings().aiComplexityPreset).toBe('lite');
+
+    store.setAiComplexityPreset('pro');
+    expect(store.aiComplexityPreset).toBe('pro');
+    expect(store.activeAiToolCount).toBe(8);
+    expect(store.aiFeatures.webSearchLore).toBe(true);
+
+    // 关闭单个工具 -> 自动识别为 custom
+    store.setAiToolEnabled('favorite_passage', false);
+    expect(store.aiComplexityPreset).toBe('custom');
+    expect(store.activeAiToolCount).toBe(7);
+
+    // 重新打开 -> 自动恢复为 pro
+    store.setAiToolEnabled('favorite_passage', true);
+    expect(store.aiComplexityPreset).toBe('pro');
+    expect(store.activeAiToolCount).toBe(8);
+
+    // 关闭写入分组总开关 -> custom，且运行时只剩 4 个只读工具，子项勾选记忆保留
+    store.setAiFeature('aiWriteToolsEnabled', false);
+    expect(store.aiComplexityPreset).toBe('custom');
+    expect(store.activeAiToolCount).toBe(4);
+    expect(store.aiFeatures.aiEnabledTools.favorite_word).toBe(true);
+
+    // 切回 standard 并确认 aiOrbEnabled 独立落盘
+    store.setAiOrbEnabled(false);
+    store.setAiComplexityPreset('standard');
+    expect(store.aiOrbEnabled).toBe(false);
+    expect(store.aiComplexityPreset).toBe('standard');
+    const saved = getSettings();
+    expect(saved.aiOrbEnabled).toBe(false);
+    expect(saved.aiComplexityPreset).toBe('standard');
+  });
+
+  it('exportBackup 剥离 webSearchKey，importBackup 在备份为空时保留本机密钥且兼容老备份', async () => {
+    const { createPinia, setActivePinia } = await import('pinia');
+    const { useSettingsStore } = await import('@/stores/settings');
+    setActivePinia(createPinia());
+    const store = useSettingsStore();
+    store.init();
+
+    store.setAiOrbEnabled(false);
+    store.setAiComplexityPreset('pro');
+    store.setWebSearchConfig({
+      webSearchEnabled: true,
+      webSearchProvider: 'custom',
+      webSearchEndpoint: 'https://search.example.com/api',
+      webSearchKey: 'tvly-secret-12345'
+    });
+
+    const exported = exportBackup();
+    const parsed = JSON.parse(exported);
+    expect(parsed.schemaVersion).toBe(2);
+    expect(parsed.data.settings.webSearchKey).toBe('');
+    expect(parsed.data.settings.webSearchProvider).toBe('custom');
+    expect(parsed.data.settings.webSearchEndpoint).toBe('https://search.example.com/api');
+    expect(parsed.data.settings.aiComplexityPreset).toBe('pro');
+
+    // 本机保留密钥时导入刚导出的备份（webSearchKey 为空）-> 保留本机密钥
+    importBackup(exported);
+    expect(getSettings().webSearchKey).toBe('tvly-secret-12345');
+    expect(getSettings().webSearchProvider).toBe('custom');
+    expect(getSettings().aiComplexityPreset).toBe('pro');
+    expect(getSettings().aiOrbEnabled).toBe(false);
+
+    // 备份不含 AI / 联网查设新字段时 -> 老备份向后兼容，保留本机当前配置
+    const legacy = JSON.parse(exported);
+    delete legacy.data.settings.aiOrbEnabled;
+    delete legacy.data.settings.aiComplexityPreset;
+    delete legacy.data.settings.aiFeatures;
+    delete legacy.data.settings.webSearchEnabled;
+    delete legacy.data.settings.webSearchProvider;
+    delete legacy.data.settings.webSearchEndpoint;
+    delete legacy.data.settings.webSearchKey;
+    importBackup(JSON.stringify(legacy));
+    const afterLegacy = getSettings();
+    expect(afterLegacy.aiOrbEnabled).toBe(false);
+    expect(afterLegacy.aiComplexityPreset).toBe('pro');
+    expect(afterLegacy.webSearchEnabled).toBe(true);
+    expect(afterLegacy.webSearchKey).toBe('tvly-secret-12345');
+  });
+
+  it('老存档缺省 aiOrbEnabled / aiFeatures 时安全回落默认值', () => {
+    bucket.set('ky_v1_settings', { theme: 'dark', bgDim: 40 });
+    const s = getSettings();
+    expect(s.aiOrbEnabled).toBe(true);
+    expect(s.aiComplexityPreset).toBe('standard');
+    expect(s.webSearchEnabled).toBe(false);
+    expect(s.webSearchProvider).toBe('tavily');
+    expect(s.webSearchKey).toBe('');
+
+    bucket.set('ky_v1_settings', { aiOrbEnabled: 'no', webSearchProvider: 'unknown' });
+    const dirty = getSettings();
+    expect(dirty.aiOrbEnabled).toBe(true);
+    expect(dirty.webSearchProvider).toBe('tavily');
+  });
+});
+
+describe('已学会闭环（knownWords）与 AI 助记（wordAiNotes）持久化及备份往返', () => {
+  beforeEach(() => {
+    bucket.clear();
+  });
+
+  it('sanitizeKnownWords 兼容数组与对象，sanitizeWordAiNotes 限制长度与来源', async () => {
+    const {
+      sanitizeKnownWords,
+      getKnownWords,
+      saveKnownWords,
+      sanitizeWordAiNotes,
+      getWordAiNotes,
+      saveWordAiNotes
+    } = await import('@/utils/storage');
+
+    expect(sanitizeKnownWords([1, 2, 2, 0, -3, 1.5, 'x'])).toEqual({ '1': 0, '2': 0 });
+    expect(sanitizeKnownWords({ '1': 1234.9, '0': 100, bad: 200, '3': -5 })).toEqual({ '1': 1234, '3': 0 });
+
+    saveKnownWords({ '10': 5000, '20': 6000 });
+    expect(getKnownWords()).toEqual({ '10': 5000, '20': 6000 });
+
+    const longText = 'A'.repeat(4500);
+    const cleanedNotes = sanitizeWordAiNotes({
+      '1': { content: `  ${longText}  `, updatedAt: 999.8, source: 'cloud' },
+      '2': { content: '   ', updatedAt: 100, source: 'local' },
+      '3': { content: 'ok', updatedAt: 200, source: 'unknown' },
+      '0': { content: 'bad key', updatedAt: 1, source: 'local' }
+    });
+    expect(cleanedNotes['1'].content.length).toBe(4000);
+    expect(cleanedNotes['1'].updatedAt).toBe(999);
+    expect(cleanedNotes['1'].source).toBe('cloud');
+    expect(cleanedNotes['2']).toBeUndefined();
+    expect(cleanedNotes['3']).toEqual({ content: 'ok', updatedAt: 200, source: 'local' });
+    expect(cleanedNotes['0']).toBeUndefined();
+
+    saveWordAiNotes(cleanedNotes);
+    expect(getWordAiNotes()).toEqual(cleanedNotes);
+  });
+
+  it('答错 / 我蒙的 / recordMistake 自动把词从已学会拉回未学会，且记录复习时间戳', async () => {
+    const { createPinia, setActivePinia } = await import('pinia');
+    const { useProgressStore } = await import('@/stores/progress');
+    const { getKnownWords, getWordAiNotes } = await import('@/utils/storage');
+    setActivePinia(createPinia());
+    const store = useProgressStore();
+    store.init();
+
+    // 已学会切换与落盘
+    expect(store.isWordKnown(1)).toBe(false);
+    expect(store.toggleWordKnown(1)).toBe(true);
+    expect(store.isWordKnown(1)).toBe(true);
+    expect(getKnownWords()['1']).toBeGreaterThan(0);
+
+    // gradeWord('forgot') 自动拉回未学会，并写入 lastReviewedAt 与 recentReviews
+    const forgotCard = store.gradeWord(1, 'forgot') as { lastReviewedAt?: number; recentReviews?: number[] };
+    expect(store.isWordKnown(1)).toBe(false);
+    expect(getKnownWords()['1']).toBeUndefined();
+    expect(forgotCard.lastReviewedAt).toBeGreaterThan(0);
+    expect(forgotCard.recentReviews?.length).toBe(1);
+
+    // guessWord('我蒙的') 自动拉回未学会，并追加 recentReviews
+    store.markWordKnown(1);
+    expect(store.isWordKnown(1)).toBe(true);
+    const guessCard = store.guessWord(1) as { lastReviewedAt?: number; recentReviews?: number[] };
+    expect(store.isWordKnown(1)).toBe(false);
+    expect(guessCard.lastReviewedAt).toBeGreaterThan(0);
+    expect(guessCard.recentReviews?.length).toBe(2);
+
+    // recordMistake('quiz') 返回 true 表示拉回成功，再次调用返回 false
+    store.markWordKnown(2);
+    expect(store.recordMistake(2, 'quiz')).toBe(true);
+    expect(store.isWordKnown(2)).toBe(false);
+    expect(store.recordMistake(2, 'quiz')).toBe(false);
+
+    // AI 助记增删改查与排序
+    store.saveWordAiNote(1, '词根 ambi 表示双向', 'cloud');
+    store.saveWordAiNote(2, '谐音联想', 'local');
+    expect(store.getWordAiNote(1)?.content).toBe('词根 ambi 表示双向');
+    expect(store.getWordAiNote(1)?.source).toBe('cloud');
+    expect(store.allAiNoteWordIds).toHaveLength(2);
+    expect(store.aiNoteWords).toHaveLength(2);
+    expect(getWordAiNotes()['1'].content).toBe('词根 ambi 表示双向');
+
+    store.deleteWordAiNote(1);
+    expect(store.getWordAiNote(1)).toBeNull();
+    expect(getWordAiNotes()['1']).toBeUndefined();
+  });
+
+  it('exportBackup / importBackup 往返保留 knownWords 与 wordAiNotes，并兼容老备份', async () => {
+    const { saveKnownWords, getKnownWords, saveWordAiNotes, getWordAiNotes } = await import('@/utils/storage');
+
+    saveKnownWords({ '1': 1111, '2': 2222 });
+    saveWordAiNotes({
+      '1': { content: '云端助记', updatedAt: 3333, source: 'cloud' },
+      '2': { content: '本地助记', updatedAt: 4444, source: 'local' }
+    });
+
+    const exported = exportBackup();
+    bucket.clear();
+    importBackup(exported);
+
+    expect(getKnownWords()).toEqual({ '1': 1111, '2': 2222 });
+    expect(getWordAiNotes()).toEqual({
+      '1': { content: '云端助记', updatedAt: 3333, source: 'cloud' },
+      '2': { content: '本地助记', updatedAt: 4444, source: 'local' }
+    });
+
+    // 老备份不含 knownWords / wordAiNotes 字段时不冲掉本机数据
+    const legacy = JSON.parse(exported);
+    delete legacy.data.knownWords;
+    delete legacy.data.wordAiNotes;
+    importBackup(JSON.stringify(legacy));
+    expect(getKnownWords()).toEqual({ '1': 1111, '2': 2222 });
+    expect(getWordAiNotes()['1'].content).toBe('云端助记');
+  });
+});

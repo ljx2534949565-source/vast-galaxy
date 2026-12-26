@@ -1,5 +1,6 @@
 package com.kaoyan.memory;
 
+import android.os.Bundle;
 import android.os.SystemClock;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
@@ -21,6 +22,9 @@ public class OfflineTTSPlugin extends Plugin implements TextToSpeech.OnInitListe
     private PluginCall awaitingCall;
     private String awaitingUtteranceId;
     private long utteranceSeq = 0L;
+    private Locale currentLocale = null;
+    private Locale fallbackEnglishLocale = Locale.US;
+    private float currentSpeechRate = DEFAULT_RATE;
     private static final float DEFAULT_RATE = 1.0f;
     private static final float MIN_RATE = 0.5f;
     private static final float MAX_RATE = 1.8f;
@@ -45,73 +49,138 @@ public class OfflineTTSPlugin extends Plugin implements TextToSpeech.OnInitListe
 
     private synchronized void initialize() {
         if (textToSpeech == null) {
+            if (getContext() == null) {
+                initFailed = true;
+                rejectPending("系统文字转语音引擎初始化失败", "NOT_AVAILABLE");
+                return;
+            }
             textToSpeech = new TextToSpeech(getContext(), this);
         }
     }
 
+    private Locale resolveEnglishLocale(TextToSpeech tts) {
+        Locale[] candidates = { Locale.US, Locale.UK, Locale.ENGLISH };
+        for (Locale candidate : candidates) {
+            try {
+                if (tts.isLanguageAvailable(candidate) >= 0) {
+                    return candidate;
+                }
+            } catch (Throwable ignored) { }
+        }
+        return null;
+    }
+
     @Override
-    public synchronized void onInit(int status) {
-        if (status != TextToSpeech.SUCCESS || textToSpeech == null) {
-            initFailed = true;
-            rejectPending("系统文字转语音引擎初始化失败", "NOT_AVAILABLE");
-            if (textToSpeech != null) {
-                textToSpeech.shutdown();
-                textToSpeech = null;
+    public void onInit(int status) {
+        PluginCall callToRun = null;
+        PluginCall pendingToReject = null;
+        String rejectMessage = null;
+        String rejectCode = null;
+        synchronized (this) {
+            if (status != TextToSpeech.SUCCESS || textToSpeech == null) {
+                initFailed = true;
+                ready = false;
+                currentLocale = null;
+                pendingToReject = pendingCall;
+                pendingCall = null;
+                rejectMessage = "系统文字转语音引擎初始化失败";
+                rejectCode = "NOT_AVAILABLE";
+                if (textToSpeech != null) {
+                    try {
+                        textToSpeech.shutdown();
+                    } catch (Throwable ignored) { }
+                    textToSpeech = null;
+                }
+            } else {
+                // v3.9.14：不再锁死英文。初始化只看引擎本身可用；具体语言在朗读时按文本选。
+                // 但至少要能读一种英文变体，否则英文单词这项核心功能就没了。
+                Locale englishLocale = resolveEnglishLocale(textToSpeech);
+                if (englishLocale == null) {
+                    initFailed = true;
+                    ready = false;
+                    currentLocale = null;
+                    pendingToReject = pendingCall;
+                    pendingCall = null;
+                    rejectMessage = "请在系统设置中安装英文离线语音";
+                    rejectCode = "ERROR_LANGUAGE_MISSING";
+                    try {
+                        textToSpeech.shutdown();
+                    } catch (Throwable ignored) { }
+                    textToSpeech = null;
+                } else {
+                    fallbackEnglishLocale = englishLocale;
+                    try {
+                        int setResult = textToSpeech.setLanguage(englishLocale);
+                        if (setResult != TextToSpeech.LANG_MISSING_DATA && setResult != TextToSpeech.LANG_NOT_SUPPORTED) {
+                            currentLocale = englishLocale;
+                        } else {
+                            currentLocale = null;
+                        }
+                    } catch (Throwable ignored) {
+                        currentLocale = null;
+                    }
+                    textToSpeech.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                        @Override
+                        public void onStart(String utteranceId) { }
+
+                        @Override
+                        public void onDone(String utteranceId) {
+                            resolveAwaitingById(false, utteranceId);
+                        }
+
+                        @Override
+                        @Deprecated
+                        public void onError(String utteranceId) {
+                            resolveAwaitingById(true, utteranceId);
+                        }
+
+                        @Override
+                        public void onError(String utteranceId, int errorCode) {
+                            resolveAwaitingById(true, utteranceId);
+                        }
+
+                        @Override
+                        public void onStop(String utteranceId, boolean interrupted) {
+                            resolveAwaitingById(true, utteranceId);
+                        }
+                    });
+                    currentSpeechRate = DEFAULT_RATE;
+                    initFailed = false;
+                    ready = true;
+                    if (pendingCall != null) {
+                        callToRun = pendingCall;
+                        pendingCall = null;
+                    }
+                }
             }
-            return;
         }
-        // v3.9.14：不再锁死英文。初始化只看引擎本身可用；具体语言在朗读时按文本选。
-        // 但至少要能读一种语言，否则英文单词这项核心功能就没了 —— 仍以英文可用为底线。
-        int availability = textToSpeech.isLanguageAvailable(Locale.US);
-        if (availability < 0) {
-            initFailed = true;
-            rejectPending("请在系统设置中安装英文离线语音", "ERROR_LANGUAGE_MISSING");
-            textToSpeech.shutdown();
-            textToSpeech = null;
-            return;
+        if (pendingToReject != null) {
+            try {
+                pendingToReject.reject(rejectMessage, rejectCode);
+            } catch (Throwable ignored) { }
         }
-        textToSpeech.setLanguage(Locale.US);
-        textToSpeech.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-            @Override
-            public void onStart(String utteranceId) { }
-
-            @Override
-            public void onDone(String utteranceId) {
-                resolveAwaiting(false, utteranceId);
+        if (callToRun != null) {
+            boolean skipped = false;
+            synchronized (this) {
+                if (ready && textToSpeech != null) {
+                    performSpeak(callToRun);
+                } else {
+                    skipped = true;
+                }
             }
-
-            @Override
-            @Deprecated
-            public void onError(String utteranceId) {
-                resolveAwaiting(true, utteranceId);
+            if (skipped) {
+                resolveSkipped(callToRun, true);
             }
-
-            @Override
-            public void onError(String utteranceId, int errorCode) {
-                resolveAwaiting(true, utteranceId);
-            }
-
-            @Override
-            public void onStop(String utteranceId, boolean interrupted) {
-                resolveAwaiting(true, utteranceId);
-            }
-        });
-        initFailed = false;
-        ready = true;
-        if (pendingCall != null) {
-            PluginCall call = pendingCall;
-            pendingCall = null;
-            performSpeak(call);
         }
     }
 
-    private void resolveAwaiting(boolean interrupted, String utteranceId) {
+    private void resolveAwaitingById(boolean interrupted, String utteranceId) {
+        if (utteranceId == null || utteranceId.isEmpty()) return;
         PluginCall call;
         JSObject res;
         synchronized (this) {
             call = awaitingCall;
-            if (call == null) return;
-            if (utteranceId != null && !utteranceId.equals(awaitingUtteranceId)) return;
+            if (call == null || !utteranceId.equals(awaitingUtteranceId)) return;
             awaitingCall = null;
             awaitingUtteranceId = null;
             res = new JSObject();
@@ -122,30 +191,81 @@ public class OfflineTTSPlugin extends Plugin implements TextToSpeech.OnInitListe
         } catch (Throwable ignored) { }
     }
 
+    private PluginCall takeAwaitingLocked() {
+        PluginCall call = awaitingCall;
+        awaitingCall = null;
+        awaitingUtteranceId = null;
+        return call;
+    }
+
+    private PluginCall takePendingLocked() {
+        PluginCall call = pendingCall;
+        pendingCall = null;
+        return call;
+    }
+
+    private void resolveInterrupted(PluginCall call) {
+        if (call == null) return;
+        JSObject res = new JSObject();
+        res.put("interrupted", true);
+        try {
+            call.resolve(res);
+        } catch (Throwable ignored) { }
+    }
+
+    private void resolveSkipped(PluginCall call, boolean interrupted) {
+        if (call == null) return;
+        JSObject res = new JSObject();
+        res.put("skipped", true);
+        if (interrupted) res.put("interrupted", true);
+        try {
+            call.resolve(res);
+        } catch (Throwable ignored) { }
+    }
+
     private void rejectPending(String message, String code) {
-        if (pendingCall != null) {
-            pendingCall.reject(message, code);
-            pendingCall = null;
+        PluginCall call = takePendingLocked();
+        if (call != null) {
+            try {
+                call.reject(message, code);
+            } catch (Throwable ignored) { }
         }
     }
 
+    private static Bundle buildSpeakParams(String utteranceId) {
+        Bundle params = new Bundle();
+        params.putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId);
+        return params;
+    }
+
     @PluginMethod
-    public synchronized void speak(PluginCall call) {
-        resolveAwaiting(true, null);
-        if (initFailed) {
-            initFailed = false;
-            ready = false;
-            pendingCall = call;
-            initialize();
-            return;
+    public void speak(PluginCall call) {
+        PluginCall oldAwaiting;
+        PluginCall oldPending = null;
+        boolean runNow = false;
+        synchronized (this) {
+            oldAwaiting = takeAwaitingLocked();
+            if (initFailed) {
+                initFailed = false;
+                ready = false;
+                currentLocale = null;
+                oldPending = takePendingLocked();
+                pendingCall = call;
+                initialize();
+            } else if (!ready || textToSpeech == null) {
+                ready = false;
+                oldPending = takePendingLocked();
+                pendingCall = call;
+                initialize();
+            } else {
+                runNow = true;
+            }
+            if (runNow) {
+                performSpeak(call);
+            }
         }
-        if (!ready) {
-            if (pendingCall != null) pendingCall.reject("另一个发音正在等待初始化");
-            pendingCall = call;
-            initialize();
-            return;
-        }
-        performSpeak(call);
+        resolveInterrupted(oldAwaiting);
+        resolveSkipped(oldPending, true);
     }
 
     /** 文本里有没有中日韩表意文字：决定用中文语音读还是英文语音读 */
@@ -191,8 +311,24 @@ public class OfflineTTSPlugin extends Plugin implements TextToSpeech.OnInitListe
         return parts;
     }
 
+    private boolean applyLanguageIfNeeded(Locale target) {
+        if (target == null || textToSpeech == null) return false;
+        if (target.equals(currentLocale)) return true;
+        try {
+            int langResult = textToSpeech.setLanguage(target);
+            if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                return false;
+            }
+            currentLocale = target;
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private void performSpeak(PluginCall call) {
-        String text = call.getString("text", "").trim();
+        String rawText = call.getString("text", "");
+        String text = rawText == null ? "" : rawText.trim();
         if (text.isEmpty()) {
             call.reject("发音文本不能为空");
             return;
@@ -210,7 +346,12 @@ public class OfflineTTSPlugin extends Plugin implements TextToSpeech.OnInitListe
                 speechRate = (float) Math.max(MIN_RATE, Math.min(MAX_RATE, rawRate));
             }
         }
-        textToSpeech.setSpeechRate(speechRate);
+        if (Math.abs(speechRate - currentSpeechRate) > 0.001f) {
+            try {
+                textToSpeech.setSpeechRate(speechRate);
+                currentSpeechRate = speechRate;
+            } catch (Throwable ignored) { }
+        }
 
         // 选语言：显式 "zh" 强用简体中文（缺失时静默跳过）；"en" 强用英文；空串保持自动识别。
         if ("zh".equals(lang)) {
@@ -220,23 +361,14 @@ public class OfflineTTSPlugin extends Plugin implements TextToSpeech.OnInitListe
             } catch (Throwable ignored) {
                 zhAvailability = TextToSpeech.LANG_NOT_SUPPORTED;
             }
-            if (zhAvailability < 0) {
-                JSObject res = new JSObject();
-                res.put("skipped", true);
-                call.resolve(res);
-                return;
-            }
-            int langResult = textToSpeech.setLanguage(Locale.SIMPLIFIED_CHINESE);
-            if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-                JSObject res = new JSObject();
-                res.put("skipped", true);
-                call.resolve(res);
+            if (zhAvailability < 0 || !applyLanguageIfNeeded(Locale.SIMPLIFIED_CHINESE)) {
+                resolveSkipped(call, false);
                 return;
             }
         } else if ("en".equals(lang)) {
-            textToSpeech.setLanguage(Locale.US);
+            applyLanguageIfNeeded(fallbackEnglishLocale);
         } else {
-            Locale chosen = Locale.US;
+            Locale chosen = fallbackEnglishLocale;
             if (hasCJK(text)) {
                 try {
                     if (textToSpeech.isLanguageAvailable(Locale.CHINA) >= 0) {
@@ -246,11 +378,8 @@ public class OfflineTTSPlugin extends Plugin implements TextToSpeech.OnInitListe
                     // 拿不到中文可用性就退回英文，不让朗读整体失败
                 }
             }
-            int langResult = textToSpeech.setLanguage(chosen);
-            if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-                // 选中的语言不可用，退回英文（英文在 onInit 已确认可用）
-                chosen = Locale.US;
-                textToSpeech.setLanguage(chosen);
+            if (!applyLanguageIfNeeded(chosen)) {
+                applyLanguageIfNeeded(fallbackEnglishLocale);
             }
         }
 
@@ -267,43 +396,76 @@ public class OfflineTTSPlugin extends Plugin implements TextToSpeech.OnInitListe
         String lastUtteranceId = null;
 
         int result = TextToSpeech.SUCCESS;
-        if (cold) {
-            // 冷通道：静音 240ms 先把音频流打通，正文用 QUEUE_ADD 接在它后面。
-            // 代价只是第一次发音晚 0.24 秒出声，换来整句完整。
-            textToSpeech.playSilentUtterance(WARMUP_MS, TextToSpeech.QUEUE_FLUSH, "kaoyan-warmup-" + seq);
-            for (int i = 0; i < parts.size(); i++) {
-                String id = "kaoyan-u-" + seq + "-" + i;
-                result = textToSpeech.speak(parts.get(i), TextToSpeech.QUEUE_ADD, null, id);
-                if (result == TextToSpeech.ERROR) break;
-                lastUtteranceId = id;
+        try {
+            if (cold) {
+                // 冷通道：先尝试静音 240ms 打通音频流，正文用 QUEUE_ADD 跟在后面。
+                // 若部分 Android TTS 引擎对 playSilentUtterance 或随后的 QUEUE_ADD 返回 ERROR，
+                // 立即退回 QUEUE_FLUSH 直播，绝不吞掉首词。
+                int warmupResult = textToSpeech.playSilentUtterance(
+                    WARMUP_MS,
+                    TextToSpeech.QUEUE_FLUSH,
+                    "kaoyan-warmup-" + seq
+                );
+                boolean warmupQueued = warmupResult == TextToSpeech.SUCCESS;
+                for (int i = 0; i < parts.size(); i++) {
+                    String id = "kaoyan-u-" + seq + "-" + i;
+                    Bundle params = buildSpeakParams(id);
+                    int queue = (i == 0 && !warmupQueued) ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
+                    result = textToSpeech.speak(parts.get(i), queue, params, id);
+                    if (result == TextToSpeech.ERROR && i == 0 && warmupQueued) {
+                        warmupQueued = false;
+                        result = textToSpeech.speak(parts.get(i), TextToSpeech.QUEUE_FLUSH, params, id);
+                    }
+                    if (result == TextToSpeech.ERROR) break;
+                    lastUtteranceId = id;
+                }
+            } else {
+                // 通道还热着：第一句 FLUSH 打断上一句，其余排队，保持连续点击跟手感
+                for (int i = 0; i < parts.size(); i++) {
+                    int queue = i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
+                    String id = "kaoyan-u-" + seq + "-" + i;
+                    Bundle params = buildSpeakParams(id);
+                    result = textToSpeech.speak(parts.get(i), queue, params, id);
+                    if (result == TextToSpeech.ERROR) break;
+                    lastUtteranceId = id;
+                }
             }
-        } else {
-            // 通道还热着：第一句 FLUSH 打断上一句，其余排队，保持连续点击跟手感
-            for (int i = 0; i < parts.size(); i++) {
-                int queue = i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
-                String id = "kaoyan-u-" + seq + "-" + i;
-                result = textToSpeech.speak(parts.get(i), queue, null, id);
-                if (result == TextToSpeech.ERROR) break;
-                lastUtteranceId = id;
-            }
+        } catch (Throwable ignored) {
+            result = TextToSpeech.ERROR;
         }
-        lastSpeakAt = now;
-        if (result == TextToSpeech.ERROR) {
+        if (result == TextToSpeech.ERROR || lastUtteranceId == null) {
+            try {
+                MusicPlayerPlugin.restoreVolumeNow();
+            } catch (Throwable ignored) { }
             call.reject("系统 TTS 无法播放", "NOT_AVAILABLE");
-        } else if (awaitEnd && lastUtteranceId != null) {
-            awaitingCall = call;
-            awaitingUtteranceId = lastUtteranceId;
         } else {
-            call.resolve(new JSObject());
+            lastSpeakAt = now;
+            if (awaitEnd) {
+                awaitingCall = call;
+                awaitingUtteranceId = lastUtteranceId;
+            } else {
+                call.resolve(new JSObject());
+            }
         }
     }
 
     @PluginMethod
-    public synchronized void stop(PluginCall call) {
-        if (textToSpeech != null) textToSpeech.stop();
-        // 主动停过就别假设通道还热着，下一句重新预热
-        lastSpeakAt = 0;
-        resolveAwaiting(true, null);
+    public void stop(PluginCall call) {
+        PluginCall oldPending;
+        PluginCall oldAwaiting;
+        synchronized (this) {
+            if (textToSpeech != null) {
+                try {
+                    textToSpeech.stop();
+                } catch (Throwable ignored) { }
+            }
+            // 主动停过就别假设通道还热着，下一句重新预热
+            lastSpeakAt = 0;
+            oldPending = takePendingLocked();
+            oldAwaiting = takeAwaitingLocked();
+        }
+        resolveSkipped(oldPending, true);
+        resolveInterrupted(oldAwaiting);
         // v4.2.0：发音被打断，立刻把背景音乐音量恢复正常
         try {
             MusicPlayerPlugin.restoreVolumeNow();
@@ -312,15 +474,33 @@ public class OfflineTTSPlugin extends Plugin implements TextToSpeech.OnInitListe
     }
 
     @Override
-    protected synchronized void handleOnDestroy() {
-        ready = false;
-        rejectPending("页面已关闭", "CANCELLED");
-        resolveAwaiting(true, null);
-        if (textToSpeech != null) {
-            textToSpeech.stop();
-            textToSpeech.shutdown();
-            textToSpeech = null;
+    protected void handleOnDestroy() {
+        PluginCall oldPending;
+        PluginCall oldAwaiting;
+        synchronized (this) {
+            ready = false;
+            initFailed = false;
+            currentLocale = null;
+            currentSpeechRate = DEFAULT_RATE;
+            lastSpeakAt = 0;
+            oldPending = takePendingLocked();
+            oldAwaiting = takeAwaitingLocked();
+            if (textToSpeech != null) {
+                try {
+                    textToSpeech.stop();
+                } catch (Throwable ignored) { }
+                try {
+                    textToSpeech.shutdown();
+                } catch (Throwable ignored) { }
+                textToSpeech = null;
+            }
         }
+        if (oldPending != null) {
+            try {
+                oldPending.reject("页面已关闭", "CANCELLED");
+            } catch (Throwable ignored) { }
+        }
+        resolveInterrupted(oldAwaiting);
         super.handleOnDestroy();
     }
 }

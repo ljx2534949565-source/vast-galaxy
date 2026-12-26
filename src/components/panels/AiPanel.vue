@@ -54,6 +54,34 @@
         </view>
       </view>
 
+      <!-- ── 英语二真题工坊（AI 阅读） 快捷入口卡 ── -->
+      <view
+        class="glass-card ai-exam-card fade-up"
+        role="button"
+        tabindex="0"
+        aria-label="打开英语二真题工坊（AI 阅读）"
+        @click="openExamStudio"
+        @keydown.enter.prevent="openExamStudio"
+        @keydown.space.prevent="openExamStudio"
+      >
+        <view class="ai-exam-icon">
+          <AppIcon name="book" :size="20" />
+        </view>
+        <view class="ai-exam-body">
+          <view class="ai-exam-head">
+            <text class="ai-exam-title">英语二真题工坊（AI 阅读）</text>
+            <text class="ai-exam-count" :class="{ 'is-has-wrong': exam.wrongQuestions.length > 0 }">
+              已刷 {{ exam.totalSubmittedCount }} 篇 · 错题 {{ exam.wrongQuestions.length }}
+            </text>
+          </view>
+          <text class="ai-exam-desc">定制题材生成阅读 Part A · 错词埋入 · 点词直达课程</text>
+        </view>
+        <view class="ai-exam-cta">
+          <text>开刷</text>
+          <AppIcon name="send" :size="14" />
+        </view>
+      </view>
+
       <!-- ── 上：云端模型卡片 ── -->
       <view class="glass-card provider-card cloud-provider fade-up">
         <view class="provider-head">
@@ -311,6 +339,7 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import StoryTheaterModal from '@/components/StoryTheaterModal.vue';
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
+import { useExamStore } from '@/stores/exam';
 import { getWordById } from '@/utils/wordLookup';
 import { useTTS } from '@/composables/useTTS';
 import { isValidApiKey, maskApiKey } from '@/utils/ai';
@@ -333,6 +362,7 @@ import { deleteStoredModel, formatModelSize, generate, generateStream as localGe
 
 const lab = useLabStore();
 const progress = useProgressStore();
+const exam = useExamStore();
 
 /** 两级界面：models=一级（云端/本地两张卡片各自进入对话），chat=二级（只对话） */
 const view = ref<'models' | 'chat'>('models');
@@ -377,6 +407,12 @@ function openStoryTheater() {
   void playTapFeedback();
   stopSpeaking();
   showStoryTheater.value = true;
+}
+
+function openExamStudio() {
+  void playTapFeedback();
+  stopSpeaking();
+  uni.navigateTo({ url: '/pages/exam/exam' });
 }
 
 /* ── 本地模型：加载 / 开关 / 状态 ── */
@@ -1060,6 +1096,7 @@ let removeSystemBack: (() => void) | null = null;
 
 onMounted(() => {
   if (!progress.loaded) progress.init();
+  exam.init();
   window.addEventListener('keyboardchange', onKeyboardChange);
   window.addEventListener('scroll', onScroll, { passive: true });
   readScroll();
@@ -1674,6 +1711,85 @@ html.is-wide .suggest-title { grid-column: 1 / -1; }
   font-weight: 750;
   line-height: 1.2;
 }
+/* ── 英语二真题工坊 快捷入口卡 ── */
+.ai-exam-card {
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+  padding: 24rpx 26rpx;
+  cursor: pointer;
+  border-color: rgba(67, 182, 141, .32);
+  background: linear-gradient(135deg, rgba(67, 182, 141, .14), var(--surface) 64%);
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.ai-exam-card:active {
+  transform: scale(.988);
+  opacity: .92;
+}
+.ai-exam-icon {
+  flex: none;
+  width: 68rpx;
+  height: 68rpx;
+  border-radius: 20rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(145deg, #2FA37C, #4C9FD6);
+  color: #FFFFFF;
+  box-shadow: 0 8rpx 20rpx rgba(47, 163, 124, .28);
+}
+.ai-exam-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+.ai-exam-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+.ai-exam-title {
+  color: var(--text);
+  font-size: 27rpx;
+  font-weight: 780;
+  line-height: 1.3;
+}
+.ai-exam-count {
+  padding: 3rpx 12rpx;
+  border-radius: 999rpx;
+  background: rgba(67, 182, 141, .16);
+  color: #248462;
+  font-size: 18rpx;
+  font-weight: 700;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+.ai-exam-count.is-has-wrong {
+  background: rgba(220, 113, 135, .15);
+  color: #c84b66;
+}
+.ai-exam-desc {
+  color: var(--text-secondary);
+  font-size: 20rpx;
+  line-height: 1.45;
+}
+.ai-exam-cta {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  padding: 12rpx 20rpx;
+  border-radius: 999rpx;
+  background: var(--surface-strong);
+  border: 1rpx solid rgba(67, 182, 141, .34);
+  color: #248462;
+  font-size: 21rpx;
+  font-weight: 750;
+  line-height: 1.2;
+}
 </style>
 
 <style>
@@ -1692,6 +1808,34 @@ html.glass-off .ai-story-card {
   border-color: var(--line);
 }
 html.is-wide .ai-story-card {
+  padding: 28rpx 32rpx;
+}
+html[data-theme="dark"] .ai-page .ai-exam-card,
+html.has-photo.photo-dark .ai-page .ai-exam-card {
+  border-color: rgba(94, 214, 170, .38);
+  background: linear-gradient(135deg, rgba(67, 182, 141, .22), var(--surface) 66%);
+}
+html[data-theme="dark"] .ai-page .ai-exam-count,
+html.has-photo.photo-dark .ai-page .ai-exam-count {
+  background: rgba(67, 182, 141, .22);
+  color: #8EE8C6;
+}
+html[data-theme="dark"] .ai-page .ai-exam-count.is-has-wrong,
+html.has-photo.photo-dark .ai-page .ai-exam-count.is-has-wrong {
+  background: rgba(220, 113, 135, .24);
+  color: #FFADBD;
+}
+html[data-theme="dark"] .ai-page .ai-exam-cta,
+html.has-photo.photo-dark .ai-page .ai-exam-cta {
+  background: rgba(67, 182, 141, .20);
+  border-color: rgba(110, 224, 182, .42);
+  color: #8EE8C6;
+}
+html.glass-off .ai-page .ai-exam-card {
+  background: var(--surface-strong);
+  border-color: var(--line);
+}
+html.is-wide .ai-page .ai-exam-card {
   padding: 28rpx 32rpx;
 }
 </style>

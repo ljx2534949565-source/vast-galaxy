@@ -236,12 +236,18 @@ onBeforeUnmount(() => {
 .confusable-word {
   flex: 1;
   min-width: 0;
-  font-size: 29rpx;
+  font-size: clamp(13px, 3.6vw, 15px);
   font-weight: 680;
   line-height: 1.32;
   color: var(--text);
-  overflow-wrap: anywhere;
-  word-break: break-word;
+  word-break: normal;
+  overflow-wrap: normal;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.confusable-word::-webkit-scrollbar {
+  display: none;
 }
 
 .confusable-seg.is-same {

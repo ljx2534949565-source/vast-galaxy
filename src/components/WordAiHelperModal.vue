@@ -9,7 +9,7 @@
     >
       <view class="wai-glow-bar" aria-hidden="true" />
 
-      <!-- 顶栏：标题 + 关闭 -->
+      <!-- 顶栏：标题 + 收藏 + 收藏夹 + 关闭 -->
       <view class="wai-head">
         <view class="wai-head-meta">
           <view class="wai-head-title-row">
@@ -17,13 +17,46 @@
               <AppIcon name="sparkles" :size="16" />
             </view>
             <text class="wai-title">AI 助记</text>
-            <text v-if="fromCache && content && !generating" class="wai-cache-badge">已缓存</text>
+            <text v-if="isPersisted && content && !generating" class="wai-cache-badge">
+              {{ savedSourceLabel ? `已永久保存 · ${savedSourceLabel}` : '已永久保存' }}
+            </text>
           </view>
           <text class="wai-subtitle">三段式考研速记 · 词根 / 真题例句 / 避坑</text>
         </view>
-        <button class="wai-close-btn" aria-label="关闭 AI 助记" @click="close">
-          <AppIcon name="close" :size="18" />
-        </button>
+        <view class="wai-head-actions">
+          <button
+            class="wai-fav-link"
+            aria-label="打开收藏夹"
+            @click="openFavoritesPage"
+          >
+            <text class="wai-fav-link-text">收藏夹</text>
+          </button>
+          <button
+            v-if="word"
+            class="wai-star-btn"
+            :class="{ on: isFavorite }"
+            :aria-label="isFavorite ? `取消收藏 ${word.word}` : `收藏 ${word.word}`"
+            :aria-pressed="isFavorite"
+            @click="toggleFavorite"
+          >
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              :fill="isFavorite ? 'currentColor' : 'none'"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+            </svg>
+          </button>
+          <button class="wai-close-btn" aria-label="关闭 AI 助记" @click="close">
+            <AppIcon name="close" :size="18" />
+          </button>
+        </view>
       </view>
 
       <!-- 主内容滚动区 -->
@@ -210,9 +243,6 @@ import { generateStream as localGenerateStream, runLocalExclusive } from '@/util
 import type { WordItem } from '@/utils/quiz';
 import { getStubbornBadge } from '@/utils/wrongStats';
 
-/** 模块级内存缓存：同一词本轮再次打开秒显，不重复消耗额度 */
-const mnemonicCache = new Map<number, string>();
-
 interface TextSegment {
   text: string;
   bold: boolean;
@@ -224,13 +254,20 @@ interface ParsedLine {
   segments: TextSegment[];
 }
 
-const props = defineProps<{
-  open: boolean;
-  word: WordItem | null;
-}>();
+const props = withDefaults(
+  defineProps<{
+    open: boolean;
+    word: WordItem | null;
+    regenerateOnOpen?: boolean;
+  }>(),
+  {
+    regenerateOnOpen: false
+  }
+);
 
 const emit = defineEmits<{
   (e: 'close'): void;
+  (e: 'saved', payload: { wordId: number; content: string; source: 'cloud' | 'local' }): void;
 }>();
 
 const lab = useLabStore();
@@ -240,11 +277,22 @@ const { speak, stop } = useTTS();
 const preferredEngine = ref<'cloud' | 'local'>('cloud');
 const content = ref('');
 const generating = ref(false);
-const fromCache = ref(false);
+const isPersisted = ref(false);
+const savedSource = ref<'cloud' | 'local' | null>(null);
 const errorMsg = ref('');
 const speaking = ref(false);
 const promptCopied = ref(false);
 const resultCopied = ref(false);
+
+const isFavorite = computed(() =>
+  props.word ? store.isWordFavorite(props.word.id) : false
+);
+
+const savedSourceLabel = computed(() => {
+  if (savedSource.value === 'cloud') return '云端';
+  if (savedSource.value === 'local') return '本地';
+  return '';
+});
 
 let genRunId = 0;
 let promptCopyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -374,6 +422,23 @@ function close() {
   emit('close');
 }
 
+function toggleFavorite() {
+  if (!props.word) return;
+  const next = store.toggleWordFavorite(props.word.id);
+  uni.showToast({
+    title: next ? '已收藏，连同助记归入收藏夹' : '已取消收藏',
+    icon: 'none',
+    duration: 1400
+  });
+}
+
+function openFavoritesPage() {
+  close();
+  uni.navigateTo({
+    url: '/pages/favorites/favorites'
+  });
+}
+
 function setEngine(engine: 'cloud' | 'local') {
   if (generating.value) return;
   preferredEngine.value = engine;
@@ -433,16 +498,21 @@ async function generateMnemonic(forceRefresh: boolean) {
   if (!target || !hasAnyEngine.value) return;
   if (generating.value) return;
 
-  if (!forceRefresh && mnemonicCache.has(target.id)) {
-    content.value = mnemonicCache.get(target.id) || '';
-    fromCache.value = true;
-    errorMsg.value = '';
-    return;
+  if (!forceRefresh) {
+    const saved = store.getWordAiNote(target.id);
+    if (saved && saved.content.trim()) {
+      content.value = saved.content;
+      isPersisted.value = true;
+      savedSource.value = saved.source;
+      errorMsg.value = '';
+      return;
+    }
   }
 
   const runId = ++genRunId;
   errorMsg.value = '';
-  fromCache.value = false;
+  isPersisted.value = false;
+  savedSource.value = null;
   content.value = '';
   generating.value = true;
 
@@ -483,8 +553,10 @@ async function generateMnemonic(forceRefresh: boolean) {
     }
     content.value = finalText;
     if (finalText) {
-      mnemonicCache.set(target.id, finalText);
-      fromCache.value = false;
+      store.saveWordAiNote(target.id, finalText, engine);
+      isPersisted.value = true;
+      savedSource.value = engine;
+      emit('saved', { wordId: target.id, content: finalText, source: engine });
     }
     if (!result.ok && result.error) {
       errorMsg.value = result.error;
@@ -504,20 +576,25 @@ function hydrateForCurrentWord() {
   errorMsg.value = '';
   promptCopied.value = false;
   resultCopied.value = false;
-  fromCache.value = false;
+  isPersisted.value = false;
+  savedSource.value = null;
   content.value = '';
 
   const target = props.word;
   if (!target) return;
 
-  if (mnemonicCache.has(target.id)) {
-    content.value = mnemonicCache.get(target.id) || '';
-    fromCache.value = true;
-    return;
+  if (!props.regenerateOnOpen) {
+    const saved = store.getWordAiNote(target.id);
+    if (saved && saved.content.trim()) {
+      content.value = saved.content;
+      isPersisted.value = true;
+      savedSource.value = saved.source;
+      return;
+    }
   }
 
   if (hasAnyEngine.value) {
-    void generateMnemonic(false);
+    void generateMnemonic(!!props.regenerateOnOpen);
   }
 }
 
@@ -666,6 +743,60 @@ onBeforeUnmount(() => {
   color: var(--text-secondary);
   font-size: 21rpx;
   line-height: 1.35;
+}
+
+.wai-head-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+}
+
+.wai-fav-link {
+  flex: 0 0 auto;
+  height: 54rpx;
+  margin: 0;
+  padding: 0 16rpx;
+  border-radius: 17rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.28);
+  background: rgba(var(--accent-rgb), 0.10);
+  color: var(--accent-ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 120ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.wai-fav-link::after { border: 0; }
+.wai-fav-link:active { transform: scale(0.93); }
+.wai-fav-link-text {
+  font-size: 20rpx;
+  font-weight: 720;
+  line-height: 1;
+}
+
+.wai-star-btn {
+  flex: 0 0 auto;
+  width: 54rpx;
+  height: 54rpx;
+  margin: 0;
+  padding: 0;
+  border-radius: 17rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 120ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.wai-star-btn::after { border: 0; }
+.wai-star-btn:active { transform: scale(0.9); }
+.wai-star-btn.on {
+  border-color: rgba(245, 158, 11, 0.50);
+  background: rgba(245, 158, 11, 0.18);
+  color: #d97706;
 }
 
 .wai-close-btn {
@@ -1167,6 +1298,8 @@ onBeforeUnmount(() => {
   .wai-cursor,
   .wai-dot,
   .wai-btn,
+  .wai-fav-link,
+  .wai-star-btn,
   .wai-close-btn,
   .wai-speak-btn,
   .wai-copy-prompt-btn {
@@ -1216,5 +1349,11 @@ html.glass-liquid .word-ai-mask .word-ai-card {
 html.glass-off .word-ai-mask .word-ai-card {
   background: var(--dialog-fill);
   border-color: var(--line);
+}
+html[data-theme="dark"] .word-ai-mask .wai-star-btn.on,
+html.has-photo.photo-dark .word-ai-mask .wai-star-btn.on {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.50);
+  background: rgba(251, 191, 36, 0.20);
 }
 </style>

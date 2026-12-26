@@ -94,13 +94,24 @@
         <!-- 和学新词同一套结构：左列题卡、右列选项；手机上自动按 order 排成上下 -->
         <view class="quiz-cols">
           <view class="quiz-col quiz-col-prompt">
-            <view :key="`prompt-${questionKey}`" class="question-card glass-card" :class="[feedback, { 'is-zh2en': isZh2En }]">
+            <view :key="`prompt-${questionKey}`" class="question-card glass-card" :class="[feedback, { 'is-zh2en': isZh2En, 'is-temp-burning': currentWordTemp?.level === 'burning', 'is-temp-frozen': currentWordTemp?.level === 'frozen' }]">
+              <view
+                v-if="currentWordTemp && (currentWordTemp.level === 'burning' || currentWordTemp.level === 'frozen')"
+                class="quiz-temp-edge"
+                :class="`is-${currentWordTemp.level}`"
+                aria-hidden="true"
+              />
+              <view v-if="currentWordTemp && currentWordTemp.level !== 'unlearned'" class="quiz-prompt-top">
+                <view class="quiz-temp-badge" :class="`is-${currentWordTemp.level}`">
+                  <text>{{ currentWordTemp.shortText }}</text>
+                </view>
+              </view>
               <view class="question-meta">{{ stageMeta }}</view>
               <view class="question-word serif" :class="wordClass">{{ promptText }}</view>
-              <button v-if="!isZh2En" class="sound-button" @click="speak(question.word.word).catch(() => undefined)">
+              <button v-if="!isZh2En" class="sound-button" @click="speak(question.word.word, { lang: 'en' }).catch(() => undefined)">
                 <AppIcon name="volume" :size="21" /><text class="serif">{{ question.word.phonetic || '听发音' }}</text>
               </button>
-              <view v-else-if="locked" class="reveal-row" @click="speak(question.word.word).catch(() => undefined)">
+              <view v-else-if="locked" class="reveal-row" @click="speak(question.word.word, { lang: 'en' }).catch(() => undefined)">
                 <AppIcon name="volume" :size="16" />
                 <text class="reveal-word serif">{{ question.word.word }}</text>
               </view>
@@ -146,10 +157,28 @@
             <view class="answer-feedback">
               <view class="answer-note" :class="noteTone ? `note-${noteTone}` : ''">{{ note }}</view>
               <text
+                v-if="locked && pulledFromKnown"
+                class="quiz-pulled-pill"
+                role="status"
+              >↺ 已从已学会拉回未学会</text>
+              <text
                 v-if="currentWrongBadge"
                 class="wrong-history-pill"
                 :class="`is-${currentWrongBadge.level}`"
               >历史错 {{ currentWrongBadge.count }} 次</text>
+              <button
+                v-if="locked && question"
+                class="quiz-fav-chip"
+                :class="{ 'is-on': isCurrentFavorite }"
+                :aria-pressed="isCurrentFavorite"
+                :aria-label="isCurrentFavorite ? `取消收藏 ${question.word.word}` : `收藏 ${question.word.word}`"
+                @click.stop="toggleCurrentFavorite"
+              >
+                <svg class="quiz-fav-svg" width="13" height="13" viewBox="0 0 24 24" :fill="isCurrentFavorite ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m12 2.8 2.84 5.75 6.35.92-4.6 4.48 1.09 6.33L12 17.28l-5.68 3 1.09-6.33-4.6-4.48 6.35-.92L12 2.8Z" />
+                </svg>
+                <text>{{ isCurrentFavorite ? '已收藏' : '收藏' }}</text>
+              </button>
               <button
                 v-if="locked && question"
                 class="ai-helper-chip"
@@ -256,16 +285,18 @@ import WordAiHelperModal from '@/components/WordAiHelperModal.vue';
 import words from '@/data/wordsData';
 import { getRareMeaning } from '@/data/rareMeanings';
 import { isComboMilestone, pickCheerMessage, type CheerEvent, type CheerMessage } from '@/utils/cheer';
-import { isVisualTwin } from '@/utils/confusables';
+import { isGenuineConfusable } from '@/utils/confusables';
 import { buildEmergencyKit, normalizeEmergencyLimit, type EmergencyLimit } from '@/utils/emergencyKit';
 import { buildDailyReport, localDateKey } from '@/utils/heatmap';
+import { computeWordTemperature } from '@/utils/memoryTemp';
 import { createQuizFrom, type QuizQuestion, type WordItem } from '@/utils/quiz';
 import { getWordById } from '@/utils/wordLookup';
 import { getQuizLessons, saveQuizLessons } from '@/utils/storage';
+import { useAiContextStore } from '@/stores/aiContext';
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
-import { useTTS } from '@/composables/useTTS';
+import { resolveAutoSpeakAction, useTTS } from '@/composables/useTTS';
 import { applyBgmMood } from '@/utils/musicPlayer';
 import { playCorrectFeedback, playCorrectSound, playTapFeedback, playWrongFeedback, playWrongSound } from '@/utils/feedback';
 import { RANK_MIN_ANSWERS, RANK_MIN_ACCURACY, paceForRound } from '@/utils/pace';
@@ -288,6 +319,7 @@ import { scrollPageTop } from '@/utils/scroll';
 const store = useProgressStore();
 const settings = useSettingsStore();
 const lab = useLabStore();
+const aiContext = useAiContextStore();
 const { speak, stop } = useTTS();
 // 直接从 H5 深链进来时 onLaunch 可能还没跑完，这里补一次
 if (!store.loaded) store.init();
@@ -331,6 +363,7 @@ let collapseTimer: ReturnType<typeof setTimeout> | null = null;
 const praise = ref('');
 const note = ref('');
 const noteTone = ref<'' | 'correct' | 'wrong'>('');
+const pulledFromKnown = ref(false);
 const wrongPickedWord = ref<WordItem | null>(null);
 const wrongPickedIsTwin = ref(false);
 const combo = ref(0);
@@ -361,12 +394,63 @@ const pool = computed(() => {
   return (words as WordItem[]).filter((word) => picked.has(word.lesson ?? 0));
 });
 const question = computed(() => questions.value[index.value]);
+const currentWordTemp = computed(() => {
+  const w = question.value?.word;
+  if (!w) return null;
+  return computeWordTemperature(w.id, store.progress[String(w.id)], {
+    wrongCount: store.wrongCountOf(w.id)
+  });
+});
+const isCurrentFavorite = computed(() => (question.value ? store.isWordFavorite(question.value.word.id) : false));
 const currentWrongBadge = computed(() => {
   if (!locked.value || !question.value) return null;
   const badge = getStubbornBadge(store.wrongCountOf(question.value.word.id));
   return badge.level === 'none' ? null : badge;
 });
 const currentRareMeaning = computed(() => (locked.value && question.value ? getRareMeaning(question.value.word.word) : null));
+function syncAiContext() {
+  if (state.value === 'running' && question.value) {
+    const w = question.value.word;
+    const unit = Math.ceil((w.lesson ?? 1) / LESSONS_PER_UNIT);
+    const rare = getRareMeaning(w.word);
+    const hints: string[] = [
+      emergencyMode.value ? '考前保命急救测验' : '快速测验',
+      `方向：${activeDirection.value === 'zh2en' ? '中→英' : '英→中'}`,
+      `第 ${index.value + 1}/${questions.value.length} 题`
+    ];
+    if (locked.value) {
+      hints.push(pickedId.value === w.id ? '本题已答对' : '本题已答错');
+    }
+    if (rare && locked.value) {
+      hints.push(`熟词僻义：${rare.highlight}`);
+    }
+    aiContext.setContext({
+      page: 'quiz',
+      label: `正在测验：${w.word}`,
+      word: {
+        id: w.id,
+        word: w.word,
+        phonetic: w.phonetic,
+        meaning: w.meaning,
+        unit,
+        lesson: w.lesson
+      },
+      extraHint: hints.join(' · ')
+    });
+    return;
+  }
+  aiContext.setContext({
+    page: 'quiz',
+    label: state.value === 'result' ? `测验结果（${accuracy.value}%）` : '快速测验',
+    word: null,
+    extraHint: state.value === 'result'
+      ? `答对 ${score.value}/${questions.value.length} 题`
+      : `已选 ${selected.value.length} 课 · ${pool.value.length} 词`
+  });
+}
+watch([state, question, locked, pickedId, activeDirection, emergencyMode, index, () => questions.value.length], () => {
+  syncAiContext();
+});
 function examDayOf(year: number) {
   const saturdays: number[] = [];
   for (let day = 1; day <= 31; day++) {
@@ -482,12 +566,25 @@ function formatClock(ms: number) {
   const seconds = total % 60;
   return minutes > 0 ? `${minutes}:${String(seconds).padStart(2, '0')}` : `${seconds}s`;
 }
+function syncAutoSpeakForCurrent() {
+  const action = resolveAutoSpeakAction({
+    autoSpeak: settings.autoSpeak,
+    word: state.value === 'running' ? question.value?.word.word : null,
+    direction: activeDirection.value
+  });
+  if (action.type === 'speak') {
+    speak(action.word, { silent: true, lang: 'en' }).catch(() => undefined);
+  } else if (action.type === 'stop') {
+    stop();
+  }
+}
 function setDirection(mode: DirectionMode) {
   if (directionMode.value === mode) return;
   settings.setDirection(mode);
   directionPlan.value = planDirections(mode, questions.value.length);
   if (question.value && state.value === 'running') {
     activeDirection.value = directionPlan.value[index.value] ?? resolveDirection(mode);
+    if (!locked.value) syncAutoSpeakForCurrent();
   }
   void playTapFeedback();
 }
@@ -669,6 +766,7 @@ function startQuiz() {
   state.value = questions.value.length ? 'running' : 'setup';
   startClock();
   setupQuestion();
+  syncAutoSpeakForCurrent();
   scrollPageTop(200);
 }
 function setupQuestion() {
@@ -685,6 +783,7 @@ function setupQuestion() {
   feedback.value = '';
   note.value = '';
   noteTone.value = '';
+  pulledFromKnown.value = false;
   wrongPickedWord.value = null;
   wrongPickedIsTwin.value = false;
   orbPausedAutoNext = false;
@@ -747,14 +846,20 @@ function answer(id: number) {
     const pickedWord = current.options.find((option) => option.id === id) ?? null;
     if (pickedWord && pickedWord.id !== current.word.id) {
       const record = store.recordConfusion(current.word.id, pickedWord.id);
-      wrongPickedWord.value = pickedWord;
-      wrongPickedIsTwin.value = record ? record.visualTwin : isVisualTwin(current.word.word, pickedWord.word);
+      if (record && isGenuineConfusable(current.word.word, pickedWord.word)) {
+        wrongPickedWord.value = pickedWord;
+        wrongPickedIsTwin.value = record.visualTwin;
+      } else {
+        wrongPickedWord.value = null;
+        wrongPickedIsTwin.value = false;
+      }
     } else {
       wrongPickedWord.value = null;
       wrongPickedIsTwin.value = false;
     }
     // 只进错题本，不碰背诵进度：快速测验是"抽查"，不该把没学的课标成学过
-    store.recordMistake(current.word.id, 'quiz');
+    const pulled = store.recordMistake(current.word.id, 'quiz');
+    pulledFromKnown.value = !!pulled;
     sessionWrongWords.value = recordSessionMistake(sessionWrongWords.value, current.word);
     feedback.value = 'feedback-wrong';
     void playWrongFeedback();
@@ -805,11 +910,16 @@ function nextQuestion() {
   }
   index.value += 1;
   setupQuestion();
-  if (settings.autoSpeak && question.value && !isZh2En.value) {
-    speak(question.value.word.word, { silent: true }).catch(() => undefined);
-  }
+  syncAutoSpeakForCurrent();
   // H5 里点屏幕外的按钮会让 .page 自己 scrollTop 一下，不归零下一题会顶出屏幕
   scrollPageTop(160);
+}
+function toggleCurrentFavorite() {
+  const current = question.value;
+  if (!current) return;
+  const saved = store.toggleWordFavorite(current.word.id);
+  void playTapFeedback();
+  uni.showToast({ title: saved ? '已收藏到收藏夹' : '已取消收藏', icon: 'none', duration: 1200 });
 }
 function goBack() {
   uni.navigateBack({ delta: 1, fail: () => uni.reLaunch({ url: '/pages/index/index' }) });
@@ -839,9 +949,11 @@ onLoad((parameter) => {
     emergencyMode.value = false;
     emergencyPool.value = [];
   }
+  syncAiContext();
 });
 onShow(() => {
   reportDayKey.value = localDateKey();
+  syncAiContext();
   triggerQuizBgm();
 });
 onUnload(() => {
@@ -853,6 +965,7 @@ onUnload(() => {
   aiHelperOpen.value = false;
   aiHelperOpenedAt = 0;
   resetSessionMistakes();
+  aiContext.clearContext('quiz');
   if (collapseTimer) clearTimeout(collapseTimer);
   stopClock();
   stop();
@@ -943,7 +1056,7 @@ onUnload(() => {
 .question-card {
   position: relative; overflow: hidden; isolation: isolate;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  padding: 46rpx 30rpx 40rpx; text-align: center;
+  padding: 28rpx 30rpx 40rpx; text-align: center;
   border: 1rpx solid transparent;
   background:
     linear-gradient(158deg, var(--glass-tint) 0%, var(--glass-tint-2) 48%, var(--glass-tint) 100%) padding-box,
@@ -952,6 +1065,69 @@ onUnload(() => {
   backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
   box-shadow: 0 30rpx 58rpx -26rpx var(--shadow-dark), inset 0 2rpx 0 var(--glass-sheen);
   animation: prompt-fly-in 420ms cubic-bezier(.2, .86, .28, 1) both;
+}
+.quiz-temp-edge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 5rpx;
+  pointer-events: none;
+  z-index: 2;
+}
+.quiz-temp-edge.is-burning {
+  background: linear-gradient(90deg, rgba(249, 115, 22, 0.18), rgba(245, 158, 11, 0.92), rgba(239, 68, 68, 0.88), rgba(249, 115, 22, 0.18));
+}
+.quiz-temp-edge.is-frozen {
+  background: linear-gradient(90deg, rgba(96, 165, 250, 0.16), rgba(56, 189, 248, 0.88), rgba(147, 197, 253, 0.92), rgba(96, 165, 250, 0.16));
+}
+.question-card.is-temp-burning {
+  box-shadow: 0 30rpx 58rpx -26rpx var(--shadow-dark), 0 -4rpx 26rpx -10rpx rgba(249, 115, 22, 0.28), inset 0 2rpx 0 rgba(251, 191, 36, 0.42);
+}
+.question-card.is-temp-frozen {
+  box-shadow: 0 30rpx 58rpx -26rpx var(--shadow-dark), 0 -4rpx 26rpx -10rpx rgba(96, 165, 250, 0.26), inset 0 2rpx 0 rgba(147, 197, 253, 0.42);
+}
+.quiz-prompt-top {
+  position: relative;
+  z-index: 3;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  margin-bottom: 10rpx;
+}
+.quiz-temp-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  font-size: 19rpx;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.quiz-temp-badge.is-burning {
+  color: #c2410c;
+  background: rgba(249, 115, 22, 0.14);
+  border-color: rgba(249, 115, 22, 0.36);
+}
+.quiz-temp-badge.is-warm {
+  color: #a16207;
+  background: rgba(234, 179, 8, 0.14);
+  border-color: rgba(234, 179, 8, 0.34);
+}
+.quiz-temp-badge.is-cool {
+  color: #0369a1;
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.34);
+}
+.quiz-temp-badge.is-frozen {
+  color: #1d4ed8;
+  background: rgba(96, 165, 250, 0.16);
+  border-color: rgba(96, 165, 250, 0.42);
 }
 @keyframes prompt-fly-in {
   0% { opacity: 0; transform: translate3d(0, 38rpx, 0) scale(.972); }
@@ -1081,6 +1257,44 @@ onUnload(() => {
 }
 .ai-helper-chip::after { border: 0; }
 .ai-helper-chip:active { transform: scale(0.95); opacity: 0.85; }
+.quiz-fav-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  height: 44rpx;
+  margin: 0;
+  padding: 0 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  font-size: 20rpx;
+  font-weight: 680;
+  line-height: 44rpx;
+  white-space: nowrap;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.quiz-fav-chip::after { border: 0; }
+.quiz-fav-chip:active { transform: scale(0.95); opacity: 0.85; }
+.quiz-fav-chip.is-on {
+  border-color: rgba(245, 158, 11, 0.48);
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+}
+.quiz-fav-svg { display: block; flex: 0 0 auto; }
+.quiz-pulled-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3rpx 14rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(217, 119, 6, 0.42);
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  font-size: 19rpx;
+  font-weight: 720;
+  line-height: 1.4;
+  white-space: nowrap;
+}
 .rare-alert {
   display: flex;
   flex-direction: column;
@@ -1273,5 +1487,41 @@ html.glass-off.has-photo.photo-dark .rare-alert {
   background: #451a03;
   border-color: #f59e0b;
   box-shadow: none;
+}
+html[data-theme="dark"] .quiz-temp-badge.is-burning,
+html.has-photo.photo-dark .quiz-temp-badge.is-burning {
+  color: #fdba74;
+  background: rgba(249, 115, 22, 0.22);
+  border-color: rgba(251, 146, 60, 0.48);
+}
+html[data-theme="dark"] .quiz-temp-badge.is-warm,
+html.has-photo.photo-dark .quiz-temp-badge.is-warm {
+  color: #fde047;
+  background: rgba(234, 179, 8, 0.20);
+  border-color: rgba(250, 204, 21, 0.42);
+}
+html[data-theme="dark"] .quiz-temp-badge.is-cool,
+html.has-photo.photo-dark .quiz-temp-badge.is-cool {
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.20);
+  border-color: rgba(56, 189, 248, 0.42);
+}
+html[data-theme="dark"] .quiz-temp-badge.is-frozen,
+html.has-photo.photo-dark .quiz-temp-badge.is-frozen {
+  color: #93c5fd;
+  background: rgba(96, 165, 250, 0.22);
+  border-color: rgba(147, 197, 253, 0.48);
+}
+html[data-theme="dark"] .quiz-fav-chip.is-on,
+html.has-photo.photo-dark .quiz-fav-chip.is-on {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.24);
+  border-color: rgba(251, 191, 36, 0.50);
+}
+html[data-theme="dark"] .quiz-pulled-pill,
+html.has-photo.photo-dark .quiz-pulled-pill {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(251, 191, 36, 0.48);
 }
 </style>

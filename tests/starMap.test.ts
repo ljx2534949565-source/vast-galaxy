@@ -4,9 +4,16 @@ import type { ScopeCell } from '@/utils/scopes';
 import {
   STAR_MAP_HEIGHT,
   STAR_MAP_WIDTH,
+  UNIT_DOMAINS,
   buildStarMap,
+  buildStarfield,
+  computeFocusTransform,
+  pickFocusUnit,
   resolveStarTier
 } from '@/utils/starMap';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const FIXED_NOW = Date.UTC(2026, 11, 27, 12, 0, 0);
 
 function makeLessonBoard(overrides: Partial<Record<number, Partial<ScopeCell>>> = {}): ScopeCell[] {
   return Array.from({ length: 40 }, (_, i) => {
@@ -44,7 +51,6 @@ describe('starMap', () => {
     expect(resolveStarTier('learning', null)).toBe('glimmer');
     expect(resolveStarTier('learning', '神明')).toBe('glimmer');
 
-    // Supernova: index 0..9 ('挂' .. '夯')
     for (const title of [
       '挂',
       '超越神了',
@@ -60,21 +66,43 @@ describe('starMap', () => {
       expect(resolveStarTier('done', title), title).toBe('supernova');
     }
 
-    // Purple: index 10..12 ('半步夯' / '顶级' / '人上人')
     for (const title of ['半步夯', '顶级', '人上人']) {
       expect(resolveStarTier('done', title), title).toBe('purple');
     }
 
-    // Blue: slower / unknown / null / inherited
     for (const title of ['NPC', '还得多练', '不做评价', '未知称号', null]) {
       expect(resolveStarTier('done', title), String(title)).toBe('blue');
     }
   });
 
-  it('builds deterministic 40-star layout within safe margins and without overlap', () => {
+  it('defines 10 exclusive named star domains with distinct nebula and accent palettes', () => {
+    expect(UNIT_DOMAINS).toHaveLength(10);
+    const expectedNames = [
+      'Unit 1 · 启明星域',
+      'Unit 2 · 弦月星湾',
+      'Unit 3 · 极光走廊',
+      'Unit 4 · 蓝巨星海',
+      'Unit 5 · 紫微星环',
+      'Unit 6 · 苍穹裂谷',
+      'Unit 7 · 琥珀星云',
+      'Unit 8 · 织女渡口',
+      'Unit 9 · 银心漩涡',
+      'Unit 10 · 终焉星云'
+    ];
+    expect(UNIT_DOMAINS.map((d) => d.domainName)).toEqual(expectedNames);
+    const nebulaSet = new Set(UNIT_DOMAINS.map((d) => d.nebulaColor));
+    expect(nebulaSet.size).toBe(10);
+    for (const domain of UNIT_DOMAINS) {
+      expect(domain.accentColor).toMatch(/^#[0-9a-fA-F]{6}$/);
+      expect(domain.nebulaColor).toContain('rgba(');
+      expect(domain.subtitle.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('builds deterministic 40-planet spacious layout with curved Bezier SVG paths', () => {
     const board = makeLessonBoard();
-    const mapA = buildStarMap({ lessonBoard: board, allWords: [] });
-    const mapB = buildStarMap({ lessonBoard: board, allWords: [] });
+    const mapA = buildStarMap({ lessonBoard: board, allWords: [], now: FIXED_NOW });
+    const mapB = buildStarMap({ lessonBoard: board, allWords: [], now: FIXED_NOW });
 
     expect(mapA).toEqual(mapB);
     expect(mapA.width).toBe(STAR_MAP_WIDTH);
@@ -82,15 +110,17 @@ describe('starMap', () => {
     expect(mapA.nodes).toHaveLength(40);
     expect(mapA.clusters).toHaveLength(10);
 
-    // Margins >= 120 on all four sides
+    // Safe margins >= 120 on all four sides and generous planet tap radii (62–78px diameter)
     for (const node of mapA.nodes) {
       expect(node.x).toBeGreaterThanOrEqual(120);
       expect(node.x).toBeLessThanOrEqual(STAR_MAP_WIDTH - 120);
       expect(node.y).toBeGreaterThanOrEqual(120);
       expect(node.y).toBeLessThanOrEqual(STAR_MAP_HEIGHT - 120);
+      expect(node.radius).toBeGreaterThanOrEqual(31);
+      expect(node.radius).toBeLessThanOrEqual(39);
     }
 
-    // No overlapping stars (minimum pairwise distance >= 40px)
+    // Generous spacing: no overlapping big planets (minimum pairwise distance >= 100px)
     let minDist = Infinity;
     for (let i = 0; i < mapA.nodes.length; i += 1) {
       for (let j = i + 1; j < mapA.nodes.length; j += 1) {
@@ -100,16 +130,47 @@ describe('starMap', () => {
         if (dist < minDist) minDist = dist;
       }
     }
-    expect(minDist).toBeGreaterThanOrEqual(40);
+    expect(minDist).toBeGreaterThanOrEqual(100);
 
-    // 3 intra-unit links per unit (30) + 9 inter-unit bridges = 39 links
+    // 3 intra-unit quadratic Bezier links per unit (30) + 9 inter-unit cubic S-bridges = 39 links
     const intra = mapA.links.filter((link) => !link.interUnit);
     const bridges = mapA.links.filter((link) => link.interUnit);
     expect(intra).toHaveLength(30);
     expect(bridges).toHaveLength(9);
+
+    for (const link of intra) {
+      expect(link.pathD).toMatch(/^M .+ Q .+$/);
+    }
+    for (const link of bridges) {
+      expect(link.pathD).toMatch(/^M .+ C .+$/);
+    }
   });
 
-  it('computes status, rank bg/fg enrichment, mistakeCount, lit links, and summary accurately', () => {
+  it('builds deterministic 3-layer starfield inside canvas bounds', () => {
+    const sfA = buildStarfield(STAR_MAP_WIDTH, STAR_MAP_HEIGHT);
+    const sfB = buildStarfield(STAR_MAP_WIDTH, STAR_MAP_HEIGHT);
+    expect(sfA).toEqual(sfB);
+    expect(sfA.length).toBeGreaterThanOrEqual(200);
+
+    const layer1 = sfA.filter((d) => d.layer === 1);
+    const layer2 = sfA.filter((d) => d.layer === 2);
+    const layer3 = sfA.filter((d) => d.layer === 3);
+    expect(layer1.length).toBeGreaterThan(0);
+    expect(layer2.length).toBeGreaterThan(0);
+    expect(layer3.length).toBeGreaterThan(0);
+
+    for (const dot of sfA) {
+      expect(dot.x).toBeGreaterThanOrEqual(0);
+      expect(dot.x).toBeLessThanOrEqual(STAR_MAP_WIDTH);
+      expect(dot.y).toBeGreaterThanOrEqual(0);
+      expect(dot.y).toBeLessThanOrEqual(STAR_MAP_HEIGHT);
+      expect(dot.r).toBeGreaterThan(0);
+      expect(dot.opacity).toBeGreaterThan(0);
+      expect(dot.opacity).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('computes status, rank enrichment, mistakeCount, memory temperatures, and summary accurately', () => {
     const board = makeLessonBoard({
       1: {
         done: true,
@@ -121,7 +182,7 @@ describe('starMap', () => {
         done: true,
         left: 0,
         best: 2.2,
-        rank: { title: '顶级', dot: '#2A4FA8' } // simulates accuracy-capped rank
+        rank: { title: '顶级', dot: '#2A4FA8' }
       },
       3: {
         inherited: true,
@@ -131,7 +192,7 @@ describe('starMap', () => {
       },
       4: {
         done: false,
-        left: 35, // 35 learned -> learning
+        left: 35,
         best: null,
         rank: null
       },
@@ -148,7 +209,22 @@ describe('starMap', () => {
       lessonBoard: board,
       allWords: words,
       wrongCounts: { '1': 2, '4': 1, '5': 3 },
-      mistakeIds: new Set([1, 2]) // word 1 counted once even though in both sources
+      mistakeIds: new Set([1, 2]),
+      progress: {
+        // Lesson 1: recently studied 3 hours ago -> burning
+        '1': { wordId: 1, status: 'mastered', interval: 4, repetitions: 3, lastReviewedAt: FIXED_NOW - 3 * 60 * 60 * 1000, dueDate: FIXED_NOW + 4 * DAY_MS },
+        '2': { wordId: 2, status: 'learning', interval: 1, repetitions: 1, lastReviewedAt: FIXED_NOW - 2 * 60 * 60 * 1000, dueDate: FIXED_NOW + DAY_MS },
+        // Lesson 2: studied 18 days ago -> frozen & needsThaw
+        '4': { wordId: 4, status: 'mastered', interval: 4, repetitions: 2, lastReviewedAt: FIXED_NOW - 18 * DAY_MS, dueDate: FIXED_NOW - 14 * DAY_MS },
+        // Lesson 5: studied 2 days ago -> warm
+        '5': { wordId: 5, status: 'mastered', interval: 6, repetitions: 2, lastReviewedAt: FIXED_NOW - 2 * DAY_MS, dueDate: FIXED_NOW + 4 * DAY_MS }
+      },
+      scopeTimes: {
+        'lesson:1': { at: FIXED_NOW - 2 * 60 * 60 * 1000 },
+        'lesson:2': { at: FIXED_NOW - 18 * DAY_MS },
+        'lesson:5': { at: FIXED_NOW - 2 * DAY_MS }
+      },
+      now: FIXED_NOW
     });
 
     const n1 = map.nodes.find((n) => n.lessonId === 1)!;
@@ -160,19 +236,25 @@ describe('starMap', () => {
 
     expect(n1.status).toBe('done');
     expect(n1.starTier).toBe('supernova');
+    expect(n1.temp.level).toBe('burning');
+    expect(n1.temp.needsThaw).toBe(false);
     expect(n1.rank?.bg).toContain('#FF6F9C');
     expect(n1.rank?.fg).toBe('#FFFFFF');
     expect(n1.progressRatio).toBe(1);
-    expect(n1.mistakeCount).toBe(2); // word 1 (deduped) + word 2
+    expect(n1.mistakeCount).toBe(2);
 
     expect(n2.status).toBe('done');
     expect(n2.starTier).toBe('purple');
+    expect(n2.temp.level).toBe('frozen');
+    expect(n2.temp.needsThaw).toBe(true);
+    expect(n2.temp.daysSince).toBe(18);
     expect(n2.rank?.title).toBe('顶级');
-    expect(n2.rank?.bg).toContain('#2A4FA8'); // enriched from rank title, not capped bestAvg
+    expect(n2.rank?.bg).toContain('#2A4FA8');
     expect(n2.mistakeCount).toBe(1);
 
     expect(n3.status).toBe('done');
     expect(n3.starTier).toBe('blue');
+    expect(n3.temp.level).toBe('unlearned');
     expect(n3.rank).toBeNull();
 
     expect(n4.status).toBe('learning');
@@ -182,25 +264,33 @@ describe('starMap', () => {
 
     expect(n5.status).toBe('done');
     expect(n5.starTier).toBe('blue');
+    expect(n5.temp.level).toBe('warm');
     expect(n5.rank?.title).toBe('不做评价');
-    expect(n5.rank?.bg).toContain('#A7AEBE');
     expect(n5.mistakeCount).toBe(1);
 
     expect(n6.status).toBe('unstarted');
     expect(n6.starTier).toBe('dust');
-    expect(n6.progressRatio).toBe(0);
+    expect(n6.temp.level).toBe('unlearned');
 
-    // Link 1-2 lit, 2-3 lit, 3-4 unlit, bridge 4-5 unlit
+    // Link states
     expect(map.links.find((l) => l.fromId === 1 && l.toId === 2)?.lit).toBe(true);
     expect(map.links.find((l) => l.fromId === 2 && l.toId === 3)?.lit).toBe(true);
     expect(map.links.find((l) => l.fromId === 3 && l.toId === 4)?.lit).toBe(false);
     expect(map.links.find((l) => l.interUnit && l.fromId === 4 && l.toId === 5)?.lit).toBe(false);
 
-    // Cluster 1 stats
+    // Cluster 1 enriched stats
     const u1 = map.clusters.find((c) => c.unitId === 1)!;
+    expect(u1.domainName).toBe('Unit 1 · 启明星域');
+    expect(u1.shortDomain).toBe('启明星域');
     expect(u1.litCount).toBe(3);
     expect(u1.totalCount).toBe(4);
     expect(u1.supernovaCount).toBe(1);
+    expect(u1.burningCount).toBe(1);
+    expect(u1.frozenCount).toBe(1);
+    expect(u1.lessons).toHaveLength(4);
+    expect(u1.learnedWords).toBe(245);
+    expect(u1.totalWords).toBe(280);
+    expect(u1.progressRatio).toBeCloseTo(245 / 280);
 
     // Summary stats
     expect(map.summary).toEqual({
@@ -208,8 +298,54 @@ describe('starMap', () => {
       learningCount: 1,
       totalCount: 40,
       supernovaCount: 1,
+      frozenCount: 1,
+      burningCount: 1,
+      learnedWords: 315,
+      totalWords: 2800,
       overallPercent: 10
     });
+  });
+
+  it('pickFocusUnit prioritizes learning, then unstarted, then Unit 10 when all lit', () => {
+    // 1. Unit 3 has learning, Unit 1 unstarted -> picks Unit 3
+    const learningBoard = makeLessonBoard({
+      10: { done: false, left: 30 } // Lesson 10 is in Unit 3
+    });
+    expect(pickFocusUnit(buildStarMap({ lessonBoard: learningBoard, allWords: [] }))).toBe(3);
+
+    // 2. Unit 1–2 done, no learning anywhere -> picks first unstarted Unit 3
+    const done12: Partial<Record<number, Partial<ScopeCell>>> = {};
+    for (let id = 1; id <= 8; id += 1) done12[id] = { done: true, left: 0 };
+    expect(pickFocusUnit(buildStarMap({ lessonBoard: makeLessonBoard(done12), allWords: [] }))).toBe(3);
+
+    // 3. All 40 done -> picks Unit 10
+    const allDone: Partial<Record<number, Partial<ScopeCell>>> = {};
+    for (let id = 1; id <= 40; id += 1) allDone[id] = { done: true, left: 0 };
+    expect(pickFocusUnit(buildStarMap({ lessonBoard: makeLessonBoard(allDone), allWords: [] }))).toBe(10);
+
+    // 4. Empty board -> fallback 1
+    expect(pickFocusUnit(buildStarMap({ lessonBoard: [], allWords: [] }))).toBe(1);
+  });
+
+  it('computeFocusTransform centers the target domain cleanly across screen sizes', () => {
+    const map = buildStarMap({ lessonBoard: makeLessonBoard(), allWords: [] });
+    const u1 = map.clusters[0];
+
+    const phone = computeFocusTransform(u1, 390, 680);
+    expect(phone.scale).toBeGreaterThanOrEqual(0.75);
+    expect(phone.scale).toBeLessThanOrEqual(1.0);
+    expect(phone.tx + u1.cx * phone.scale).toBeCloseTo(195, 1);
+    expect(phone.ty + u1.cy * phone.scale).toBeCloseTo(340, 1);
+
+    const tablet = computeFocusTransform(u1, 1024, 768);
+    expect(tablet.scale).toBeGreaterThanOrEqual(1.05);
+    expect(tablet.tx + u1.cx * tablet.scale).toBeCloseTo(512, 1);
+    expect(tablet.ty + u1.cy * tablet.scale).toBeCloseTo(384, 1);
+
+    const custom = computeFocusTransform(u1, 400, 600, 1.25);
+    expect(custom.scale).toBe(1.25);
+    expect(custom.tx + u1.cx * 1.25).toBeCloseTo(200, 1);
+    expect(custom.ty + u1.cy * 1.25).toBeCloseTo(300, 1);
   });
 
   it('handles empty lessonBoard gracefully', () => {
@@ -222,6 +358,10 @@ describe('starMap', () => {
       learningCount: 0,
       totalCount: 0,
       supernovaCount: 0,
+      frozenCount: 0,
+      burningCount: 0,
+      learnedWords: 0,
+      totalWords: 0,
       overallPercent: 0
     });
   });

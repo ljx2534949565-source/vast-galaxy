@@ -1,0 +1,313 @@
+/**
+ * AI 能力复杂度分级与可卸载工具箱（纯类型与纯函数，零 store 依赖）。
+ *
+ * 设计目标：
+ * 1. 默认「标准刷题」(standard)：开出题定制/埋错词/防重/视野感知/4 个只读工具，关联网查设与写入工具。
+ * 2. 一键切换「极简轻量」(lite) / 「标准刷题」(standard) / 「满血私教」(pro)。
+ * 3. 单项微调自动识别为「自定义」(custom)，重新对齐某预设时自动恢复预设名。
+ * 4. 关闭分组总开关时，运行时屏蔽该分组所有工具，但保留子项勾选记忆，便于再次打开恢复。
+ */
+
+export type AiComplexityPreset = 'lite' | 'standard' | 'pro' | 'custom';
+export type WebSearchProvider = 'tavily' | 'bocha' | 'serper' | 'custom';
+
+export type AiToolId =
+  | 'get_study_summary'
+  | 'get_current_context'
+  | 'lookup_word_location'
+  | 'get_exam_mistakes'
+  | 'favorite_word'
+  | 'add_word_mistake'
+  | 'favorite_question'
+  | 'favorite_passage';
+
+export interface AiFeatureFlags {
+  /** 出题工坊：允许自定义风格/题材/世界观/角色/剧情 */
+  examCustomEnabled: boolean;
+  /** 出题工坊：自动将错题/高频错词埋入生成文章 */
+  examEmbedMistakes: boolean;
+  /** 出题工坊：基于最近篇目标题/题材/结构防重复 */
+  examAntiRepeat: boolean;
+  /** 联网查设：角色/设定未命中本地设定卡时联网检索并沉淀 */
+  webSearchLore: boolean;
+  /** 视野感知：向 AI 注入当前所在页面/题目/单词上下文 */
+  aiCurrentContext: boolean;
+  /** 学情感知：向 AI 注入学习进度与错词概况 */
+  aiStudyHistory: boolean;
+  /** 工具箱分组开关：只读工具总开关 */
+  aiReadToolsEnabled: boolean;
+  /** 工具箱分组开关：写入工具总开关 */
+  aiWriteToolsEnabled: boolean;
+  /** 单个工具启用记忆（关闭分组开关时保留此处勾选状态） */
+  aiEnabledTools: Record<AiToolId, boolean>;
+}
+
+export interface AiToolMeta {
+  id: AiToolId;
+  group: 'read' | 'write';
+  label: string;
+  description: string;
+}
+
+export interface AiComplexityPresetMeta {
+  id: 'lite' | 'standard' | 'pro';
+  label: string;
+  subtitle: string;
+  features: AiFeatureFlags;
+}
+
+export const AI_READ_TOOL_IDS: readonly AiToolId[] = [
+  'get_study_summary',
+  'get_current_context',
+  'lookup_word_location',
+  'get_exam_mistakes'
+];
+
+export const AI_WRITE_TOOL_IDS: readonly AiToolId[] = [
+  'favorite_word',
+  'add_word_mistake',
+  'favorite_question',
+  'favorite_passage'
+];
+
+export const AI_ALL_TOOL_IDS: readonly AiToolId[] = [
+  ...AI_READ_TOOL_IDS,
+  ...AI_WRITE_TOOL_IDS
+];
+
+export const AI_TOOL_META: Readonly<Record<AiToolId, AiToolMeta>> = {
+  get_study_summary: {
+    id: 'get_study_summary',
+    group: 'read',
+    label: '读取学情总览',
+    description: '查看今日进度、连续打卡、错词数与薄弱单元概况。'
+  },
+  get_current_context: {
+    id: 'get_current_context',
+    group: 'read',
+    label: '读取当前视野',
+    description: '获取正在查看的真题篇章、选中题目或当前单词。'
+  },
+  lookup_word_location: {
+    id: 'lookup_word_location',
+    group: 'read',
+    label: '定位词汇坐标',
+    description: '在 2192 词库中检索单词所属单元、课次与释义。'
+  },
+  get_exam_mistakes: {
+    id: 'get_exam_mistakes',
+    group: 'read',
+    label: '读取真题错题',
+    description: '读取近期阅读错题、错选原因与对应证据句。'
+  },
+  favorite_word: {
+    id: 'favorite_word',
+    group: 'write',
+    label: '收藏单词',
+    description: '将指定核心词加入生词收藏本（可撤销）。'
+  },
+  add_word_mistake: {
+    id: 'add_word_mistake',
+    group: 'write',
+    label: '记入错词本',
+    description: '将指定单词加入错词/宿敌队列（可撤销）。'
+  },
+  favorite_question: {
+    id: 'favorite_question',
+    group: 'write',
+    label: '收藏题目',
+    description: '标记某道阅读题为重点收藏（可撤销）。'
+  },
+  favorite_passage: {
+    id: 'favorite_passage',
+    group: 'write',
+    label: '收藏篇章',
+    description: '收藏当前整篇真题文章防止淘汰（可撤销）。'
+  }
+};
+
+function makeToolMap(readEnabled: boolean, writeEnabled: boolean): Record<AiToolId, boolean> {
+  return {
+    get_study_summary: readEnabled,
+    get_current_context: readEnabled,
+    lookup_word_location: readEnabled,
+    get_exam_mistakes: readEnabled,
+    favorite_word: writeEnabled,
+    add_word_mistake: writeEnabled,
+    favorite_question: writeEnabled,
+    favorite_passage: writeEnabled
+  };
+}
+
+const FLAG_KEYS: ReadonlyArray<Exclude<keyof AiFeatureFlags, 'aiEnabledTools'>> = [
+  'examCustomEnabled',
+  'examEmbedMistakes',
+  'examAntiRepeat',
+  'webSearchLore',
+  'aiCurrentContext',
+  'aiStudyHistory',
+  'aiReadToolsEnabled',
+  'aiWriteToolsEnabled'
+];
+
+export const AI_COMPLEXITY_PRESETS: Readonly<Record<'lite' | 'standard' | 'pro', AiComplexityPresetMeta>> = {
+  lite: {
+    id: 'lite',
+    label: '极简轻量',
+    subtitle: '关闭定制与全部工具，仅保留基础对话与出题防重',
+    features: {
+      examCustomEnabled: false,
+      examEmbedMistakes: false,
+      examAntiRepeat: true,
+      webSearchLore: false,
+      aiCurrentContext: false,
+      aiStudyHistory: false,
+      aiReadToolsEnabled: false,
+      aiWriteToolsEnabled: false,
+      aiEnabledTools: makeToolMap(false, false)
+    }
+  },
+  standard: {
+    id: 'standard',
+    label: '标准刷题',
+    subtitle: '默认推荐：出题定制、错词埋入、学情感知与 4 个只读工具',
+    features: {
+      examCustomEnabled: true,
+      examEmbedMistakes: true,
+      examAntiRepeat: true,
+      webSearchLore: false,
+      aiCurrentContext: true,
+      aiStudyHistory: true,
+      aiReadToolsEnabled: true,
+      aiWriteToolsEnabled: false,
+      aiEnabledTools: makeToolMap(true, false)
+    }
+  },
+  pro: {
+    id: 'pro',
+    label: '满血私教',
+    subtitle: '开启全部能力、联网查设与 8 个读写工具（写入可撤销）',
+    features: {
+      examCustomEnabled: true,
+      examEmbedMistakes: true,
+      examAntiRepeat: true,
+      webSearchLore: true,
+      aiCurrentContext: true,
+      aiStudyHistory: true,
+      aiReadToolsEnabled: true,
+      aiWriteToolsEnabled: true,
+      aiEnabledTools: makeToolMap(true, true)
+    }
+  }
+};
+
+function cloneFlags(source: AiFeatureFlags): AiFeatureFlags {
+  return {
+    examCustomEnabled: source.examCustomEnabled,
+    examEmbedMistakes: source.examEmbedMistakes,
+    examAntiRepeat: source.examAntiRepeat,
+    webSearchLore: source.webSearchLore,
+    aiCurrentContext: source.aiCurrentContext,
+    aiStudyHistory: source.aiStudyHistory,
+    aiReadToolsEnabled: source.aiReadToolsEnabled,
+    aiWriteToolsEnabled: source.aiWriteToolsEnabled,
+    aiEnabledTools: {
+      get_study_summary: source.aiEnabledTools.get_study_summary,
+      get_current_context: source.aiEnabledTools.get_current_context,
+      lookup_word_location: source.aiEnabledTools.lookup_word_location,
+      get_exam_mistakes: source.aiEnabledTools.get_exam_mistakes,
+      favorite_word: source.aiEnabledTools.favorite_word,
+      add_word_mistake: source.aiEnabledTools.add_word_mistake,
+      favorite_question: source.aiEnabledTools.favorite_question,
+      favorite_passage: source.aiEnabledTools.favorite_passage
+    }
+  };
+}
+
+function featuresEqual(a: AiFeatureFlags, b: AiFeatureFlags): boolean {
+  for (const key of FLAG_KEYS) {
+    if (Boolean(a[key]) !== Boolean(b[key])) return false;
+  }
+  for (const id of AI_ALL_TOOL_IDS) {
+    if (Boolean(a.aiEnabledTools?.[id]) !== Boolean(b.aiEnabledTools?.[id])) return false;
+  }
+  return true;
+}
+
+export function defaultAiFeatures(): AiFeatureFlags {
+  return cloneFlags(AI_COMPLEXITY_PRESETS.standard.features);
+}
+
+export function applyAiComplexityPreset(preset: 'lite' | 'standard' | 'pro'): AiFeatureFlags {
+  const entry = AI_COMPLEXITY_PRESETS[preset] ?? AI_COMPLEXITY_PRESETS.standard;
+  return cloneFlags(entry.features);
+}
+
+export function detectAiComplexityPreset(features: AiFeatureFlags): AiComplexityPreset {
+  for (const id of ['lite', 'standard', 'pro'] as const) {
+    if (featuresEqual(features, AI_COMPLEXITY_PRESETS[id].features)) return id;
+  }
+  return 'custom';
+}
+
+export function normalizeAiComplexityPreset(value: unknown): AiComplexityPreset {
+  if (value === 'lite' || value === 'standard' || value === 'pro' || value === 'custom') {
+    return value;
+  }
+  return 'standard';
+}
+
+export function normalizeAiFeatures(
+  value: unknown,
+  fallbackPreset: AiComplexityPreset = 'standard'
+): AiFeatureFlags {
+  const baseId: 'lite' | 'standard' | 'pro' =
+    fallbackPreset === 'lite' || fallbackPreset === 'pro' || fallbackPreset === 'standard'
+      ? fallbackPreset
+      : 'standard';
+  const base = applyAiComplexityPreset(baseId);
+  if (!value || typeof value !== 'object') return base;
+  const raw = value as Record<string, unknown>;
+  for (const key of FLAG_KEYS) {
+    if (typeof raw[key] === 'boolean') {
+      base[key] = raw[key] as boolean;
+    }
+  }
+  const rawTools = raw.aiEnabledTools;
+  if (rawTools && typeof rawTools === 'object') {
+    const map = rawTools as Record<string, unknown>;
+    for (const id of AI_ALL_TOOL_IDS) {
+      if (typeof map[id] === 'boolean') {
+        base.aiEnabledTools[id] = map[id] as boolean;
+      }
+    }
+  }
+  return base;
+}
+
+export function normalizeWebSearchProvider(value: unknown): WebSearchProvider {
+  if (value === 'tavily' || value === 'bocha' || value === 'serper' || value === 'custom') {
+    return value;
+  }
+  return 'tavily';
+}
+
+/**
+ * 返回当前真正处于激活状态的工具列表：
+ * 仅当所属分组总开关为 true 且该工具自身勾选为 true 时才激活。
+ */
+export function getActiveAiToolIds(features: AiFeatureFlags): AiToolId[] {
+  const active: AiToolId[] = [];
+  for (const id of AI_ALL_TOOL_IDS) {
+    const meta = AI_TOOL_META[id];
+    const groupOn = meta.group === 'read' ? features.aiReadToolsEnabled : features.aiWriteToolsEnabled;
+    if (groupOn && features.aiEnabledTools?.[id] === true) {
+      active.push(id);
+    }
+  }
+  return active;
+}
+
+export function countActiveAiTools(features: AiFeatureFlags): number {
+  return getActiveAiToolIds(features).length;
+}

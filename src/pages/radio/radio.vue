@@ -9,7 +9,7 @@
         <view class="radio-heading">
           <view class="top-title">听词电台</view>
           <view class="top-subtitle">
-            {{ sleepCountdownLabel ? `定时关闭 · ${sleepCountdownLabel}` : '躺平磨耳朵 · 自动闪避 BGM' }}
+            {{ sleepCountdownLabel || '躺平磨耳朵 · 自动闪避 BGM' }}
           </view>
         </view>
         <view class="radio-head-actions">
@@ -183,22 +183,6 @@
             <view class="radio-switch-knob" />
           </button>
         </view>
-
-        <view class="radio-pref-row is-col">
-          <view class="radio-pref-row-top">
-            <text class="radio-pref-label">定时关闭</text>
-            <text v-if="sleepCountdownLabel" class="radio-sleep-rem">{{ sleepCountdownLabel }}</text>
-          </view>
-          <view class="radio-pref-pills is-wrap">
-            <button
-              v-for="opt in sleepChoices"
-              :key="String(opt.value)"
-              class="radio-pref-pill"
-              :class="{ on: prefs.sleepTimer === opt.value }"
-              @click="setSleepTimer(opt.value)"
-            >{{ opt.label }}</button>
-          </view>
-        </view>
       </view>
 
       <!-- 主电台玻璃卡片 -->
@@ -322,8 +306,30 @@
             @click="markAsMistake"
           >
             <AppIcon name="target" :size="16" />
-            <text class="radio-quick-text">标为错词</text>
+            <text class="radio-quick-text">{{ isCurrentWordMistake ? '已入错题' : '标为错词' }}</text>
           </button>
+        </view>
+
+        <!-- 醒目夜晚定时关闭栏：常驻主控区，到期双停止（TTS + BGM 并恢复音量 1.0） -->
+        <view class="radio-sleep-bar glass-card" role="group" aria-label="夜晚定时关闭">
+          <view class="radio-sleep-bar-head">
+            <view class="radio-sleep-bar-title-wrap">
+              <AppIcon name="moon" :size="15" />
+              <text class="radio-sleep-bar-title">定时关闭</text>
+            </view>
+            <text v-if="sleepCountdownLabel" class="radio-sleep-bar-status">{{ sleepCountdownLabel }}</text>
+            <text v-else class="radio-sleep-bar-idle">到期自动停 TTS 与 BGM</text>
+          </view>
+          <view class="radio-sleep-pills">
+            <button
+              v-for="opt in sleepChoices"
+              :key="opt.value"
+              class="radio-sleep-pill"
+              :class="{ on: sleepTimerOption === opt.value }"
+              :aria-pressed="sleepTimerOption === opt.value"
+              @click="setSleepTimer(opt.value)"
+            >{{ opt.label }}</button>
+          </view>
         </view>
       </view>
     </view>
@@ -337,6 +343,10 @@
       aria-label="暗夜躺平屏保"
       @click="onShieldTap"
     >
+      <view v-if="sleepCountdownLabel || shieldStatusNotice" class="shield-top">
+        <text class="shield-timer">{{ sleepCountdownLabel || shieldStatusNotice }}</text>
+      </view>
+
       <view class="shield-center">
         <text v-if="currentWord" class="shield-word serif">{{ currentWord.word }}</text>
         <text v-else class="shield-word serif">Vast Galaxy</text>
@@ -350,26 +360,38 @@
 
         <text class="shield-meta">
           {{ phaseLabel }}<template v-if="queue.length"> · {{ currentIndex + 1 }}/{{ queue.length }}</template>
-          <template v-if="sleepCountdownLabel"> · {{ sleepCountdownLabel }}</template>
         </text>
       </view>
 
-      <text class="shield-hint">双击屏幕退出暗夜模式</text>
+      <view class="shield-bottom">
+        <text v-if="shieldFeedbackNotice" class="shield-feedback" role="status">{{ shieldFeedbackNotice }}</text>
+        <button
+          class="shield-mistake-btn"
+          :class="{ 'is-marked': isCurrentWordMistake }"
+          :disabled="!currentWord"
+          :aria-label="isCurrentWordMistake ? '当前单词已入错题本' : '盲操将当前单词标为错词'"
+          @click.stop="markCurrentInShield"
+        >
+          <text class="shield-mistake-text">{{ isCurrentWordMistake ? '已入错题' : '标为错词' }}</text>
+        </button>
+        <text class="shield-hint">双击空白处退出暗夜模式</text>
+      </view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
 import { useTTS } from '@/composables/useTTS';
 import { getRareMeaning, getRareMeaningWords } from '@/data/rareMeanings';
 import words from '@/data/wordsData';
+import { useAiContextStore } from '@/stores/aiContext';
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
-import { applyBgmMood, setDuckVolume } from '@/utils/musicPlayer';
+import { applyBgmMood, pausePlayback, setDuckVolume } from '@/utils/musicPlayer';
 import {
   buildEmergencyKit,
   EMERGENCY_LIMITS,
@@ -384,16 +406,19 @@ import {
   nextRadioIndex,
   nextRadioPhase,
   RADIO_SOURCE_OPTIONS,
-  sleepDeadlineMs,
   type RadioPhase,
   type RadioPrefs,
+  type RadioSleepTimer,
   type RadioSource
 } from '@/utils/wordRadio';
 import { getStubbornBadge } from '@/utils/wrongStats';
 
+type SleepTimerOption = 'off' | '10' | '15' | '30' | '45' | '60' | 'round';
+
 const store = useProgressStore();
 const settings = useSettingsStore();
 const lab = useLabStore();
+const aiContext = useAiContextStore();
 const { speak, stop } = useTTS();
 
 const GAP_MS = 700;
@@ -407,12 +432,14 @@ const pauseChoices: ReadonlyArray<{ seconds: RadioPrefs['pauseSeconds']; label: 
   { seconds: 4, label: '4s' }
 ];
 const rateChoices: ReadonlyArray<RadioPrefs['rate']> = [0.75, 0.9, 1, 1.15];
-const sleepChoices: ReadonlyArray<{ value: RadioPrefs['sleepTimer']; label: string }> = [
-  { value: 'off', label: '关' },
+const sleepChoices: ReadonlyArray<{ value: SleepTimerOption; label: string }> = [
+  { value: 'off', label: '关闭' },
   { value: '10', label: '10分' },
-  { value: '20', label: '20分' },
+  { value: '15', label: '15分' },
   { value: '30', label: '30分' },
-  { value: 'round', label: '本轮播完' }
+  { value: '45', label: '45分' },
+  { value: '60', label: '60分' },
+  { value: 'round', label: '播完本轮' }
 ];
 
 const selectedSource = ref<RadioSource>('lesson');
@@ -420,6 +447,7 @@ const emergencyLimit = ref<EmergencyLimit>(100);
 const selectedUnit = ref(1);
 const selectedLesson = ref(1);
 const prefs = ref<RadioPrefs>({ ...DEFAULT_RADIO_PREFS });
+const sleepTimerOption = ref<SleepTimerOption>('off');
 const prefsOpen = ref(false);
 const queue = ref<WordItem[]>([]);
 const currentIndex = ref(0);
@@ -430,6 +458,8 @@ const revealedManually = ref(false);
 const recallProgress = ref(1);
 const sleepShield = ref(false);
 const sleepEndAt = ref<number | null>(null);
+const shieldStatusNotice = ref('');
+const shieldFeedbackNotice = ref('');
 const nowTick = ref(Date.now());
 
 let runToken = 0;
@@ -437,6 +467,7 @@ let phaseTimer: ReturnType<typeof setTimeout> | null = null;
 let recallRaf: number | null = null;
 let recallInterval: ReturnType<typeof setInterval> | null = null;
 let clockInterval: ReturnType<typeof setInterval> | null = null;
+let shieldFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
 let lastShieldTapAt = 0;
 let bgmSwitchedNotified = false;
 
@@ -447,6 +478,12 @@ const unitLessons = computed(() =>
 const currentWord = computed<WordItem | null>(() =>
   queue.value[currentIndex.value] ?? null
 );
+
+const isCurrentWordMistake = computed(() => {
+  const id = currentWord.value?.id;
+  if (!id) return false;
+  return store.mistakes.some((item) => item.wordId === id);
+});
 
 const showReveal = computed(() =>
   revealedManually.value || phase.value === 'zh_speaking' || phase.value === 'gap'
@@ -509,14 +546,57 @@ const shieldProgress = computed(() => {
 });
 
 const sleepCountdownLabel = computed(() => {
-  if (prefs.value.sleepTimer === 'round') return '本轮播完';
+  if (sleepTimerOption.value === 'round') return '🌙 本轮结束后关闭';
   if (sleepEndAt.value === null) return '';
   const remainMs = Math.max(0, sleepEndAt.value - nowTick.value);
   const totalSec = Math.ceil(remainMs / 1000);
   const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
   const ss = String(totalSec % 60).padStart(2, '0');
-  return `${mm}:${ss}`;
+  return `🌙 ${mm}:${ss} 后关闭`;
 });
+
+function setRadioSleepClass(active: boolean) {
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.classList.toggle('radio-sleep-active', active);
+  }
+}
+
+watch(sleepShield, (active) => {
+  setRadioSleepClass(active);
+});
+
+function sleepOptionDeadlineMs(opt: SleepTimerOption, now = Date.now()): number | null {
+  if (opt === '10' || opt === '15' || opt === '30' || opt === '45' || opt === '60') {
+    return now + Number(opt) * 60_000;
+  }
+  return null;
+}
+
+function resetSleepTimerState() {
+  clearClockTimer();
+  sleepEndAt.value = null;
+  sleepTimerOption.value = 'off';
+  prefs.value = { ...prefs.value, sleepTimer: 'off' };
+  persistPrefs();
+}
+
+function triggerSleepShutdown(reason: 'timer' | 'round') {
+  stopEngine(true);
+  resetSleepTimerState();
+  void pausePlayback()
+    .catch(() => undefined)
+    .finally(() => {
+      void setDuckVolume(1);
+    });
+  if (sleepShield.value) {
+    shieldStatusNotice.value = reason === 'round' ? '🌙 本轮已播完，已关闭音频' : '🌙 定时已到，已关闭音频';
+  } else {
+    uni.showToast({
+      title: reason === 'round' ? '本轮已播完，已停播并恢复音量' : '定时已到，已停播并恢复音量',
+      icon: 'none'
+    });
+  }
+}
 
 function clearTimers() {
   if (phaseTimer !== null) {
@@ -546,10 +626,7 @@ function startClockTimer() {
   clockInterval = setInterval(() => {
     nowTick.value = Date.now();
     if (sleepEndAt.value !== null && nowTick.value >= sleepEndAt.value) {
-      clearClockTimer();
-      sleepEndAt.value = null;
-      stopEngine(false);
-      uni.showToast({ title: '定时时间到，已暂停', icon: 'none' });
+      triggerSleepShutdown('timer');
     }
   }, 1000);
 }
@@ -642,9 +719,7 @@ async function runRadioLoop(startToken: number) {
     if (!word) break;
 
     if (sleepEndAt.value !== null && Date.now() >= sleepEndAt.value) {
-      stopEngine(true);
-      sleepEndAt.value = null;
-      uni.showToast({ title: '定时时间到，已暂停', icon: 'none' });
+      triggerSleepShutdown('timer');
       return;
     }
 
@@ -719,15 +794,17 @@ async function runRadioLoop(startToken: number) {
       const ok = await waitMs(GAP_MS, startToken);
       if (!ok) break;
 
-      const effectiveLoopMode = prefs.value.sleepTimer === 'round' ? 'once' : prefs.value.loopMode;
+      const effectiveLoopMode = sleepTimerOption.value === 'round' ? 'once' : prefs.value.loopMode;
       const nextIdx = nextRadioIndex(currentIndex.value, queue.value.length, effectiveLoopMode);
       if (nextIdx === null || nextIdx < 0) {
-        stopEngine(false);
-        phase.value = 'idle';
-        roundCompleted.value = true;
-        if (prefs.value.sleepTimer === 'round') {
-          uni.showToast({ title: '本轮已播完，晚安', icon: 'none' });
+        if (sleepTimerOption.value === 'round') {
+          phase.value = 'idle';
+          roundCompleted.value = true;
+          triggerSleepShutdown('round');
         } else {
+          stopEngine(false);
+          phase.value = 'idle';
+          roundCompleted.value = true;
           uni.showToast({ title: '本轮听词完成', icon: 'none' });
         }
         return;
@@ -760,7 +837,7 @@ function startPlayback() {
   stopEngine(false);
   playing.value = true;
   if (sleepEndAt.value === null) {
-    const deadline = sleepDeadlineMs(prefs.value.sleepTimer, Date.now());
+    const deadline = sleepOptionDeadlineMs(sleepTimerOption.value, Date.now());
     if (deadline !== null) {
       sleepEndAt.value = deadline;
       startClockTimer();
@@ -778,11 +855,29 @@ function togglePlay() {
   }
 }
 
+function clearShieldFeedback() {
+  if (shieldFeedbackTimer !== null) {
+    clearTimeout(shieldFeedbackTimer);
+    shieldFeedbackTimer = null;
+  }
+  shieldFeedbackNotice.value = '';
+}
+
+function showShieldFeedback(text: string, ms = 2600) {
+  clearShieldFeedback();
+  shieldFeedbackNotice.value = text;
+  shieldFeedbackTimer = setTimeout(() => {
+    shieldFeedbackTimer = null;
+    shieldFeedbackNotice.value = '';
+  }, ms);
+}
+
 function jumpTo(nextIdx: number) {
   if (queue.value.length === 0) return;
   const clamped = ((nextIdx % queue.value.length) + queue.value.length) % queue.value.length;
   const wasPlaying = playing.value;
   stopEngine(true);
+  clearShieldFeedback();
   currentIndex.value = clamped;
   revealedManually.value = false;
   if (wasPlaying) {
@@ -806,8 +901,36 @@ function revealNow() {
 
 function markAsMistake() {
   if (!currentWord.value) return;
-  store.recordMistake(currentWord.value.id, 'study');
-  uni.showToast({ title: '已标为错词', icon: 'none' });
+  if (isCurrentWordMistake.value && !store.isWordKnown(currentWord.value.id)) {
+    uni.showToast({ title: '已在错题本', icon: 'none' });
+    return;
+  }
+  const pulled = store.recordMistake(currentWord.value.id, 'study');
+  uni.showToast({
+    title: pulled ? '已标为错词，并从已学会拉回未学会' : '已标为错词',
+    icon: 'none'
+  });
+}
+
+function triggerSubtleHaptic() {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(15);
+    }
+  } catch {
+    // 忽略震动限制
+  }
+}
+
+function markCurrentInShield() {
+  if (!currentWord.value) return;
+  if (isCurrentWordMistake.value && !store.isWordKnown(currentWord.value.id)) {
+    triggerSubtleHaptic();
+    return;
+  }
+  const pulled = store.recordMistake(currentWord.value.id, 'study');
+  triggerSubtleHaptic();
+  showShieldFeedback(pulled ? '已入错题 · 已拉回未学会' : '已入错题');
 }
 
 function rebuildQueue(keepPlaying = false) {
@@ -887,10 +1010,16 @@ function toggleShuffle() {
   rebuildQueue(playing.value);
 }
 
-function setSleepTimer(value: RadioPrefs['sleepTimer']) {
-  prefs.value = { ...prefs.value, sleepTimer: value };
+function setSleepTimer(value: SleepTimerOption) {
+  sleepTimerOption.value = value;
+  shieldStatusNotice.value = '';
+  const persistedValue: RadioSleepTimer =
+    value === 'off' || value === '10' || value === '30' || value === 'round'
+      ? value
+      : 'off';
+  prefs.value = { ...prefs.value, sleepTimer: persistedValue };
   persistPrefs();
-  const deadline = sleepDeadlineMs(value, Date.now());
+  const deadline = sleepOptionDeadlineMs(value, Date.now());
   sleepEndAt.value = typeof deadline === 'number' && deadline > 0 ? deadline : null;
   nowTick.value = Date.now();
   startClockTimer();
@@ -898,6 +1027,8 @@ function setSleepTimer(value: RadioPrefs['sleepTimer']) {
 
 function enterSleepShield() {
   lastShieldTapAt = 0;
+  shieldStatusNotice.value = '';
+  clearShieldFeedback();
   sleepShield.value = true;
 }
 
@@ -905,6 +1036,7 @@ function onShieldTap() {
   const now = Date.now();
   if (lastShieldTapAt > 0 && now - lastShieldTapAt <= 320) {
     lastShieldTapAt = 0;
+    clearShieldFeedback();
     sleepShield.value = false;
     return;
   }
@@ -943,6 +1075,7 @@ onLoad((params) => {
 
   const savedPrefs = getRadioPrefs();
   prefs.value = { ...DEFAULT_RADIO_PREFS, ...(savedPrefs || {}) };
+  sleepTimerOption.value = prefs.value.sleepTimer === 'round' ? 'round' : 'off';
 
   const rawSource = String(params?.source || 'lesson');
   const validSource = sourceOptions.some((o) => o.value === rawSource);
@@ -968,24 +1101,64 @@ onLoad((params) => {
   triggerChillBgm();
 });
 
+function syncAiContext() {
+  const w = currentWord.value;
+  const sourceLabel = sourceOptions.find((o) => o.value === selectedSource.value)?.label || '听词电台';
+  const statusText = playing.value ? '播放中' : (roundCompleted.value ? '本轮完成' : '已暂停');
+  aiContext.setContext({
+    page: 'other',
+    label: w ? `听词电台：${w.word}` : '听词电台',
+    word: w
+      ? {
+          id: w.id,
+          word: w.word,
+          phonetic: w.phonetic,
+          meaning: w.meaning,
+          unit: w.unit,
+          lesson: w.lesson
+        }
+      : null,
+    extraHint: `词源：${sourceLabel} · 状态：${statusText}${queue.value.length ? ` · 进度 ${currentIndex.value + 1}/${queue.value.length}` : ''}${sleepShield.value ? ' · 暗夜屏保中' : ''}`
+  });
+}
+
+watch(
+  [currentWord, selectedSource, playing, roundCompleted, sleepShield, () => queue.value.length, currentIndex],
+  syncAiContext
+);
+
+onMounted(() => {
+  syncAiContext();
+});
+
 onShow(() => {
   if (!store.loaded) store.init();
   lab.init();
+  setRadioSleepClass(sleepShield.value);
+  syncAiContext();
   triggerChillBgm();
 });
 
 onHide(() => {
+  setRadioSleepClass(false);
+  clearShieldFeedback();
   stopEngine(false);
 });
 
 onUnload(() => {
+  setRadioSleepClass(false);
+  clearShieldFeedback();
   clearClockTimer();
   stopEngine(true);
+  aiContext.clearContext('other');
 });
 
 onBeforeUnmount(() => {
+  setRadioSleepClass(false);
+  clearShieldFeedback();
   clearClockTimer();
   stopEngine(true);
+  aiContext.clearContext('other');
 });
 </script>
 
@@ -1608,6 +1781,65 @@ onBeforeUnmount(() => {
   font-weight: 720;
 }
 
+/* ── 夜晚定时关闭醒目胶囊栏 ── */
+.radio-sleep-bar {
+  padding: 18rpx 20rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+.radio-sleep-bar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+.radio-sleep-bar-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+  color: var(--text);
+}
+.radio-sleep-bar-title {
+  font-size: 23rpx;
+  font-weight: 730;
+}
+.radio-sleep-bar-status {
+  color: var(--accent-ink);
+  font-size: 21rpx;
+  font-weight: 740;
+  font-variant-numeric: tabular-nums;
+}
+.radio-sleep-bar-idle {
+  color: var(--text-secondary);
+  font-size: 20rpx;
+}
+.radio-sleep-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+.radio-sleep-pill {
+  margin: 0;
+  padding: 8rpx 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  font-size: 21rpx;
+  font-weight: 680;
+  line-height: 1.25;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.radio-sleep-pill::after { border: 0; }
+.radio-sleep-pill:active { transform: scale(0.95); }
+.radio-sleep-pill.on {
+  background: var(--accent-gradient);
+  border-color: transparent;
+  color: var(--accent-contrast);
+  box-shadow: 0 6rpx 14rpx var(--glow);
+}
+
 /* ═══ 暗夜躺平屏保：纯黑 OLED 护眼，z-index: 360 ═══ */
 .radio-sleep-shield {
   position: fixed;
@@ -1618,11 +1850,31 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 60rpx 48rpx calc(84rpx + max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+  padding: calc(84rpx + max(var(--inset-top, 0px), env(safe-area-inset-top, 0px)))
+    48rpx
+    calc(260rpx + max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
   animation: shield-fade-in 240ms ease both;
   will-change: opacity;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
+}
+
+.shield-top {
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: calc(56rpx + max(var(--inset-top, 0px), env(safe-area-inset-top, 0px)));
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.shield-timer {
+  color: rgba(154, 166, 188, 0.48);
+  font-size: 23rpx;
+  font-weight: 560;
+  letter-spacing: 0.8rpx;
+  font-variant-numeric: tabular-nums;
 }
 
 @keyframes shield-fade-in {
@@ -1673,13 +1925,63 @@ onBeforeUnmount(() => {
   letter-spacing: 0.8rpx;
 }
 
-.shield-hint {
+.shield-bottom {
   position: fixed;
-  left: 0;
-  right: 0;
-  bottom: calc(56rpx + max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+  left: 48rpx;
+  right: 48rpx;
+  bottom: calc(52rpx + max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20rpx;
+}
+
+.shield-feedback {
   text-align: center;
-  color: rgba(140, 154, 176, 0.30);
+  color: rgba(168, 138, 118, 0.56);
+  font-size: 22rpx;
+  font-weight: 560;
+  letter-spacing: 0.8rpx;
+  pointer-events: none;
+}
+
+.shield-mistake-btn {
+  width: 100%;
+  max-width: 460rpx;
+  min-height: 104rpx;
+  margin: 0;
+  padding: 0 36rpx;
+  border-radius: 28rpx;
+  border: 1rpx solid rgba(120, 130, 148, 0.18);
+  background: rgba(24, 26, 32, 0.72);
+  color: rgba(156, 166, 184, 0.58);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.shield-mistake-btn::after { border: 0; }
+.shield-mistake-btn:active {
+  transform: scale(0.97);
+  background: rgba(38, 42, 50, 0.85);
+}
+.shield-mistake-btn[disabled] {
+  opacity: 0.28;
+}
+.shield-mistake-btn.is-marked {
+  border-color: rgba(176, 98, 112, 0.28);
+  background: rgba(38, 22, 26, 0.65);
+  color: rgba(188, 128, 140, 0.62);
+}
+.shield-mistake-text {
+  font-size: 29rpx;
+  font-weight: 600;
+  letter-spacing: 2rpx;
+}
+
+.shield-hint {
+  text-align: center;
+  color: rgba(140, 154, 176, 0.28);
   font-size: 21rpx;
   letter-spacing: 1rpx;
   pointer-events: none;
@@ -1738,6 +2040,7 @@ html.has-photo.photo-dark .radio-quick-btn.is-mistake {
 }
 html.glass-off .radio-stage-card,
 html.glass-off .radio-prefs,
+html.glass-off .radio-sleep-bar,
 html.glass-off .radio-empty {
   background: var(--dialog-fill);
   border-color: var(--line);

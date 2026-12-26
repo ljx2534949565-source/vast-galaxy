@@ -694,6 +694,7 @@ onBeforeUnmount(() => {
   width: 116rpx;
   height: 116rpx;
   z-index: 80;
+  overflow: visible;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -748,6 +749,7 @@ onBeforeUnmount(() => {
   position: relative;
   width: 116rpx;
   height: 116rpx;
+  overflow: visible;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -769,16 +771,26 @@ onBeforeUnmount(() => {
   will-change: transform, opacity;
 }
 
-/* 光晕与地面阴影使用柔和径向渐变，避免多层 Gaussian blur 抢占主线程与 GPU 填充率。 */
+/* 光晕与地面阴影使用多段平滑径向渐变（零 filter: blur()），closest-side 确保 72% 处已完全透明无硬边界。 */
 .orb-aura {
-  width: 176rpx;
-  height: 176rpx;
-  margin: -88rpx 0 0 -88rpx;
+  width: 264rpx;
+  height: 264rpx;
+  margin: -132rpx 0 0 -132rpx;
+  border: 0;
+  overflow: visible;
   background:
-    radial-gradient(circle at 34% 30%, rgba(var(--accent-2-rgb), .48) 0%, rgba(var(--accent-2-rgb), .18) 36%, transparent 66%),
-    radial-gradient(circle at 66% 70%, rgba(var(--accent-3-rgb), .38) 0%, rgba(var(--accent-3-rgb), .14) 40%, transparent 72%);
+    radial-gradient(
+      circle closest-side at 50% 50%,
+      rgba(var(--accent-2-rgb), .34) 0%,
+      rgba(var(--accent-2-rgb), .22) 20%,
+      rgba(var(--accent-3-rgb), .12) 38%,
+      rgba(var(--accent-rgb), .04) 55%,
+      rgba(var(--accent-rgb), 0) 72%,
+      transparent 100%
+    );
   opacity: var(--aura-opacity);
   transform: translate3d(0, 0, -36rpx) scale(var(--aura-scale));
+  pointer-events: none;
 }
 .orb-shadow {
   width: 84rpx;
@@ -1022,5 +1034,14 @@ onBeforeUnmount(() => {
     transform: none;
     transition: none;
   }
+}
+</style>
+
+<style>
+html.radio-sleep-active .music-orb,
+html.radio-sleep-active .orb-trail-layer {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  visibility: hidden !important;
 }
 </style>

@@ -10,7 +10,8 @@ import {
   type CheerCustomLines,
   type CheerStyle
 } from './cheer';
-import { confusablePairKey, type ConfusablePairRecord } from './confusables';
+import { confusablePairKey, isGenuineConfusable, type ConfusablePairRecord } from './confusables';
+import { getWordById } from './wordLookup';
 import {
   STORY_HISTORY_LIMIT,
   normalizeStoryStyle,
@@ -21,6 +22,26 @@ import {
   normalizeRadioPrefs,
   type RadioPrefs
 } from './wordRadio';
+import {
+  applyAiComplexityPreset,
+  defaultAiFeatures,
+  detectAiComplexityPreset,
+  normalizeAiComplexityPreset,
+  normalizeAiFeatures,
+  normalizeWebSearchProvider,
+  type AiComplexityPreset,
+  type AiFeatureFlags,
+  type WebSearchProvider
+} from './aiComplexity';
+import {
+  sanitizeExamArchive,
+  sanitizeExamPresets,
+  sanitizeLoreCards,
+  type ExamPreset,
+  type LoreCard,
+  type ReadingPassageRecord,
+  type WordFavoriteItem
+} from './examStudio';
 
 import { mapWordIdV1ToV2 } from '@/data/wordIdMapV1ToV2';
 
@@ -39,8 +60,20 @@ export const STORAGE_KEYS = {
   quizScope: 'ky_v1_quiz_scope',
   photoTone: 'ky_v1_photo_tone',
   storyHistory: 'ky_v1_story_history',
-  radioPrefs: 'ky_v1_radio_prefs'
+  radioPrefs: 'ky_v1_radio_prefs',
+  examArchive: 'ky_v1_exam_archive',
+  wordFavorites: 'ky_v1_word_favorites',
+  loreCards: 'ky_v1_lore_cards',
+  examPresets: 'ky_v1_exam_presets',
+  knownWords: 'ky_v1_known_words',
+  wordAiNotes: 'ky_v1_word_ai_notes'
 } as const;
+
+export interface WordAiNoteItem {
+  content: string;
+  updatedAt: number;
+  source: 'cloud' | 'local';
+}
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 /** system = 跟随系统；另两档是手动锁死。认不出的值一律回到跟随系统 */
@@ -201,6 +234,20 @@ export interface Settings {
    * 旧存档没有这个字段，所以是可选的；读取时只有明确的 true 才算开。
    */
   experimental?: boolean;
+  /** AI 全局悬浮球开关（默认开启，仅明确 false 关闭） */
+  aiOrbEnabled: boolean;
+  /** AI 能力复杂度预设：lite / standard / pro / custom */
+  aiComplexityPreset: AiComplexityPreset;
+  /** AI 细粒度能力开关与可卸载工具箱 */
+  aiFeatures: AiFeatureFlags;
+  /** 联网查设总开关（默认关闭） */
+  webSearchEnabled: boolean;
+  /** 联网查设服务商 */
+  webSearchProvider: WebSearchProvider;
+  /** 自定义联网查设端点 URL */
+  webSearchEndpoint: string;
+  /** 联网查设 API Key（仅存本机，导出备份时必须置空） */
+  webSearchKey: string;
 }
 export interface BackupPayload {
   app: 'kaoyan-memory';
@@ -215,6 +262,12 @@ export interface BackupPayload {
     settings: Settings;
     lessonTimes?: Record<string, LessonTimeRecord>;
     storyHistory?: StoryRecord[];
+    wordFavorites?: Record<string, WordFavoriteItem>;
+    examArchive?: ReadingPassageRecord[];
+    loreCards?: LoreCard[];
+    examPresets?: ExamPreset[];
+    knownWords?: Record<string, number>;
+    wordAiNotes?: Record<string, WordAiNoteItem>;
   };
 }
 
@@ -239,7 +292,14 @@ const defaultSettings = (): Settings => ({
   bgmAutoSwitch: false,
   bgmChillIds: [],
   bgmHypeIds: [],
-  experimental: false
+  experimental: false,
+  aiOrbEnabled: true,
+  aiComplexityPreset: 'standard',
+  aiFeatures: defaultAiFeatures(),
+  webSearchEnabled: false,
+  webSearchProvider: 'tavily',
+  webSearchEndpoint: '',
+  webSearchKey: ''
 });
 export function normalizeGlassMode(value: unknown): GlassMode {
   return value === 'liquid' ? 'liquid' : GLASS_MODE_DEFAULT;
@@ -420,9 +480,13 @@ export function saveDailyLog(log: Record<string, DailyStudyLog>): void {
   write(STORAGE_KEYS.dailyLog, sanitizeDailyLog(log));
 }
 
-/** 清洗易混词对账本：确保 wordIdA < wordIdB、count >= 1、key 规范化并合并重复项。 */
-export function sanitizeConfusables(value: unknown): ConfusablePairRecord[] {
+/** 清洗易混词对账本：确保 wordIdA < wordIdB、count >= 1、key 规范化、合并重复项，并默认剔除词库内非真实易混词对。 */
+export function sanitizeConfusables(
+  value: unknown,
+  options: { requireGenuine?: boolean } = {}
+): ConfusablePairRecord[] {
   if (!Array.isArray(value)) return [];
+  const requireGenuine = options.requireGenuine !== false;
   const merged = new Map<string, ConfusablePairRecord>();
   for (const raw of value) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
@@ -440,6 +504,11 @@ export function sanitizeConfusables(value: unknown): ConfusablePairRecord[] {
     if (typeof count !== 'number' || !Number.isInteger(count) || count < 1) continue;
     const wordIdA = Math.min(idA, idB);
     const wordIdB = Math.max(idA, idB);
+    if (requireGenuine) {
+      const wA = getWordById(wordIdA);
+      const wB = getWordById(wordIdB);
+      if (wA && wB && !isGenuineConfusable(wA.word, wB.word)) continue;
+    }
     const key = confusablePairKey(wordIdA, wordIdB);
     const lastConfusedAt = typeof candidate.lastConfusedAt === 'number' && Number.isFinite(candidate.lastConfusedAt) && candidate.lastConfusedAt > 0
       ? Math.floor(candidate.lastConfusedAt)
@@ -518,7 +587,12 @@ export function migrateConfusablesV1ToV2(
 }
 
 export function getConfusables(): ConfusablePairRecord[] {
-  return sanitizeConfusables(read<unknown>(STORAGE_KEYS.confusables, []));
+  const raw = read<unknown>(STORAGE_KEYS.confusables, []);
+  const cleaned = sanitizeConfusables(raw);
+  if (Array.isArray(raw) && raw.length !== cleaned.length) {
+    write(STORAGE_KEYS.confusables, cleaned);
+  }
+  return cleaned;
 }
 
 export function saveConfusables(list: ConfusablePairRecord[]): void {
@@ -728,8 +802,212 @@ export function saveRadioPrefs(prefs: RadioPrefs): void {
   write(STORAGE_KEYS.radioPrefs, normalizeRadioPrefs(prefs));
 }
 
+const WORD_FAVORITE_NOTE_MAX = 200;
+
+function sanitizeFavoriteNote(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().slice(0, WORD_FAVORITE_NOTE_MAX);
+}
+
+function sanitizeFavoriteAddedAt(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) return 0;
+  return Math.floor(raw);
+}
+
+/** 清洗单词收藏表：只保留正整数 key，清洗 addedAt 与 note（<= 200 字）。 */
+export function sanitizeWordFavorites(value: unknown): Record<string, WordFavoriteItem> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const clean: Record<string, WordFavoriteItem> = {};
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!/^[1-9]\d*$/.test(key)) continue;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const entry = raw as Partial<WordFavoriteItem>;
+    const addedAt = sanitizeFavoriteAddedAt(entry.addedAt);
+    const note = sanitizeFavoriteNote(entry.note);
+    clean[key] = note ? { addedAt, note } : { addedAt };
+  }
+  return clean;
+}
+
+/** 将 v1 的单词收藏表重映射到 v2；合入同代表词时保留较早 addedAt 与非空 note。 */
+export function migrateWordFavoritesV1ToV2(
+  favs: Record<string, WordFavoriteItem>,
+  mapper: (oldId: number) => number | null = mapWordIdV1ToV2
+): Record<string, WordFavoriteItem> {
+  const migrated: Record<string, WordFavoriteItem> = {};
+  for (const [rawKey, raw] of Object.entries(favs)) {
+    if (!/^[1-9]\d*$/.test(rawKey)) continue;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const oldId = Number(rawKey);
+    const newId = mapper(oldId);
+    if (newId === null || !Number.isInteger(newId) || newId < 1) continue;
+    const targetKey = String(newId);
+    const addedAt = sanitizeFavoriteAddedAt(raw.addedAt);
+    const note = sanitizeFavoriteNote(raw.note);
+    const existing = migrated[targetKey];
+    if (existing) {
+      const mergedAddedAt =
+        existing.addedAt > 0 && addedAt > 0
+          ? Math.min(existing.addedAt, addedAt)
+          : (existing.addedAt > 0 ? existing.addedAt : addedAt);
+      const mergedNote = existing.note || note;
+      migrated[targetKey] = mergedNote
+        ? { addedAt: mergedAddedAt, note: mergedNote }
+        : { addedAt: mergedAddedAt };
+    } else {
+      migrated[targetKey] = note ? { addedAt, note } : { addedAt };
+    }
+  }
+  return migrated;
+}
+
+export function getWordFavorites(): Record<string, WordFavoriteItem> {
+  return sanitizeWordFavorites(read<unknown>(STORAGE_KEYS.wordFavorites, {}));
+}
+
+export function saveWordFavorites(favs: Record<string, WordFavoriteItem>): void {
+  write(STORAGE_KEYS.wordFavorites, sanitizeWordFavorites(favs));
+}
+
+const WORD_AI_NOTE_MAX = 4000;
+
+function sanitizeTimestamp(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw < 0) return 0;
+  return Math.floor(raw);
+}
+
+/** 清洗已学会词表：兼容 number[] 与 Record<string, number>，只保留正整数词 ID。 */
+export function sanitizeKnownWords(value: unknown): Record<string, number> {
+  const clean: Record<string, number> = {};
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (typeof item === 'number' && Number.isInteger(item) && item >= 1) {
+        const key = String(item);
+        if (!(key in clean)) clean[key] = 0;
+      }
+    }
+    return clean;
+  }
+  if (!value || typeof value !== 'object') return clean;
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!/^[1-9]\d*$/.test(key)) continue;
+    clean[key] = sanitizeTimestamp(raw);
+  }
+  return clean;
+}
+
+/** 将 v1 已学会词表重映射到 v2；冲突合并保留较早标记时间戳。 */
+export function migrateKnownWordsV1ToV2(
+  known: Record<string, number>,
+  mapper: (oldId: number) => number | null = mapWordIdV1ToV2
+): Record<string, number> {
+  const migrated: Record<string, number> = {};
+  for (const [rawKey, rawTs] of Object.entries(known)) {
+    if (!/^[1-9]\d*$/.test(rawKey)) continue;
+    const oldId = Number(rawKey);
+    const newId = mapper(oldId);
+    if (newId === null || !Number.isInteger(newId) || newId < 1) continue;
+    const targetKey = String(newId);
+    const ts = sanitizeTimestamp(rawTs);
+    if (targetKey in migrated) {
+      const existing = migrated[targetKey];
+      migrated[targetKey] = existing > 0 && ts > 0
+        ? Math.min(existing, ts)
+        : (existing > 0 ? existing : ts);
+    } else {
+      migrated[targetKey] = ts;
+    }
+  }
+  return migrated;
+}
+
+export function getKnownWords(): Record<string, number> {
+  return sanitizeKnownWords(read<unknown>(STORAGE_KEYS.knownWords, {}));
+}
+
+export function saveKnownWords(known: Record<string, number>): void {
+  write(STORAGE_KEYS.knownWords, sanitizeKnownWords(known));
+}
+
+/** 清洗 AI 助记词表：裁剪 content 非空且 <= 4000 字，source 限定 'cloud' | 'local'。 */
+export function sanitizeWordAiNotes(value: unknown): Record<string, WordAiNoteItem> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const clean: Record<string, WordAiNoteItem> = {};
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!/^[1-9]\d*$/.test(key)) continue;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const entry = raw as Partial<WordAiNoteItem>;
+    const content = typeof entry.content === 'string' ? entry.content.trim().slice(0, WORD_AI_NOTE_MAX) : '';
+    if (!content) continue;
+    const updatedAt = sanitizeTimestamp(entry.updatedAt);
+    const source: 'cloud' | 'local' = entry.source === 'cloud' ? 'cloud' : 'local';
+    clean[key] = { content, updatedAt, source };
+  }
+  return clean;
+}
+
+/** 将 v1 AI 助记重映射到 v2；冲突合并保留较新 updatedAt。 */
+export function migrateWordAiNotesV1ToV2(
+  notes: Record<string, WordAiNoteItem>,
+  mapper: (oldId: number) => number | null = mapWordIdV1ToV2
+): Record<string, WordAiNoteItem> {
+  const migrated: Record<string, WordAiNoteItem> = {};
+  for (const [rawKey, raw] of Object.entries(notes)) {
+    if (!/^[1-9]\d*$/.test(rawKey)) continue;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const content = typeof raw.content === 'string' ? raw.content.trim().slice(0, WORD_AI_NOTE_MAX) : '';
+    if (!content) continue;
+    const oldId = Number(rawKey);
+    const newId = mapper(oldId);
+    if (newId === null || !Number.isInteger(newId) || newId < 1) continue;
+    const targetKey = String(newId);
+    const updatedAt = sanitizeTimestamp(raw.updatedAt);
+    const source: 'cloud' | 'local' = raw.source === 'cloud' ? 'cloud' : 'local';
+    const existing = migrated[targetKey];
+    if (!existing || updatedAt >= existing.updatedAt) {
+      migrated[targetKey] = { content, updatedAt, source };
+    }
+  }
+  return migrated;
+}
+
+export function getWordAiNotes(): Record<string, WordAiNoteItem> {
+  return sanitizeWordAiNotes(read<unknown>(STORAGE_KEYS.wordAiNotes, {}));
+}
+
+export function saveWordAiNotes(notes: Record<string, WordAiNoteItem>): void {
+  write(STORAGE_KEYS.wordAiNotes, sanitizeWordAiNotes(notes));
+}
+
+export function getExamArchive(): ReadingPassageRecord[] {
+  return sanitizeExamArchive(read<unknown>(STORAGE_KEYS.examArchive, []));
+}
+
+export function saveExamArchive(list: ReadingPassageRecord[]): void {
+  write(STORAGE_KEYS.examArchive, sanitizeExamArchive(list));
+}
+
+export function getLoreCards(): LoreCard[] {
+  return sanitizeLoreCards(read<unknown>(STORAGE_KEYS.loreCards, []));
+}
+
+export function saveLoreCards(cards: LoreCard[]): void {
+  write(STORAGE_KEYS.loreCards, sanitizeLoreCards(cards));
+}
+
+export function getExamPresets(): ExamPreset[] {
+  return sanitizeExamPresets(read<unknown>(STORAGE_KEYS.examPresets, []));
+}
+
+export function saveExamPresets(presets: ExamPreset[]): void {
+  write(STORAGE_KEYS.examPresets, sanitizeExamPresets(presets));
+}
+
 export function getSettings(): Settings {
   const value = read<Partial<Settings>>(STORAGE_KEYS.settings, defaultSettings());
+  const rawPreset = normalizeAiComplexityPreset(value.aiComplexityPreset);
+  const aiFeatures = normalizeAiFeatures(value.aiFeatures, rawPreset);
+  const aiComplexityPreset = detectAiComplexityPreset(aiFeatures);
   return {
     // v3.0.0：恢复手动开关，自动 / 浅色 / 深色三档；老存档里的值原样认，认不出就回到自动
     theme: normalizeTheme(value.theme),
@@ -764,7 +1042,16 @@ export function getSettings(): Settings {
     bgmChillIds: sanitizeTrackIdList(value.bgmChillIds),
     bgmHypeIds: sanitizeTrackIdList(value.bgmHypeIds),
     // 实验性功能默认关：这是新东西，不该在升级后自己冒出来
-    experimental: value.experimental === true
+    experimental: value.experimental === true,
+    // AI 全局悬浮球默认开启：仅明确 false 关闭
+    aiOrbEnabled: value.aiOrbEnabled !== false,
+    aiComplexityPreset,
+    aiFeatures,
+    // 联网查设默认关闭
+    webSearchEnabled: value.webSearchEnabled === true,
+    webSearchProvider: normalizeWebSearchProvider(value.webSearchProvider),
+    webSearchEndpoint: typeof value.webSearchEndpoint === 'string' ? value.webSearchEndpoint.trim() : '',
+    webSearchKey: typeof value.webSearchKey === 'string' ? value.webSearchKey.trim() : ''
   };
 }
 
@@ -1064,9 +1351,21 @@ export function migrateSchema(): void {
     if (Object.keys(wrongCounts).length > 0) {
       saveWrongCounts(migrateWrongCountsV1ToV2(wrongCounts));
     }
-    const confusables = getConfusables();
-    if (confusables.length > 0) {
-      saveConfusables(migrateConfusablesV1ToV2(confusables));
+    const rawConfusables = sanitizeConfusables(read<unknown>(STORAGE_KEYS.confusables, []), { requireGenuine: false });
+    if (rawConfusables.length > 0) {
+      saveConfusables(migrateConfusablesV1ToV2(rawConfusables));
+    }
+    const wordFavorites = getWordFavorites();
+    if (Object.keys(wordFavorites).length > 0) {
+      saveWordFavorites(migrateWordFavoritesV1ToV2(wordFavorites));
+    }
+    const knownWords = getKnownWords();
+    if (Object.keys(knownWords).length > 0) {
+      saveKnownWords(migrateKnownWordsV1ToV2(knownWords));
+    }
+    const wordAiNotes = getWordAiNotes();
+    if (Object.keys(wordAiNotes).length > 0) {
+      saveWordAiNotes(migrateWordAiNotesV1ToV2(wordAiNotes));
     }
     const rawTimes = read<Record<string, LessonTimeRecord>>(STORAGE_KEYS.lessonTime, {});
     if (rawTimes && typeof rawTimes === 'object' && !Array.isArray(rawTimes) && Object.keys(rawTimes).length > 0) {
@@ -1122,6 +1421,12 @@ export function initStorage(): void {
   writeIfEmpty(STORAGE_KEYS.settings, defaultSettings());
   writeIfEmpty(STORAGE_KEYS.lessonTime, {});
   writeIfEmpty(STORAGE_KEYS.storyHistory, []);
+  writeIfEmpty(STORAGE_KEYS.examArchive, []);
+  writeIfEmpty(STORAGE_KEYS.wordFavorites, {});
+  writeIfEmpty(STORAGE_KEYS.loreCards, []);
+  writeIfEmpty(STORAGE_KEYS.examPresets, []);
+  writeIfEmpty(STORAGE_KEYS.knownWords, {});
+  writeIfEmpty(STORAGE_KEYS.wordAiNotes, {});
 }
 
 /**
@@ -1152,6 +1457,7 @@ export function saveQuizLessons(lessons: number[]): void {
 }
 
 export function exportBackup(): string {
+  const settings = getSettings();
   const payload: BackupPayload = {
     app: 'kaoyan-memory',
     schemaVersion: SCHEMA_VERSION,
@@ -1162,9 +1468,19 @@ export function exportBackup(): string {
       wrongCounts: getWrongCounts(),
       dailyLog: getDailyLog(),
       confusables: getConfusables(),
-      settings: getSettings(),
+      settings: {
+        ...settings,
+        // 敏感密钥仅存本机，导出备份时必须置空
+        webSearchKey: ''
+      },
       lessonTimes: getLessonTimes(),
-      storyHistory: getStoryHistory()
+      storyHistory: getStoryHistory(),
+      wordFavorites: getWordFavorites(),
+      examArchive: getExamArchive(),
+      loreCards: getLoreCards(),
+      examPresets: getExamPresets(),
+      knownWords: getKnownWords(),
+      wordAiNotes: getWordAiNotes()
     }
   };
   return JSON.stringify(payload, null, 2);
@@ -1215,61 +1531,123 @@ export function importBackup(json: string): { progressCount: number; mistakeCoun
   saveDailyLog(sanitizeDailyLog(parsed.data.dailyLog));
   const confusables = parsed.data.confusables !== undefined
     ? (needsV1ToV2
-      ? migrateConfusablesV1ToV2(sanitizeConfusables(parsed.data.confusables))
+      ? migrateConfusablesV1ToV2(sanitizeConfusables(parsed.data.confusables, { requireGenuine: false }))
       : sanitizeConfusables(parsed.data.confusables))
     : [];
   saveConfusables(confusables);
+  const incomingSettings = parsed.data.settings;
+  let nextAiFeatures: AiFeatureFlags;
+  if (incomingSettings?.aiFeatures !== undefined) {
+    const basePreset = incomingSettings.aiComplexityPreset === undefined
+      ? current.aiComplexityPreset
+      : normalizeAiComplexityPreset(incomingSettings.aiComplexityPreset);
+    nextAiFeatures = normalizeAiFeatures(incomingSettings.aiFeatures, basePreset);
+  } else if (incomingSettings?.aiComplexityPreset !== undefined) {
+    const preset = normalizeAiComplexityPreset(incomingSettings.aiComplexityPreset);
+    nextAiFeatures = preset === 'custom'
+      ? normalizeAiFeatures(current.aiFeatures, current.aiComplexityPreset)
+      : applyAiComplexityPreset(preset);
+  } else {
+    nextAiFeatures = normalizeAiFeatures(current.aiFeatures, current.aiComplexityPreset);
+  }
+  const nextAiPreset = detectAiComplexityPreset(nextAiFeatures);
+  const rawWebSearchKey = incomingSettings?.webSearchKey;
+  const nextWebSearchKey = typeof rawWebSearchKey === 'string' && rawWebSearchKey.trim()
+    ? rawWebSearchKey.trim()
+    : current.webSearchKey;
   saveSettings({
     // 恢复备份时把主题也带回来；备份里没有这一项就沿用本机当前的档位
-    theme: parsed.data.settings?.theme === undefined ? current.theme : normalizeTheme(parsed.data.settings.theme),
-    accent: parsed.data.settings?.accent === undefined ? current.accent : normalizeAccentTheme(parsed.data.settings.accent),
-    bgDim: parsed.data.settings?.bgDim === undefined ? current.bgDim : normalizeBgDim(parsed.data.settings.bgDim),
-    glass: parsed.data.settings?.glass === undefined || parsed.data.settings?.glass === null
+    theme: incomingSettings?.theme === undefined ? current.theme : normalizeTheme(incomingSettings.theme),
+    accent: incomingSettings?.accent === undefined ? current.accent : normalizeAccentTheme(incomingSettings.accent),
+    bgDim: incomingSettings?.bgDim === undefined ? current.bgDim : normalizeBgDim(incomingSettings.bgDim),
+    glass: incomingSettings?.glass === undefined || incomingSettings?.glass === null
       ? current.glass
-      : normalizeBgDim(parsed.data.settings.glass),
-    dimMode: normalizeDimMode(parsed.data.settings?.dimMode, parsed.data.settings?.bgDim),
-    glassMode: normalizeGlassMode(parsed.data.settings?.glassMode),
+      : normalizeBgDim(incomingSettings.glass),
+    dimMode: normalizeDimMode(incomingSettings?.dimMode, incomingSettings?.bgDim),
+    glassMode: normalizeGlassMode(incomingSettings?.glassMode),
     // 玻璃总开关：备份里带了照它，没带沿用本机，避免老备份把新设置冲掉
-    glassEffect: parsed.data.settings?.glassEffect === undefined
+    glassEffect: incomingSettings?.glassEffect === undefined
       ? current.glassEffect
-      : parsed.data.settings.glassEffect !== false,
-    autoNext: parsed.data.settings?.autoNext === true,
-    autoSpeak: parsed.data.settings?.autoSpeak === true,
-    haptic: parsed.data.settings?.haptic !== false,
+      : incomingSettings.glassEffect !== false,
+    autoNext: incomingSettings?.autoNext === true,
+    autoSpeak: incomingSettings?.autoSpeak === true,
+    haptic: incomingSettings?.haptic !== false,
     // 音效：备份里带了就照它（含白名单），没带就沿用本机当前设置
-    sound: parsed.data.settings?.sound === undefined ? current.sound : parsed.data.settings.sound === true,
-    correctSound: parsed.data.settings?.correctSound === 'triple_chime' ? 'triple_chime'
-      : parsed.data.settings?.correctSound === 'warm_pop' ? 'warm_pop' : current.correctSound,
-    wrongSound: parsed.data.settings?.wrongSound === 'soft_wood_tap' ? 'soft_wood_tap'
-      : parsed.data.settings?.wrongSound === 'muted_double' ? 'muted_double' : current.wrongSound,
-    direction: normalizeDirection(parsed.data.settings?.direction),
-    cheerEnabled: parsed.data.settings?.cheerEnabled === undefined
+    sound: incomingSettings?.sound === undefined ? current.sound : incomingSettings.sound === true,
+    correctSound: incomingSettings?.correctSound === 'triple_chime' ? 'triple_chime'
+      : incomingSettings?.correctSound === 'warm_pop' ? 'warm_pop' : current.correctSound,
+    wrongSound: incomingSettings?.wrongSound === 'soft_wood_tap' ? 'soft_wood_tap'
+      : incomingSettings?.wrongSound === 'muted_double' ? 'muted_double' : current.wrongSound,
+    direction: normalizeDirection(incomingSettings?.direction),
+    cheerEnabled: incomingSettings?.cheerEnabled === undefined
       ? current.cheerEnabled
-      : parsed.data.settings.cheerEnabled !== false,
-    cheerStyle: parsed.data.settings?.cheerStyle === undefined
+      : incomingSettings.cheerEnabled !== false,
+    cheerStyle: incomingSettings?.cheerStyle === undefined
       ? current.cheerStyle
-      : normalizeCheerStyle(parsed.data.settings.cheerStyle),
-    cheerCustom: parsed.data.settings?.cheerCustom === undefined
+      : normalizeCheerStyle(incomingSettings.cheerStyle),
+    cheerCustom: incomingSettings?.cheerCustom === undefined
       ? { ...current.cheerCustom }
-      : normalizeCheerCustom(parsed.data.settings.cheerCustom),
-    bgmAutoSwitch: parsed.data.settings?.bgmAutoSwitch === undefined
+      : normalizeCheerCustom(incomingSettings.cheerCustom),
+    bgmAutoSwitch: incomingSettings?.bgmAutoSwitch === undefined
       ? current.bgmAutoSwitch
-      : parsed.data.settings.bgmAutoSwitch === true,
-    bgmChillIds: parsed.data.settings?.bgmChillIds === undefined
+      : incomingSettings.bgmAutoSwitch === true,
+    bgmChillIds: incomingSettings?.bgmChillIds === undefined
       ? [...current.bgmChillIds]
-      : sanitizeTrackIdList(parsed.data.settings.bgmChillIds),
-    bgmHypeIds: parsed.data.settings?.bgmHypeIds === undefined
+      : sanitizeTrackIdList(incomingSettings.bgmChillIds),
+    bgmHypeIds: incomingSettings?.bgmHypeIds === undefined
       ? [...current.bgmHypeIds]
-      : sanitizeTrackIdList(parsed.data.settings.bgmHypeIds),
+      : sanitizeTrackIdList(incomingSettings.bgmHypeIds),
     // 备份里带了实验开关就照它，没带就沿用本机当前状态
-    experimental: parsed.data.settings?.experimental === undefined
+    experimental: incomingSettings?.experimental === undefined
       ? current.experimental
-      : parsed.data.settings.experimental === true
+      : incomingSettings.experimental === true,
+    aiOrbEnabled: incomingSettings?.aiOrbEnabled === undefined
+      ? current.aiOrbEnabled
+      : incomingSettings.aiOrbEnabled !== false,
+    aiComplexityPreset: nextAiPreset,
+    aiFeatures: nextAiFeatures,
+    webSearchEnabled: incomingSettings?.webSearchEnabled === undefined
+      ? current.webSearchEnabled
+      : incomingSettings.webSearchEnabled === true,
+    webSearchProvider: incomingSettings?.webSearchProvider === undefined
+      ? current.webSearchProvider
+      : normalizeWebSearchProvider(incomingSettings.webSearchProvider),
+    webSearchEndpoint: incomingSettings?.webSearchEndpoint === undefined
+      ? current.webSearchEndpoint
+      : (typeof incomingSettings.webSearchEndpoint === 'string' ? incomingSettings.webSearchEndpoint.trim() : ''),
+    webSearchKey: nextWebSearchKey
   });
   // 备份是"整体替换"语义：旧版本导出的包里没有这一项，按空表处理，不残留本机旧记录
   saveLessonTimes(getLessonTimesFrom(parsed.data.lessonTimes));
   if (parsed.data.storyHistory !== undefined) {
     saveStoryHistory(sanitizeStoryHistory(parsed.data.storyHistory));
+  }
+  if (parsed.data.wordFavorites !== undefined) {
+    const wordFavorites = needsV1ToV2
+      ? migrateWordFavoritesV1ToV2(sanitizeWordFavorites(parsed.data.wordFavorites))
+      : sanitizeWordFavorites(parsed.data.wordFavorites);
+    saveWordFavorites(wordFavorites);
+  }
+  if (parsed.data.examArchive !== undefined) {
+    saveExamArchive(sanitizeExamArchive(parsed.data.examArchive));
+  }
+  if (parsed.data.loreCards !== undefined) {
+    saveLoreCards(sanitizeLoreCards(parsed.data.loreCards));
+  }
+  if (parsed.data.examPresets !== undefined) {
+    saveExamPresets(sanitizeExamPresets(parsed.data.examPresets));
+  }
+  if (parsed.data.knownWords !== undefined) {
+    const knownWords = needsV1ToV2
+      ? migrateKnownWordsV1ToV2(sanitizeKnownWords(parsed.data.knownWords))
+      : sanitizeKnownWords(parsed.data.knownWords);
+    saveKnownWords(knownWords);
+  }
+  if (parsed.data.wordAiNotes !== undefined) {
+    const wordAiNotes = needsV1ToV2
+      ? migrateWordAiNotesV1ToV2(sanitizeWordAiNotes(parsed.data.wordAiNotes))
+      : sanitizeWordAiNotes(parsed.data.wordAiNotes);
+    saveWordAiNotes(wordAiNotes);
   }
   write(STORAGE_KEYS.meta, { schemaVersion: SCHEMA_VERSION, updatedAt: new Date().toISOString() });
   return { progressCount: Object.keys(progress).length, mistakeCount: mistakes.length };

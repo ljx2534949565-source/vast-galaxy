@@ -1,0 +1,929 @@
+<template>
+  <view v-if="visible" class="reading-word-sheet-mask" @click="close">
+    <view
+      class="reading-word-sheet glass-card"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="displayWord ? `查词：${displayWord}` : '阅读查词'"
+      @click.stop
+    >
+      <view class="rws-handle" aria-hidden="true" />
+
+      <!-- 顶栏：单词 + 音标 + 发音 + 关闭 -->
+      <view class="rws-head">
+        <view class="rws-head-main">
+          <view class="rws-word-row">
+            <text class="rws-word serif">{{ displayWord }}</text>
+            <text v-if="wordItem?.phonetic" class="rws-phonetic serif">{{ wordItem.phonetic }}</text>
+            <text v-if="!wordItem" class="rws-ext-badge">词库外拓展词</text>
+          </view>
+          <view v-if="wordItem" class="rws-meaning-row">
+            <text v-if="posLabel" class="rws-pos">{{ posLabel }}</text>
+            <text class="rws-meaning">{{ wordItem.meaning }}</text>
+          </view>
+          <text v-else class="rws-ext-sub">
+            未收录在核心 2192 词库中，可一键交给 AI 悬浮球结合语境精讲。
+          </text>
+        </view>
+
+        <view class="rws-head-actions">
+          <button
+            class="rws-icon-btn rws-speak-btn"
+            :class="{ 'is-speaking': speaking }"
+            :aria-label="`朗读 ${displayWord}`"
+            @click.stop="playWord"
+          >
+            <AppIcon name="volume" :size="18" />
+          </button>
+          <button
+            class="rws-icon-btn rws-close-btn"
+            aria-label="关闭查词面板"
+            @click="close"
+          >
+            <AppIcon name="close" :size="17" />
+          </button>
+        </view>
+      </view>
+
+      <!-- 主滚动内容 -->
+      <view class="rws-scroll">
+        <template v-if="wordItem">
+          <!-- 核心词库精准定位 + 错次 + 熟词僻义 -->
+          <view class="rws-loc-card">
+            <view class="rws-loc-top">
+              <view class="rws-loc-badges">
+                <text class="rws-loc-pill">{{ locationLabel }}</text>
+                <text
+                  v-if="wrongBadge"
+                  class="rws-wrong-pill"
+                  :class="`is-${wrongBadge.level}`"
+                >{{ wrongBadge.label }}</text>
+                <text v-if="rareInfo" class="rws-rare-pill">熟词僻义</text>
+              </view>
+              <button class="rws-jump-btn" @click="jumpToLesson">
+                <text class="rws-jump-text">直达该课</text>
+                <svg
+                  class="rws-svg"
+                  width="13"
+                  height="13"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M5 12h14M13 6l6 6-6 6" />
+                </svg>
+              </button>
+            </view>
+
+            <view v-if="rareInfo" class="rws-rare-strip">
+              <text class="rws-rare-tag">高频僻义</text>
+              <text class="rws-rare-text">
+                熟义「{{ rareInfo.common }}」→ 考研「{{ rareInfo.highlight }}」· {{ rareInfo.tip }}
+              </text>
+            </view>
+          </view>
+
+          <!-- 收藏 + 简短助记笔记 -->
+          <view class="rws-fav-card">
+            <view class="rws-fav-head">
+              <button
+                class="rws-fav-toggle"
+                :class="{ 'is-fav': isFavorited }"
+                :aria-pressed="isFavorited"
+                @click="onToggleFavorite"
+              >
+                <svg
+                  class="rws-svg"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  :fill="isFavorited ? 'currentColor' : 'none'"
+                  stroke="currentColor"
+                  stroke-width="1.9"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                </svg>
+                <text class="rws-fav-label">{{ isFavorited ? '已收藏单词' : '收藏单词' }}</text>
+              </button>
+
+              <button
+                class="rws-note-toggle"
+                @click="noteExpanded = !noteExpanded"
+              >
+                <AppIcon name="pen" :size="13" />
+                <text>{{ noteExpanded ? '收起笔记' : (savedNote ? '编辑笔记' : '添加笔记') }}</text>
+              </button>
+            </view>
+
+            <text v-if="!noteExpanded && savedNote" class="rws-note-preview">
+              {{ savedNote }}
+            </text>
+
+            <view v-if="noteExpanded" class="rws-note-editor">
+              <textarea
+                v-model="noteDraft"
+                class="rws-note-input"
+                maxlength="160"
+                :auto-height="true"
+                placeholder="记一句联想、词根或真题语境义（最多 160 字）"
+                aria-label="单词助记笔记"
+              />
+              <view class="rws-note-foot">
+                <text class="rws-note-count">{{ noteDraft.length }}/160</text>
+                <button class="rws-note-save" @click="saveNote">
+                  <AppIcon name="check" :size="13" />
+                  <text>保存笔记</text>
+                </button>
+              </view>
+            </view>
+          </view>
+        </template>
+
+        <!-- 词库外拓展词引导卡 -->
+        <view v-else class="rws-ext-card">
+          <view class="rws-ext-icon">
+            <AppIcon name="sparkles" :size="18" />
+          </view>
+          <view class="rws-ext-copy">
+            <text class="rws-ext-title">想弄懂「{{ displayWord }}」在本文的意思？</text>
+            <text class="rws-ext-desc">
+              可能是衍生词、专有名词或熟词变形。点下方「问 AI 悬浮球」，自动带入该词和当前文章背景为你拆解。
+            </text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 底部操作栏 -->
+      <view class="rws-actions">
+        <button
+          v-if="wordItem"
+          class="rws-btn is-secondary"
+          :class="{ 'is-recorded': alreadyMistake }"
+          @click="onAddMistake"
+        >
+          <AppIcon :name="alreadyMistake ? 'check' : 'target'" :size="15" />
+          <text class="rws-btn-text">{{ alreadyMistake ? '已在错题本' : '加入错题本' }}</text>
+        </button>
+
+        <button class="rws-btn is-primary" @click="askAiOrb">
+          <AppIcon name="sparkles" :size="15" />
+          <text class="rws-btn-text">问 AI 悬浮球</text>
+        </button>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import AppIcon from '@/components/AppIcon.vue';
+import { useTTS } from '@/composables/useTTS';
+import { getRareMeaning } from '@/data/rareMeanings';
+import { useAiContextStore } from '@/stores/aiContext';
+import { useProgressStore } from '@/stores/progress';
+import type { WordItem } from '@/utils/quiz';
+import { getStubbornBadge } from '@/utils/wrongStats';
+
+const props = defineProps<{
+  visible: boolean;
+  surfaceWord: string;
+  wordItem: WordItem | null;
+}>();
+
+const emit = defineEmits<{
+  (e: 'close'): void;
+}>();
+
+const progress = useProgressStore();
+const aiContext = useAiContextStore();
+const { speak, stop } = useTTS();
+
+const speaking = ref(false);
+const noteExpanded = ref(false);
+const noteDraft = ref('');
+
+const displayWord = computed(() => (props.wordItem?.word || props.surfaceWord || '').trim());
+
+const posLabel = computed(() => {
+  if (!props.wordItem) return '';
+  const rawPos = (props.wordItem.pos || '').trim();
+  const rawMeaning = (props.wordItem.meaning || '').trim();
+  if (!rawPos) return '';
+  return rawMeaning.toLowerCase().startsWith(rawPos.toLowerCase()) ? '' : rawPos;
+});
+
+const lessonNumber = computed(() => {
+  if (!props.wordItem) return 1;
+  if (typeof props.wordItem.lesson === 'number' && props.wordItem.lesson >= 1) {
+    return props.wordItem.lesson;
+  }
+  const unit = props.wordItem.unit >= 1 ? props.wordItem.unit : 1;
+  return (unit - 1) * 4 + 1;
+});
+
+const unitNumber = computed(() => {
+  if (!props.wordItem) return 1;
+  if (props.wordItem.unit >= 1) return props.wordItem.unit;
+  return Math.ceil(lessonNumber.value / 4);
+});
+
+const locationLabel = computed(() => `Unit ${unitNumber.value} · Lesson ${lessonNumber.value}`);
+
+const rareInfo = computed(() =>
+  props.wordItem ? getRareMeaning(props.wordItem.word) : getRareMeaning(props.surfaceWord)
+);
+
+const wrongBadge = computed(() => {
+  if (!props.wordItem) return null;
+  const badge = getStubbornBadge(progress.wrongCountOf(props.wordItem.id));
+  return badge.level === 'none' ? null : badge;
+});
+
+const isFavorited = computed(() =>
+  props.wordItem ? progress.isWordFavorite(props.wordItem.id) : false
+);
+
+const savedNote = computed(() =>
+  props.wordItem ? (progress.getWordNote(props.wordItem.id) || '').trim() : ''
+);
+
+const alreadyMistake = computed(() =>
+  props.wordItem ? progress.mistakes.some((item) => item.wordId === props.wordItem!.id) : false
+);
+
+function syncNoteState() {
+  if (!props.wordItem) {
+    noteDraft.value = '';
+    noteExpanded.value = false;
+    return;
+  }
+  const note = progress.getWordNote(props.wordItem.id) || '';
+  noteDraft.value = note;
+  noteExpanded.value = false;
+}
+
+function close() {
+  if (speaking.value) {
+    speaking.value = false;
+    stop();
+  }
+  emit('close');
+}
+
+function playWord() {
+  const target = displayWord.value;
+  if (!target) return;
+  speaking.value = true;
+  speak(target, { lang: 'en', silent: false })
+    .catch(() => undefined)
+    .finally(() => {
+      speaking.value = false;
+    });
+}
+
+function jumpToLesson() {
+  if (!props.wordItem) return;
+  const u = unitNumber.value;
+  const l = lessonNumber.value;
+  const w = encodeURIComponent(props.wordItem.word);
+  close();
+  uni.navigateTo({
+    url: `/pages/words/words?unit=${u}&lesson=${l}&word=${w}`
+  });
+}
+
+function onToggleFavorite() {
+  if (!props.wordItem) return;
+  const nowFav = progress.toggleWordFavorite(props.wordItem.id, noteDraft.value.trim() || undefined);
+  uni.showToast({
+    title: nowFav ? '已收藏单词' : '已取消收藏',
+    icon: 'none'
+  });
+}
+
+function saveNote() {
+  if (!props.wordItem) return;
+  const trimmed = noteDraft.value.trim();
+  progress.setWordNote(props.wordItem.id, trimmed);
+  noteExpanded.value = false;
+  uni.showToast({
+    title: trimmed ? '笔记已保存' : '已清空笔记',
+    icon: 'success'
+  });
+}
+
+function onAddMistake() {
+  if (!props.wordItem) return;
+  if (alreadyMistake.value) {
+    uni.showToast({ title: '已在词汇错题本中', icon: 'none' });
+    return;
+  }
+  progress.recordMistake(props.wordItem.id, 'study');
+  uni.showToast({ title: '已加入词汇错题本', icon: 'success' });
+}
+
+function askAiOrb() {
+  const target = displayWord.value;
+  let prompt = '';
+  if (props.wordItem) {
+    const rareHint = rareInfo.value
+      ? `（注意熟词僻义：熟义「${rareInfo.value.common}」，考研高频「${rareInfo.value.highlight}」）`
+      : '';
+    prompt = `请结合当前阅读语境讲解核心词「${props.wordItem.word}」${props.wordItem.phonetic ? ` ${props.wordItem.phonetic}` : ''}（词库释义：${props.wordItem.meaning}）${rareHint}，给出准确义项、常见搭配和一条速记技巧。`;
+  } else {
+    prompt = `请结合当前阅读语境讲解词库外拓展词「${target}」：给出词形还原/词根、语境释义、发音提示和 1 句考研风格例句。`;
+  }
+  close();
+  aiContext.openOrbWithPrompt(prompt);
+}
+
+watch(
+  () => [props.visible, props.wordItem?.id, props.surfaceWord] as const,
+  ([isVisible]) => {
+    if (isVisible) {
+      if (!progress.loaded) progress.init();
+      syncNoteState();
+    } else if (speaking.value) {
+      speaking.value = false;
+      stop();
+    }
+  },
+  { immediate: true }
+);
+
+onBeforeUnmount(() => {
+  if (speaking.value) {
+    speaking.value = false;
+    stop();
+  }
+});
+</script>
+
+<style scoped>
+/* z-index: 380，低于 AiAgentOrb 半屏抽屉(420) 与 ConfirmDialog(999) */
+.reading-word-sheet-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 380;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: var(--dialog-mask);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  animation: rws-mask-in 170ms ease both;
+  will-change: opacity;
+}
+
+@keyframes rws-mask-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.reading-word-sheet {
+  width: 100%;
+  max-width: 720rpx;
+  max-height: 78vh;
+  display: flex;
+  flex-direction: column;
+  padding: 14rpx 26rpx calc(26rpx + max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+  border-radius: 34rpx 34rpx 0 0;
+  border: 1rpx solid var(--line);
+  border-bottom: 0;
+  background:
+    linear-gradient(162deg, var(--surface-strong), var(--surface) 76%) padding-box,
+    linear-gradient(145deg, var(--glass-sheen), rgba(255, 255, 255, 0.06) 46%, var(--glass-refract)) border-box;
+  -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
+  backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
+  box-shadow: 0 -22rpx 56rpx -22rpx var(--shadow-dark), inset 0 2rpx 0 var(--glass-sheen);
+  animation: rws-sheet-in 230ms cubic-bezier(0.22, 1, 0.32, 1) both;
+  will-change: transform, opacity;
+}
+
+@keyframes rws-sheet-in {
+  from {
+    opacity: 0.72;
+    transform: translate3d(0, 100%, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.rws-handle {
+  align-self: center;
+  width: 72rpx;
+  height: 8rpx;
+  border-radius: 999rpx;
+  background: var(--line);
+  margin-bottom: 18rpx;
+  flex: 0 0 auto;
+}
+
+.rws-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14rpx;
+  padding-bottom: 16rpx;
+  border-bottom: 1rpx solid var(--line);
+}
+
+.rws-head-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.rws-word-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx 12rpx;
+}
+
+.rws-word {
+  color: var(--text);
+  font-size: 42rpx;
+  font-weight: 780;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.rws-phonetic {
+  color: var(--text-secondary);
+  font-size: 23rpx;
+}
+
+.rws-ext-badge {
+  padding: 3rpx 12rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.32);
+  background: rgba(var(--accent-rgb), 0.12);
+  color: var(--accent-ink);
+  font-size: 19rpx;
+  font-weight: 700;
+}
+
+.rws-meaning-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+
+.rws-pos {
+  padding: 1rpx 9rpx;
+  border-radius: 8rpx;
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-ink);
+  font-size: 20rpx;
+  font-weight: 720;
+}
+
+.rws-meaning {
+  color: var(--text);
+  font-size: 26rpx;
+  line-height: 1.45;
+}
+
+.rws-ext-sub {
+  color: var(--text-secondary);
+  font-size: 22rpx;
+  line-height: 1.48;
+}
+
+.rws-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  flex: 0 0 auto;
+}
+
+.rws-icon-btn {
+  width: 60rpx;
+  height: 60rpx;
+  margin: 0;
+  padding: 0;
+  border-radius: 18rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 120ms ease, opacity 120ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.rws-icon-btn::after { border: 0; }
+.rws-icon-btn:active { transform: scale(0.92); }
+.rws-speak-btn {
+  color: var(--accent-ink);
+}
+.rws-speak-btn.is-speaking {
+  background: var(--accent-gradient);
+  border-color: transparent;
+  color: var(--accent-contrast);
+}
+
+.rws-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 18rpx 0 8rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+}
+
+.rws-loc-card {
+  padding: 18rpx;
+  border-radius: 22rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.24);
+  background: var(--surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+.rws-loc-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  flex-wrap: wrap;
+}
+
+.rws-loc-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+
+.rws-loc-pill {
+  padding: 5rpx 14rpx;
+  border-radius: 999rpx;
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--accent-ink);
+  font-size: 21rpx;
+  font-weight: 760;
+  letter-spacing: 0.3rpx;
+}
+
+.rws-wrong-pill {
+  padding: 4rpx 12rpx;
+  border-radius: 999rpx;
+  font-size: 19rpx;
+  font-weight: 720;
+  border: 1rpx solid rgba(215, 76, 100, 0.30);
+  background: rgba(215, 76, 100, 0.12);
+  color: var(--danger);
+}
+.rws-wrong-pill.is-watch {
+  border-color: rgba(183, 120, 34, 0.32);
+  background: rgba(183, 120, 34, 0.12);
+  color: var(--warning);
+}
+.rws-wrong-pill.is-habitual {
+  border-color: rgba(234, 88, 12, 0.38);
+  background: rgba(234, 88, 12, 0.12);
+  color: #c2410c;
+}
+.rws-wrong-pill.is-nemesis {
+  border-color: rgba(215, 76, 100, 0.46);
+  background: rgba(215, 76, 100, 0.18);
+  color: var(--danger);
+}
+
+.rws-rare-pill {
+  padding: 4rpx 12rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(217, 142, 20, 0.34);
+  background: rgba(245, 179, 54, 0.14);
+  color: #9e5d06;
+  font-size: 19rpx;
+  font-weight: 720;
+}
+
+.rws-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  margin: 0;
+  padding: 8rpx 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.34);
+  background: var(--surface);
+  color: var(--accent-ink);
+  font-size: 21rpx;
+  font-weight: 720;
+  line-height: 1.2;
+  transition: transform 120ms ease;
+}
+.rws-jump-btn::after { border: 0; }
+.rws-jump-btn:active { transform: scale(0.95); }
+.rws-svg { display: block; flex: 0 0 auto; }
+
+.rws-rare-strip {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8rpx;
+  padding: 10rpx 14rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid rgba(183, 120, 34, 0.28);
+  background: rgba(245, 179, 54, 0.10);
+}
+.rws-rare-tag {
+  padding: 1rpx 8rpx;
+  border-radius: 7rpx;
+  background: rgba(183, 120, 34, 0.18);
+  color: #9e5d06;
+  font-size: 18rpx;
+  font-weight: 740;
+}
+.rws-rare-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-size: 22rpx;
+  line-height: 1.45;
+}
+
+.rws-fav-card {
+  padding: 16rpx 18rpx;
+  border-radius: 22rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+
+.rws-fav-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.rws-fav-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+  margin: 0;
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 22rpx;
+  font-weight: 700;
+  line-height: 1.25;
+  transition: transform 120ms ease;
+}
+.rws-fav-toggle::after { border: 0; }
+.rws-fav-toggle:active { transform: scale(0.95); }
+.rws-fav-toggle.is-fav {
+  border-color: rgba(217, 142, 20, 0.44);
+  background: rgba(245, 179, 54, 0.16);
+  color: #a86406;
+}
+
+.rws-note-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  margin: 0;
+  padding: 8rpx 14rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 21rpx;
+  font-weight: 660;
+  line-height: 1.25;
+}
+.rws-note-toggle::after { border: 0; }
+.rws-note-toggle:active { transform: scale(0.95); }
+
+.rws-note-preview {
+  padding: 10rpx 14rpx;
+  border-radius: 14rpx;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 22rpx;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.rws-note-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+
+.rws-note-input {
+  width: 100%;
+  min-height: 92rpx;
+  padding: 14rpx 16rpx;
+  box-sizing: border-box;
+  border-radius: 16rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 24rpx;
+  line-height: 1.5;
+}
+
+.rws-note-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10rpx;
+}
+
+.rws-note-count {
+  color: var(--text-secondary);
+  font-size: 20rpx;
+  font-variant-numeric: tabular-nums;
+}
+
+.rws-note-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  margin: 0;
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  border: 0;
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+  font-size: 21rpx;
+  font-weight: 720;
+  line-height: 1.25;
+}
+.rws-note-save::after { border: 0; }
+.rws-note-save:active { transform: scale(0.95); }
+
+.rws-ext-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 14rpx;
+  padding: 20rpx;
+  border-radius: 22rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.24);
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.10), rgba(var(--accent-2-rgb), 0.06));
+}
+.rws-ext-icon {
+  flex: 0 0 auto;
+  width: 48rpx;
+  height: 48rpx;
+  border-radius: 14rpx;
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--accent-ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.rws-ext-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+.rws-ext-title {
+  color: var(--text);
+  font-size: 25rpx;
+  font-weight: 740;
+}
+.rws-ext-desc {
+  color: var(--text-secondary);
+  font-size: 22rpx;
+  line-height: 1.5;
+}
+
+.rws-actions {
+  display: flex;
+  align-items: stretch;
+  gap: 12rpx;
+  padding-top: 16rpx;
+}
+
+.rws-btn {
+  flex: 1;
+  min-height: 82rpx;
+  margin: 0;
+  padding: 0 20rpx;
+  border-radius: 22rpx;
+  border: 1rpx solid transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8rpx;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.rws-btn::after { border: 0; }
+.rws-btn:active { transform: scale(0.97); }
+.rws-btn.is-secondary {
+  background: var(--surface-soft);
+  border-color: var(--line);
+  color: var(--text);
+}
+.rws-btn.is-secondary.is-recorded {
+  border-color: rgba(22, 136, 95, 0.34);
+  background: rgba(22, 136, 95, 0.10);
+  color: var(--success);
+}
+.rws-btn.is-primary {
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+  box-shadow: 6rpx 10rpx 22rpx var(--glow), inset 0 1rpx 0 rgba(255, 255, 255, 0.28);
+}
+.rws-btn-text {
+  font-size: 25rpx;
+  font-weight: 730;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reading-word-sheet-mask,
+  .reading-word-sheet,
+  .rws-icon-btn,
+  .rws-jump-btn,
+  .rws-fav-toggle,
+  .rws-note-toggle,
+  .rws-note-save,
+  .rws-btn {
+    animation: none;
+    transition: none;
+  }
+}
+</style>
+
+<style>
+html.is-wide .reading-word-sheet-mask {
+  align-items: center;
+  padding: 36rpx;
+}
+html.is-wide .reading-word-sheet-mask .reading-word-sheet {
+  max-width: 720rpx;
+  border-radius: 30rpx;
+  border-bottom: 1rpx solid var(--line);
+  padding-bottom: 26rpx;
+}
+html.is-wide .reading-word-sheet-mask .rws-handle {
+  display: none;
+}
+html[data-theme="dark"] .reading-word-sheet-mask .rws-rare-strip,
+html.has-photo.photo-dark .reading-word-sheet-mask .rws-rare-strip {
+  border-color: rgba(245, 189, 86, 0.36);
+  background: rgba(245, 189, 86, 0.14);
+}
+html[data-theme="dark"] .reading-word-sheet-mask .rws-rare-tag,
+html.has-photo.photo-dark .reading-word-sheet-mask .rws-rare-tag,
+html[data-theme="dark"] .reading-word-sheet-mask .rws-rare-pill,
+html.has-photo.photo-dark .reading-word-sheet-mask .rws-rare-pill {
+  background: rgba(245, 189, 86, 0.22);
+  border-color: rgba(245, 189, 86, 0.40);
+  color: #fcd88f;
+}
+html[data-theme="dark"] .reading-word-sheet-mask .rws-fav-toggle.is-fav,
+html.has-photo.photo-dark .reading-word-sheet-mask .rws-fav-toggle.is-fav {
+  border-color: rgba(245, 189, 86, 0.48);
+  background: rgba(245, 189, 86, 0.20);
+  color: #fcd88f;
+}
+html[data-theme="dark"] .reading-word-sheet-mask .rws-wrong-pill.is-habitual,
+html.has-photo.photo-dark .reading-word-sheet-mask .rws-wrong-pill.is-habitual {
+  color: #fd9b59;
+  background: rgba(249, 115, 22, 0.22);
+  border-color: rgba(249, 115, 22, 0.46);
+}
+html[data-theme="dark"] .reading-word-sheet-mask .rws-wrong-pill.is-nemesis,
+html.has-photo.photo-dark .reading-word-sheet-mask .rws-wrong-pill.is-nemesis {
+  color: #ff8ea1;
+  background: rgba(239, 83, 111, 0.24);
+  border-color: rgba(255, 112, 136, 0.50);
+}
+html.glass-liquid .reading-word-sheet-mask .reading-word-sheet {
+  border-color: var(--glass-edge);
+}
+html.glass-off .reading-word-sheet-mask .reading-word-sheet {
+  background: var(--dialog-fill);
+  border-color: var(--line);
+}
+</style>

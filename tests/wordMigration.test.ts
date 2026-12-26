@@ -202,7 +202,7 @@ describe('migrateSchema 幂等性 / importBackup 版本区分 / 越界 chunk 清
 
   /** 构造一个非幂等映射（1/2 -> 10, 10 -> 99）验证绝不会二次映射，并把 chunk 上限设为 5 以验证 chunk:6 清理 */
   async function loadStorageWithTestMocks() {
-    const nonIdempotentMap: Record<number, number> = { 1: 10, 2: 10, 10: 99, 5: 3 };
+    const nonIdempotentMap: Record<number, number> = { 1: 10, 2: 10, 10: 99, 5: 3, 11: 1793, 12: 1793, 13: 1794 };
     vi.doMock('@/data/wordIdMapV1ToV2', () => ({
       V1_WORD_COUNT: 2931,
       WORD_ID_MAP_V1_TO_V2: Array.from({ length: 2931 }, (_, i) => nonIdempotentMap[i + 1] ?? i + 1),
@@ -419,16 +419,86 @@ describe('migrateSchema 幂等性 / importBackup 版本区分 / 越界 chunk 清
         progress: {},
         mistakes: [],
         confusables: [
-          { key: '1:2', wordIdA: 1, wordIdB: 2, count: 2, lastConfusedAt: 100, visualTwin: true },
-          { key: '1:5', wordIdA: 1, wordIdB: 5, count: 1, lastConfusedAt: 200, visualTwin: false },
-          { key: '2:5', wordIdA: 2, wordIdB: 5, count: 4, lastConfusedAt: 600, visualTwin: true }
+          // 11 与 12 都映射到 1793(adapt) -> 自动丢弃
+          { key: '11:12', wordIdA: 11, wordIdB: 12, count: 2, lastConfusedAt: 100, visualTwin: true },
+          // (11, 13) -> (1793, 1794) adapt/adopt 与 (12, 13) -> (1793, 1794) 合并
+          { key: '11:13', wordIdA: 11, wordIdB: 13, count: 1, lastConfusedAt: 200, visualTwin: false },
+          { key: '12:13', wordIdA: 12, wordIdB: 13, count: 4, lastConfusedAt: 600, visualTwin: true }
         ],
         settings: {}
       }
     });
     storage.importBackup(v1Backup);
     expect(storage.getConfusables()).toEqual([
-      { key: '3:10', wordIdA: 3, wordIdB: 10, count: 5, lastConfusedAt: 600, visualTwin: true }
+      { key: '1793:1794', wordIdA: 1793, wordIdB: 1794, count: 5, lastConfusedAt: 600, visualTwin: true }
     ]);
+  });
+
+  it('migrateKnownWordsV1ToV2 / migrateWordAiNotesV1ToV2 合并冲突并随 v1 迁移与备份生效', async () => {
+    const storage = await loadStorageWithTestMocks();
+
+    const migratedKnown = storage.migrateKnownWordsV1ToV2(
+      { '1': 5000, '2': 3000, '5': 4000, '9999': 1000 },
+      (oldId) => ({ 1: 10, 2: 10, 5: 3 }[oldId] ?? null)
+    );
+    // 冲突保留较早时间戳 3000
+    expect(migratedKnown).toEqual({ '10': 3000, '3': 4000 });
+
+    const migratedNotes = storage.migrateWordAiNotesV1ToV2(
+      {
+        '1': { content: '旧助记', updatedAt: 100, source: 'local' },
+        '2': { content: '新助记', updatedAt: 500, source: 'cloud' },
+        '5': { content: '独立词', updatedAt: 200, source: 'local' },
+        '9999': { content: '脏 ID', updatedAt: 999, source: 'cloud' }
+      },
+      (oldId) => ({ 1: 10, 2: 10, 5: 3 }[oldId] ?? null)
+    );
+    // 冲突保留较新 updatedAt 500
+    expect(migratedNotes).toEqual({
+      '10': { content: '新助记', updatedAt: 500, source: 'cloud' },
+      '3': { content: '独立词', updatedAt: 200, source: 'local' }
+    });
+
+    // migrateSchema v1 -> v2 自动迁移 knownWords 与 wordAiNotes，且二次调用幂等
+    bucket.set(storage.STORAGE_KEYS.meta, { schemaVersion: 1, createdAt: '2026-01-01T00:00:00.000Z' });
+    bucket.set(storage.STORAGE_KEYS.knownWords, { '1': 800, '2': 400 });
+    bucket.set(storage.STORAGE_KEYS.wordAiNotes, {
+      '1': { content: '老版本', updatedAt: 100, source: 'local' },
+      '2': { content: '较新版本', updatedAt: 900, source: 'cloud' }
+    });
+
+    storage.migrateSchema();
+    expect(storage.getKnownWords()).toEqual({ '10': 400 });
+    expect(storage.getWordAiNotes()).toEqual({
+      '10': { content: '较新版本', updatedAt: 900, source: 'cloud' }
+    });
+
+    // 第二次调用不把 10 再映射到 99
+    storage.migrateSchema();
+    expect(storage.getKnownWords()).toEqual({ '10': 400 });
+    expect(storage.getWordAiNotes()['10']?.content).toBe('较新版本');
+
+    // importBackup 导入 v1 备份同样执行迁移
+    bucket.clear();
+    const v1Backup = JSON.stringify({
+      app: 'kaoyan-memory',
+      schemaVersion: 1,
+      exportedAt: '2026-02-01T00:00:00.000Z',
+      data: {
+        progress: {},
+        mistakes: [],
+        knownWords: { '1': 700, '2': 200, '5': 600 },
+        wordAiNotes: {
+          '1': { content: 'A', updatedAt: 10, source: 'local' },
+          '2': { content: 'B', updatedAt: 50, source: 'cloud' }
+        },
+        settings: {}
+      }
+    });
+    storage.importBackup(v1Backup);
+    expect(storage.getKnownWords()).toEqual({ '10': 200, '3': 600 });
+    expect(storage.getWordAiNotes()).toEqual({
+      '10': { content: 'B', updatedAt: 50, source: 'cloud' }
+    });
   });
 });

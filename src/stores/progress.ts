@@ -8,30 +8,59 @@ import { getWordById, wordById } from '@/utils/wordLookup';
 import { getWantedWords } from '@/utils/wrongStats';
 import {
   confusablePairKey,
-  isVisualTwin,
+  isGenuineConfusable,
   recordConfusablePair,
   type ConfusablePairRecord
 } from '@/utils/confusables';
 import {
   getConfusables,
   getDailyLog,
+  getKnownWords,
   getLessonTimes,
   getMistakes,
   getProgress,
+  getWordAiNotes,
+  getWordFavorites,
   getWrongCounts,
   saveConfusables,
   saveDailyLog,
+  saveKnownWords,
   saveLessonTimes,
   saveMistakes,
   saveProgress,
+  saveWordAiNotes,
+  saveWordFavorites,
   saveWrongCounts,
   seedWrongCountsFromLegacy,
   type LessonTimeRecord,
   type MistakeItem,
   type MistakeSource,
   type ScopeRank,
-  type ScopeRound
+  type ScopeRound,
+  type WordAiNoteItem
 } from '@/utils/storage';
+import type { WordFavoriteItem } from '@/utils/examStudio';
+
+type StampedSm2Card = Sm2Card & { lastReviewedAt?: number; recentReviews?: number[] };
+
+const RECENT_REVIEWS_LIMIT = 5;
+const RECENT_REVIEWS_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+function withReviewStamp(prev: Sm2Card | undefined, next: Sm2Card, now = Date.now()): StampedSm2Card {
+  const prevRecent = Array.isArray((prev as StampedSm2Card | undefined)?.recentReviews)
+    ? ((prev as StampedSm2Card).recentReviews as number[])
+    : [];
+  const cutoff = now - RECENT_REVIEWS_WINDOW_MS;
+  const recentReviews = [
+    ...prevRecent.filter((ts) => typeof ts === 'number' && Number.isFinite(ts) && ts >= cutoff && ts <= now),
+    now
+  ].slice(-RECENT_REVIEWS_LIMIT);
+  return {
+    ...next,
+    lastReviewedAt: now,
+    recentReviews
+  };
+}
 
 export const useProgressStore = defineStore('progress', {
   state: () => ({
@@ -43,6 +72,12 @@ export const useProgressStore = defineStore('progress', {
     dailyLog: {} as Record<string, DailyStudyLog>,
     /** 易混词对账本（无向唯一 key `${minId}:${maxId}`） */
     confusables: [] as ConfusablePairRecord[],
+    /** 单词收藏本（与错题本完全独立） */
+    wordFavorites: {} as Record<string, WordFavoriteItem>,
+    /** 用户手动/闭环标记的「已学会」词表（key: 词 ID 字符串，value: 标记毫秒时间戳） */
+    knownWords: {} as Record<string, number>,
+    /** AI 助记持久化词表（key: 词 ID 字符串） */
+    wordAiNotes: {} as Record<string, WordAiNoteItem>,
     /** 每个背诵块的历史最快平均用时（秒/题），key 是 lesson:1 / unit:3 / chunk:2 / epic:1 / astra:1 */
     scopeTimes: {} as Record<string, LessonTimeRecord>,
     /**
@@ -116,9 +151,80 @@ export const useProgressStore = defineStore('progress', {
         const wordA = wordById.get(pair.wordIdA);
         const wordB = wordById.get(pair.wordIdB);
         if (!wordA || !wordB) continue;
+        if (!isGenuineConfusable(wordA.word, wordB.word)) continue;
         result.push({ ...pair, wordA, wordB });
       }
       return result;
+    },
+    favoriteWordIds(state): number[] {
+      return Object.entries(state.wordFavorites)
+        .filter(([key]) => /^[1-9]\d*$/.test(key))
+        .map(([key, item]) => ({ id: Number(key), addedAt: item?.addedAt || 0 }))
+        .sort((a, b) => (b.addedAt - a.addedAt) || (b.id - a.id))
+        .map((entry) => entry.id);
+    },
+    favoriteWords(): WordItem[] {
+      const list: WordItem[] = [];
+      for (const id of this.favoriteWordIds) {
+        const word = wordById.get(id);
+        if (word) list.push(word);
+      }
+      return list;
+    },
+    isWordFavorite(state): (wordId: number) => boolean {
+      return (wordId: number) => {
+        if (!Number.isInteger(wordId) || wordId < 1) return false;
+        return !!state.wordFavorites[String(wordId)];
+      };
+    },
+    getWordNote(state): (wordId: number) => string {
+      return (wordId: number) => {
+        if (!Number.isInteger(wordId) || wordId < 1) return '';
+        return state.wordFavorites[String(wordId)]?.note || '';
+      };
+    },
+    knownWordIds(state): number[] {
+      return Object.entries(state.knownWords)
+        .filter(([key]) => /^[1-9]\d*$/.test(key))
+        .map(([key, markedAt]) => ({ id: Number(key), markedAt: markedAt || 0 }))
+        .sort((a, b) => (b.markedAt - a.markedAt) || (b.id - a.id))
+        .map((entry) => entry.id);
+    },
+    knownWordsList(): WordItem[] {
+      const list: WordItem[] = [];
+      for (const id of this.knownWordIds) {
+        const word = wordById.get(id);
+        if (word) list.push(word);
+      }
+      return list;
+    },
+    isWordKnown(state): (wordId: number) => boolean {
+      return (wordId: number) => {
+        if (!Number.isInteger(wordId) || wordId < 1) return false;
+        return String(wordId) in state.knownWords;
+      };
+    },
+    getWordAiNote(state): (wordId: number) => WordAiNoteItem | null {
+      return (wordId: number) => {
+        if (!Number.isInteger(wordId) || wordId < 1) return null;
+        return state.wordAiNotes[String(wordId)] || null;
+      };
+    },
+    allAiNoteWordIds(state): number[] {
+      return Object.entries(state.wordAiNotes)
+        .filter(([key]) => /^[1-9]\d*$/.test(key))
+        .map(([key, note]) => ({ id: Number(key), updatedAt: note?.updatedAt || 0 }))
+        .sort((a, b) => (b.updatedAt - a.updatedAt) || (b.id - a.id))
+        .map((entry) => entry.id);
+    },
+    aiNoteWords(): Array<{ word: WordItem; note: WordAiNoteItem }> {
+      const list: Array<{ word: WordItem; note: WordAiNoteItem }> = [];
+      for (const id of this.allAiNoteWordIds) {
+        const word = wordById.get(id);
+        const note = this.wordAiNotes[String(id)];
+        if (word && note) list.push({ word, note });
+      }
+      return list;
     }
   },
   actions: {
@@ -134,22 +240,124 @@ export const useProgressStore = defineStore('progress', {
           : {});
       this.dailyLog = getDailyLog();
       this.confusables = getConfusables();
+      this.wordFavorites = getWordFavorites();
+      this.knownWords = getKnownWords();
+      this.wordAiNotes = getWordAiNotes();
       this.loaded = true;
     },
     reload() {
       this.init();
     },
+    /** 切换单词收藏状态（与 mistakes 完全解耦）。返回切换后是否收藏。 */
+    toggleWordFavorite(wordId: number, note?: string): boolean {
+      if (!Number.isInteger(wordId) || wordId < 1) return false;
+      const key = String(wordId);
+      if (this.wordFavorites[key]) {
+        const next = { ...this.wordFavorites };
+        delete next[key];
+        this.wordFavorites = next;
+        saveWordFavorites(next);
+        return false;
+      }
+      const cleanNote = typeof note === 'string' ? note.trim().slice(0, 200) : '';
+      const entry: WordFavoriteItem = cleanNote
+        ? { addedAt: Date.now(), note: cleanNote }
+        : { addedAt: Date.now() };
+      this.wordFavorites = { ...this.wordFavorites, [key]: entry };
+      saveWordFavorites(this.wordFavorites);
+      return true;
+    },
+    setWordFavorite(wordId: number, favorite: boolean, note?: string): void {
+      if (!Number.isInteger(wordId) || wordId < 1) return;
+      const key = String(wordId);
+      if (!favorite) {
+        if (!this.wordFavorites[key]) return;
+        const next = { ...this.wordFavorites };
+        delete next[key];
+        this.wordFavorites = next;
+        saveWordFavorites(next);
+        return;
+      }
+      const existing = this.wordFavorites[key];
+      const addedAt = existing?.addedAt ?? Date.now();
+      const nextNote = note !== undefined
+        ? note.trim().slice(0, 200)
+        : (existing?.note || '');
+      const entry: WordFavoriteItem = nextNote ? { addedAt, note: nextNote } : { addedAt };
+      this.wordFavorites = { ...this.wordFavorites, [key]: entry };
+      saveWordFavorites(this.wordFavorites);
+    },
+    setWordNote(wordId: number, note: string): void {
+      if (!Number.isInteger(wordId) || wordId < 1) return;
+      const key = String(wordId);
+      const cleanNote = typeof note === 'string' ? note.trim().slice(0, 200) : '';
+      const existing = this.wordFavorites[key];
+      const addedAt = existing?.addedAt ?? Date.now();
+      const entry: WordFavoriteItem = cleanNote ? { addedAt, note: cleanNote } : { addedAt };
+      this.wordFavorites = { ...this.wordFavorites, [key]: entry };
+      saveWordFavorites(this.wordFavorites);
+    },
+    markWordKnown(wordId: number): void {
+      if (!Number.isInteger(wordId) || wordId < 1) return;
+      const key = String(wordId);
+      if (key in this.knownWords) return;
+      this.knownWords = { ...this.knownWords, [key]: Date.now() };
+      saveKnownWords(this.knownWords);
+    },
+    /** 移出已学会词表。若原本在已学会中则返回 true，否则返回 false。 */
+    unmarkWordKnown(wordId: number): boolean {
+      if (!Number.isInteger(wordId) || wordId < 1) return false;
+      const key = String(wordId);
+      if (!(key in this.knownWords)) return false;
+      const next = { ...this.knownWords };
+      delete next[key];
+      this.knownWords = next;
+      saveKnownWords(next);
+      return true;
+    },
+    /** 切换已学会状态，返回切换后的已学会状态。 */
+    toggleWordKnown(wordId: number): boolean {
+      if (!Number.isInteger(wordId) || wordId < 1) return false;
+      if (String(wordId) in this.knownWords) {
+        this.unmarkWordKnown(wordId);
+        return false;
+      }
+      this.markWordKnown(wordId);
+      return true;
+    },
+    saveWordAiNote(wordId: number, content: string, source: 'cloud' | 'local'): void {
+      if (!Number.isInteger(wordId) || wordId < 1) return;
+      const clean = typeof content === 'string' ? content.trim().slice(0, 4000) : '';
+      if (!clean) return;
+      const key = String(wordId);
+      const safeSource: 'cloud' | 'local' = source === 'cloud' ? 'cloud' : 'local';
+      this.wordAiNotes = {
+        ...this.wordAiNotes,
+        [key]: { content: clean, updatedAt: Date.now(), source: safeSource }
+      };
+      saveWordAiNotes(this.wordAiNotes);
+    },
+    deleteWordAiNote(wordId: number): void {
+      if (!Number.isInteger(wordId) || wordId < 1) return;
+      const key = String(wordId);
+      if (!(key in this.wordAiNotes)) return;
+      const next = { ...this.wordAiNotes };
+      delete next[key];
+      this.wordAiNotes = next;
+      saveWordAiNotes(next);
+    },
     gradeWord(wordId: number, grade: Grade): Sm2Card {
       const key = String(wordId);
       const current = this.progress[key] || createCard(wordId);
-      const next = reviewByGrade(current, grade);
+      const now = Date.now();
+      const next = withReviewStamp(this.progress[key], reviewByGrade(current, grade, now), now);
       this.progress = { ...this.progress, [key]: next };
       saveProgress(this.progress);
       if (grade === 'forgot') this.recordMistake(wordId, 'study');
       if (grade === 'known') this.removeMistake(wordId);
       return next;
     },
-    recordMistake(wordId: number, source: MistakeSource) {
+    recordMistake(wordId: number, source: MistakeSource): boolean {
       const existing = this.mistakes.find((item) => item.wordId === wordId);
       if (existing) {
         existing.wrongCount += 1;
@@ -166,6 +374,7 @@ export const useProgressStore = defineStore('progress', {
         [key]: (this.wrongCounts[key] || 0) + 1
       };
       saveWrongCounts(this.wrongCounts);
+      return this.unmarkWordKnown(wordId);
     },
     removeMistake(wordId: number) {
       this.mistakes = this.mistakes.filter((item) => item.wordId !== wordId);
@@ -244,8 +453,10 @@ export const useProgressStore = defineStore('progress', {
       }
       const wordA = getWordById(targetWordId);
       const wordB = getWordById(pickedWordId);
-      const visualTwin = wordA && wordB ? isVisualTwin(wordA.word, wordB.word) : false;
-      this.confusables = recordConfusablePair(this.confusables, targetWordId, pickedWordId, visualTwin);
+      if (!wordA || !wordB || !isGenuineConfusable(wordA.word, wordB.word)) {
+        return null;
+      }
+      this.confusables = recordConfusablePair(this.confusables, targetWordId, pickedWordId, true);
       saveConfusables(this.confusables);
       const key = confusablePairKey(targetWordId, pickedWordId);
       return this.confusables.find((item) => item.key === key) || null;
@@ -257,15 +468,16 @@ export const useProgressStore = defineStore('progress', {
     guessWord(wordId: number): Sm2Card {
       const key = String(wordId);
       const current = this.progress[key] || createCard(wordId);
-      const next: Sm2Card = {
+      const now = Date.now();
+      const next = withReviewStamp(this.progress[key], {
         ...current,
         interval: 1,
         repetitions: 0,
-        dueDate: addLocalDays(Date.now(), 1),
+        dueDate: addLocalDays(now, 1),
         status: 'learning',
         lapses: current.lapses + 1,
         lastQuality: 0
-      };
+      }, now);
       this.progress = { ...this.progress, [key]: next };
       saveProgress(this.progress);
       this.recordMistake(wordId, 'study');

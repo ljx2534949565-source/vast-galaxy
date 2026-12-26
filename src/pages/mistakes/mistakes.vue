@@ -4,18 +4,28 @@
       <view class="top-bar">
         <button class="icon-button" aria-label="返回" @click="goBack"><AppIcon name="back" :size="25" /></button>
         <view class="mistake-heading">
-          <view class="top-title">{{ activeTab === 'mistakes' ? '错题本' : '易混词对' }}</view>
-          <view class="top-subtitle">
-            {{ activeTab === 'mistakes' ? `${items.length} 个词等待攻克` : `${confusableList.length} 组易混词对` }}
-          </view>
+          <view class="top-title">{{ headerTitle }}</view>
+          <view class="top-subtitle">{{ headerSubtitle }}</view>
         </view>
-        <view class="mistake-total serif" :class="{ 'is-confusable': activeTab === 'confusables' }">
-          {{ activeTab === 'mistakes' ? items.length : confusableList.length }}
+        <view class="mistake-top-right">
+          <button
+            class="fav-hub-btn"
+            aria-label="打开收藏夹 & 助记本"
+            @click="goFavorites"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+            </svg>
+            <text>收藏夹 & 助记本</text>
+          </button>
+          <view class="mistake-total serif" :class="`is-${activeTab}`">
+            {{ headerCount }}
+          </view>
         </view>
       </view>
 
-      <!-- 顶部视图切换胶囊 -->
-      <view class="mistakes-tabs" role="tablist" aria-label="错题与易混词切换">
+      <!-- 顶部四频道整合胶囊 -->
+      <view class="mistakes-tabs" role="tablist" aria-label="错题与收藏频道切换">
         <button
           class="mistakes-tab"
           :class="{ on: activeTab === 'mistakes' }"
@@ -23,7 +33,7 @@
           :aria-selected="activeTab === 'mistakes'"
           @click="activeTab = 'mistakes'"
         >
-          <text>错题本</text>
+          <text class="tab-label">词汇错题</text>
           <text class="tab-count serif">{{ items.length }}</text>
         </button>
         <button
@@ -33,9 +43,34 @@
           :aria-selected="activeTab === 'confusables'"
           @click="activeTab = 'confusables'"
         >
-          <text>易混词对</text>
+          <text class="tab-label">易混词对</text>
           <text class="tab-count serif">{{ confusableList.length }}</text>
         </button>
+        <button
+          class="mistakes-tab"
+          :class="{ on: activeTab === 'favorites' }"
+          role="tab"
+          :aria-selected="activeTab === 'favorites'"
+          @click="activeTab = 'favorites'"
+        >
+          <text class="tab-label">收藏单词</text>
+          <text class="tab-count serif">{{ favoriteList.length }}</text>
+        </button>
+        <button
+          class="mistakes-tab"
+          :class="{ on: activeTab === 'exam' }"
+          role="tab"
+          :aria-selected="activeTab === 'exam'"
+          @click="activeTab = 'exam'"
+        >
+          <text class="tab-label">阅读错题</text>
+          <text class="tab-count serif">{{ examWrongList.length }}</text>
+        </button>
+      </view>
+
+      <!-- 全局查词条 -->
+      <view class="mistakes-global-search">
+        <GlobalWordSearch compact placeholder="全局查词 · 快速收藏 / 标已会 / 开助记…" />
       </view>
 
       <!-- 错题本视图 -->
@@ -130,18 +165,48 @@
           </view>
 
           <view class="mistake-list">
-            <view v-for="item in items" :key="item.word.id" class="mistake-card glass-card">
+            <view
+              v-for="item in items"
+              :key="item.word.id"
+              class="mistake-card glass-card"
+              :class="`is-temp-${item.temp.level}`"
+            >
               <view class="word-row">
                 <view class="word-copy">
                   <view class="word-line">
                     <text class="word serif">{{ item.word.word }}</text>
+                    <text
+                      v-if="item.temp.level !== 'unlearned'"
+                      class="temp-badge"
+                      :class="`is-${item.temp.level}`"
+                      :style="{
+                        color: item.tempMeta.color,
+                        background: item.tempMeta.bg,
+                        borderColor: item.tempMeta.border
+                      }"
+                    >
+                      {{ item.temp.icon }} {{ item.temp.label }}
+                    </text>
                     <text v-if="item.rare" class="rare-badge">僻义</text>
                   </view>
                   <view class="phonetic serif">{{ item.word.phonetic }} · {{ item.word.pos }}</view>
                 </view>
-                <button class="icon-button sound" aria-label="播放发音" @click="speak(item.word.word).catch(() => undefined)">
-                  <AppIcon name="volume" :size="23" />
-                </button>
+                <view class="word-row-actions">
+                  <button
+                    class="icon-button mistake-fav-btn"
+                    :class="{ on: item.isFavorite }"
+                    :aria-label="item.isFavorite ? `取消收藏 ${item.word.word}` : `收藏 ${item.word.word}`"
+                    :aria-pressed="item.isFavorite"
+                    @click.stop="toggleFavorite(item.word)"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" :fill="item.isFavorite ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                    </svg>
+                  </button>
+                  <button class="icon-button sound" aria-label="播放发音" @click="speak(item.word.word).catch(() => undefined)">
+                    <AppIcon name="volume" :size="23" />
+                  </button>
+                </view>
               </view>
               <view class="meaning">{{ item.word.meaning }}</view>
               <view v-if="item.rare" class="mistake-rare-hint">
@@ -157,11 +222,12 @@
                 <view class="card-footer-actions">
                   <button
                     class="mistake-ai-btn"
+                    :class="{ 'has-note': item.hasAiNote }"
                     :aria-label="`AI 助记 ${item.word.word}`"
                     @click.stop="openAiHelper(item.word)"
                   >
                     <AppIcon name="sparkles" :size="13" />
-                    <text class="mistake-ai-text">AI 助记</text>
+                    <text class="mistake-ai-text">{{ item.hasAiNote ? '有助记' : 'AI 助记' }}</text>
                   </button>
                   <button class="remove-button" aria-label="移出错题本" @click="confirmRemove(item.word.id)">
                     <AppIcon name="trash" :size="20" />
@@ -187,7 +253,7 @@
       </view>
 
       <!-- 易混词对视图 -->
-      <view v-else class="tab-view">
+      <view v-else-if="activeTab === 'confusables'" class="tab-view">
         <template v-if="confusableList.length">
           <view class="confusable-hero glass-card fade-up">
             <view class="hero-copy-wrap">
@@ -196,29 +262,32 @@
                 <text>成对辨析专练</text>
               </view>
               <view class="hero-copy">
-                自动标出差异字符，把容易看串的形近双胞胎放在一起对比辨析，一次彻底分清。
+                仅收录真实形近/易混词对，自动标出差异字符。先消灭你曾混淆过的词对，再顺手过一遍下方考研高频形近词库。
               </view>
             </view>
             <view class="hero-stats">
               <view class="hero-stat is-twin">
                 <text class="stat-num serif">{{ visualTwinCount }}</text>
-                <text class="stat-label">形近双胞胎</text>
+                <text class="stat-label">曾混淆词对</text>
               </view>
               <view class="hero-stat is-total">
-                <text class="stat-num serif">{{ confusableList.length }}</text>
-                <text class="stat-label">易混总对数</text>
+                <text class="stat-num serif">{{ curatedGroupCount }}</text>
+                <text class="stat-label">高频词库组</text>
               </view>
             </view>
             <button class="primary-button hero-button" @click="startConfusables">成对辨析专练</button>
+          </view>
+
+          <view class="confusable-section-head">
+            <text class="confusable-section-title">你曾混淆过的真实形近词对</text>
+            <text class="confusable-section-count serif">{{ confusableList.length }} 组</text>
           </view>
 
           <view class="confusable-list">
             <view v-for="pair in confusableList" :key="pair.key" class="confusable-card glass-card">
               <view class="confusable-head">
                 <view class="confusable-tags">
-                  <text class="twin-badge" :class="pair.visualTwin ? 'is-twin' : 'is-record'">
-                    {{ pair.visualTwin ? '形近双胞胎' : '易混记录' }}
-                  </text>
+                  <text class="twin-badge is-twin">形近双胞胎</text>
                   <text class="confuse-count">混淆 {{ pair.count }} 次</text>
                 </view>
                 <button
@@ -285,15 +354,249 @@
           </view>
         </template>
 
+        <view v-else class="confusable-empty-banner glass-card fade-up">
+          <view class="empty-banner-icon"><AppIcon name="review" :size="26" /></view>
+          <view class="empty-banner-body">
+            <view class="empty-banner-title">暂无个人混淆记录</view>
+            <view class="empty-banner-copy">
+              刷题选错真实形近词时会自动置顶于此；现在也可以先浏览下方「考研高频形近词库」，点读对比差异。
+            </view>
+          </view>
+        </view>
+
+        <!-- 考研高频形近词库 -->
+        <view class="curated-section">
+          <view class="curated-header">
+            <view class="curated-title-wrap">
+              <view class="curated-title-row">
+                <text class="confusable-section-title">考研高频形近词库</text>
+                <text class="confusable-section-count serif">{{ filteredCuratedGroups.length }} / {{ curatedGroupCount }} 组</text>
+              </view>
+              <text class="curated-subtitle">100% 源自当前 2192 词库 · 含真题辨析与差异高亮</text>
+            </view>
+            <button class="curated-practice-btn" @click="startCuratedConfusables">
+              <AppIcon name="review" :size="14" />
+              <text>成对辨析专练</text>
+            </button>
+          </view>
+
+          <view class="curated-search">
+            <input
+              v-model="curatedQuery"
+              class="curated-search-input"
+              type="text"
+              confirm-type="search"
+              placeholder="筛选单词、中文释义或辨析提示…"
+              aria-label="筛选考研高频形近词库"
+            />
+            <button
+              v-if="curatedQuery.trim()"
+              class="curated-search-clear"
+              aria-label="清空筛选"
+              @click="curatedQuery = ''"
+            >
+              清空
+            </button>
+          </view>
+
+          <view v-if="filteredCuratedGroups.length" class="curated-list">
+            <view v-for="group in filteredCuratedGroups" :key="group.id" class="curated-card glass-card">
+              <view class="curated-card-head">
+                <text class="curated-group-label">{{ group.label }}</text>
+                <text class="curated-word-count serif">{{ group.items.length }} 词</text>
+              </view>
+
+              <view class="curated-items">
+                <view v-for="entry in group.items" :key="`${group.id}-${entry.word.id}`" class="curated-item">
+                  <view class="curated-item-main">
+                    <view class="curated-word serif">
+                      <text
+                        v-for="(seg, idx) in entry.segments"
+                        :key="`c-${group.id}-${entry.word.id}-${idx}`"
+                        :class="seg.same ? 'diff-same' : 'diff-diff'"
+                      >{{ seg.text }}</text>
+                    </view>
+                    <view class="curated-meaning">
+                      <text v-if="entry.word.pos" class="pair-pos">{{ entry.word.pos }}</text>
+                      <text>{{ entry.word.meaning }}</text>
+                    </view>
+                  </view>
+                  <button
+                    class="pair-sound"
+                    :aria-label="`播放 ${entry.word.word} 发音`"
+                    @click.stop="speak(entry.word.word).catch(() => undefined)"
+                  >
+                    <AppIcon name="volume" :size="18" />
+                  </button>
+                </view>
+              </view>
+
+              <view class="curated-tip">
+                <text class="curated-tip-tag">真题辨析</text>
+                <text class="curated-tip-text">{{ group.tip }}</text>
+              </view>
+            </view>
+          </view>
+
+          <view v-else class="curated-no-match glass-card">
+            <text class="curated-no-match-text">未找到包含「{{ curatedQuery.trim() }}」的形近词组</text>
+            <button class="curated-search-clear is-inline" @click="curatedQuery = ''">显示全部</button>
+          </view>
+        </view>
+      </view>
+
+      <!-- 收藏单词视图 -->
+      <view v-else-if="activeTab === 'favorites'" class="tab-view">
+        <button class="fav-hub-banner glass-card fade-up" @click="goFavorites">
+          <view class="fav-hub-banner-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+            </svg>
+          </view>
+          <view class="fav-hub-banner-copy">
+            <view class="fav-hub-banner-title">打开收藏夹 & AI 助记本</view>
+            <view class="fav-hub-banner-sub">含内联助记编辑、已存 AI 助记总览与刷收藏词</view>
+          </view>
+          <text class="fav-hub-banner-cta">去打开</text>
+        </button>
+
+        <view v-if="favoriteList.length" class="mistake-list fav-list">
+          <view
+            v-for="item in favoriteList"
+            :key="item.word.id"
+            class="mistake-card fav-card glass-card"
+            :class="`is-temp-${item.temp.level}`"
+          >
+            <view class="word-row">
+              <view class="word-copy">
+                <view class="word-line">
+                  <text class="word serif">{{ item.word.word }}</text>
+                  <text
+                    v-if="item.temp.level !== 'unlearned'"
+                    class="temp-badge"
+                    :class="`is-${item.temp.level}`"
+                    :style="{
+                      color: item.tempMeta.color,
+                      background: item.tempMeta.bg,
+                      borderColor: item.tempMeta.border
+                    }"
+                  >
+                    {{ item.temp.icon }} {{ item.temp.label }}
+                  </text>
+                  <text v-if="item.rare" class="rare-badge">僻义</text>
+                </view>
+                <view class="phonetic serif">{{ item.word.phonetic }} · {{ item.word.pos }}</view>
+              </view>
+              <button class="icon-button sound" :aria-label="`播放 ${item.word.word} 发音`" @click="speak(item.word.word).catch(() => undefined)">
+                <AppIcon name="volume" :size="23" />
+              </button>
+            </view>
+            <view class="meaning">{{ item.word.meaning }}</view>
+            <view v-if="item.note" class="fav-note-box">
+              <text class="fav-note-tag">助记笔记</text>
+              <text class="fav-note-text">{{ item.note }}</text>
+            </view>
+            <view class="card-footer">
+              <view class="mistake-meta">
+                <text class="loc-tag">Unit {{ item.word.unit }} · Lesson {{ item.word.lesson || 1 }}</text>
+                <text v-if="item.badge.level !== 'none'" class="stubborn-badge" :class="`is-${item.badge.level}`">{{ item.badge.label }}</text>
+              </view>
+              <view class="card-footer-actions">
+                <button
+                  class="jump-word-btn"
+                  :aria-label="`直达看单词定位 ${item.word.word}`"
+                  @click.stop="jumpToWord(item.word)"
+                >
+                  <text>直达看单词</text>
+                </button>
+                <button
+                  class="mistake-ai-btn"
+                  :class="{ 'has-note': item.hasAiNote }"
+                  :aria-label="`AI 助记 ${item.word.word}`"
+                  @click.stop="openAiHelper(item.word)"
+                >
+                  <AppIcon name="sparkles" :size="13" />
+                  <text class="mistake-ai-text">{{ item.hasAiNote ? '有助记' : 'AI 助记' }}</text>
+                </button>
+                <button
+                  class="remove-button is-unfav"
+                  :aria-label="`取消收藏 ${item.word.word}`"
+                  @click.stop="confirmRemoveFavorite(item.word.id, item.word.word)"
+                >
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                  </svg>
+                </button>
+              </view>
+            </view>
+          </view>
+        </view>
+
         <view v-else class="empty glass-card fade-up">
-          <view class="empty-icon"><AppIcon name="review" :size="44" /></view>
-          <view class="empty-title">暂无易混词对</view>
+          <view class="empty-icon">
+            <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+            </svg>
+          </view>
+          <view class="empty-title">还没有收藏单词</view>
           <view class="empty-copy">
-            刷题或测验选错时会自动记录易混词对，并识别拼写相近的形近双胞胎。去多练几轮，再来这里集中辨析吧。
+            在「看单词」页点击词条右侧的星标即可收藏并记录助记笔记，也可以让 AI 助教帮你一键收藏重点词。
           </view>
           <view class="empty-actions">
-            <button class="primary-button" @click="goBack">返回首页刷词</button>
-            <button class="ghost-button" @click="startRare">熟词僻义攻坚（{{ rareCount }} 词）</button>
+            <button class="primary-button" @click="goWords">去「看单词」逛逛</button>
+          </view>
+        </view>
+      </view>
+
+      <!-- 阅读错题视图 -->
+      <view v-else class="tab-view">
+        <view v-if="examWrongList.length" class="mistake-list exam-wrong-list">
+          <view
+            v-for="item in examWrongList"
+            :key="`${item.passageId}-${item.question.id}`"
+            class="mistake-card exam-wrong-card glass-card"
+          >
+            <view class="exam-wrong-head">
+              <text class="exam-passage-title">{{ item.passageTitle }}</text>
+              <text class="exam-type-badge">{{ questionTypeLabel(item.question.type) }}</text>
+            </view>
+            <view class="exam-stem">{{ item.question.stem }}</view>
+            <view v-if="item.evidenceParagraphText" class="exam-evidence">
+              <text class="exam-evidence-label">证据段（第 {{ item.question.evidenceParagraph + 1 }} 段）</text>
+              <text class="exam-evidence-text">{{ item.evidenceParagraphText }}</text>
+            </view>
+            <view class="card-footer">
+              <view class="mistake-meta">
+                <text>第 {{ item.question.index + 1 }} 题</text>
+                <text v-if="item.userAnswer !== null">曾选 {{ OPTION_LETTERS[item.userAnswer] || '' }}</text>
+              </view>
+              <view class="card-footer-actions">
+                <button
+                  class="jump-exam-btn"
+                  @click.stop="goExamWrong(item.passageId, item.question.id)"
+                >
+                  去重做 / 查看解析
+                </button>
+                <button
+                  class="remove-button"
+                  aria-label="移出阅读错题"
+                  @click.stop="confirmRemoveExamWrong(item.passageId, item.question.id)"
+                >
+                  <AppIcon name="trash" :size="18" />
+                </button>
+              </view>
+            </view>
+          </view>
+        </view>
+
+        <view v-else class="empty glass-card fade-up">
+          <view class="empty-icon"><AppIcon name="book" :size="44" /></view>
+          <view class="empty-title">暂无阅读错题</view>
+          <view class="empty-copy">
+            在「真题工坊」完成阅读理解并交卷后，答错的题目会自动汇总到这里，方便定点重做与回看证据段解析。
+          </view>
+          <view class="empty-actions">
+            <button class="primary-button" @click="goExamStudio">去「真题工坊」刷题</button>
           </view>
         </view>
       </view>
@@ -313,19 +616,32 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import { onLoad, onShow } from '@dcloudio/uni-app';
+import { computed, ref, watch } from 'vue';
+import { onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
+import GlobalWordSearch from '@/components/GlobalWordSearch.vue';
 import StoryTheaterModal from '@/components/StoryTheaterModal.vue';
 import WordAiHelperModal from '@/components/WordAiHelperModal.vue';
+import { CONFUSABLE_GROUPS } from '@/data/confusableGroups';
 import { getRareMeaning, getRareMeaningWords, type RareMeaningInfo } from '@/data/rareMeanings';
+import { useAiContextStore } from '@/stores/aiContext';
+import { useExamStore } from '@/stores/exam';
 import { useProgressStore } from '@/stores/progress';
 import { useTTS } from '@/composables/useTTS';
 import { diffWordChars, type ConfusablePairRecord, type WordDiffSegment } from '@/utils/confusables';
+import type { ReadingQuestionType } from '@/utils/examStudio';
+import {
+  computeWordTemperature,
+  MEMORY_TEMP_META,
+  type MemoryTempInfo,
+  type MemoryTempLevel
+} from '@/utils/memoryTemp';
 import type { WordItem } from '@/utils/quiz';
 import type { MistakeItem, MistakeSource } from '@/utils/storage';
-import { getWordById } from '@/utils/wordLookup';
+import { getWordById, wordById } from '@/utils/wordLookup';
 import { getStubbornBadge, summarizeWanted, type StubbornBadge } from '@/utils/wrongStats';
+
+type MistakeTab = 'mistakes' | 'confusables' | 'favorites' | 'exam';
 
 interface MistakeEntry {
   record: MistakeItem;
@@ -333,6 +649,20 @@ interface MistakeEntry {
   totalWrong: number;
   badge: StubbornBadge;
   rare: RareMeaningInfo | null;
+  temp: MemoryTempInfo;
+  tempMeta: (typeof MEMORY_TEMP_META)[MemoryTempLevel];
+  isFavorite: boolean;
+  hasAiNote: boolean;
+}
+
+interface FavoriteEntry {
+  word: WordItem;
+  note: string;
+  badge: StubbornBadge;
+  rare: RareMeaningInfo | null;
+  temp: MemoryTempInfo;
+  tempMeta: (typeof MEMORY_TEMP_META)[MemoryTempLevel];
+  hasAiNote: boolean;
 }
 
 interface ConfusableEntry extends ConfusablePairRecord {
@@ -344,22 +674,103 @@ interface ConfusableEntry extends ConfusablePairRecord {
   };
 }
 
+interface CuratedGroupView {
+  id: string;
+  label: string;
+  tip: string;
+  items: Array<{
+    word: WordItem;
+    segments: WordDiffSegment[];
+  }>;
+}
+
+const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
+const QUESTION_TYPE_LABELS: Record<ReadingQuestionType, string> = {
+  detail: '细节题',
+  vocab: '词义题',
+  inference: '推理题',
+  attitude: '态度题',
+  main_idea: '主旨题'
+};
+
 const store = useProgressStore();
+const exam = useExamStore();
+const aiContext = useAiContextStore();
 const { speak } = useTTS();
 if (!store.loaded) store.init();
-onShow(() => store.reload());
+if (!exam.loaded) exam.init();
 
-const activeTab = ref<'mistakes' | 'confusables'>('mistakes');
+const activeTab = ref<MistakeTab>('mistakes');
 const sortMode = ref<'recent' | 'stubborn'>('recent');
 const showStoryTheater = ref(false);
 const aiHelperOpen = ref(false);
 const aiWord = ref<WordItem | null>(null);
+const curatedQuery = ref('');
 const rareCount = getRareMeaningWords().length;
 
-onLoad((query) => {
-  if (query?.tab === 'confusables') {
-    activeTab.value = 'confusables';
+const wordByLower = new Map<string, WordItem>();
+for (const w of wordById.values()) {
+  wordByLower.set(w.word.trim().toLowerCase(), w);
+}
+
+const curatedGroups: CuratedGroupView[] = CONFUSABLE_GROUPS.map((group) => {
+  const resolved: WordItem[] = [];
+  for (const raw of group.words) {
+    const hit = wordByLower.get(raw.trim().toLowerCase());
+    if (hit) resolved.push(hit);
   }
+  const items = resolved.map((word, idx) => {
+    const peer = idx === 0 ? resolved[1] : resolved[0];
+    const segments = peer
+      ? diffWordChars(word.word, peer.word).targetSegments
+      : [{ text: word.word, same: true }];
+    return { word, segments };
+  });
+  return {
+    id: group.id,
+    label: group.label,
+    tip: group.tip,
+    items
+  };
+}).filter((group) => group.items.length >= 2);
+
+const curatedGroupCount = curatedGroups.length;
+
+const filteredCuratedGroups = computed<CuratedGroupView[]>(() => {
+  const q = curatedQuery.value.trim().toLowerCase();
+  if (!q) return curatedGroups;
+  return curatedGroups.filter((group) => (
+    group.label.toLowerCase().includes(q)
+    || group.tip.toLowerCase().includes(q)
+    || group.items.some((entry) => (
+      entry.word.word.toLowerCase().includes(q)
+      || entry.word.meaning.toLowerCase().includes(q)
+    ))
+  ));
+});
+
+onLoad((query) => {
+  const tab = String(query?.tab || '').trim();
+  if (tab === 'confusables') {
+    activeTab.value = 'confusables';
+  } else if (tab === 'favorites' || tab === 'fav') {
+    activeTab.value = 'favorites';
+  } else if (tab === 'exam' || tab === 'wrong') {
+    activeTab.value = 'exam';
+  } else {
+    activeTab.value = 'mistakes';
+  }
+  syncAiContext();
+});
+
+onShow(() => {
+  store.reload();
+  exam.reload();
+  syncAiContext();
+});
+
+onUnload(() => {
+  aiContext.clearContext('mistakes');
 });
 
 const wantedSummary = computed(() => summarizeWanted(store.wrongCounts));
@@ -368,16 +779,25 @@ const canOpenStoryTheater = computed(() => items.value.length > 0 || wantedSumma
 
 const items = computed<MistakeEntry[]>(() => {
   const entries: MistakeEntry[] = [];
+  const now = Date.now();
   for (const record of store.mistakes) {
     const word = getWordById(record.wordId);
     if (!word) continue;
     const totalWrong = Math.max(store.wrongCountOf(word.id), record.wrongCount);
+    const temp = computeWordTemperature(word.id, store.progress[String(word.id)], {
+      wrongCount: totalWrong,
+      now
+    });
     entries.push({
       record,
       word,
       totalWrong,
       badge: getStubbornBadge(totalWrong),
-      rare: getRareMeaning(word.word)
+      rare: getRareMeaning(word.word),
+      temp,
+      tempMeta: MEMORY_TEMP_META[temp.level],
+      isFavorite: store.isWordFavorite(word.id),
+      hasAiNote: !!store.getWordAiNote(word.id)
     });
   }
   if (sortMode.value === 'stubborn') {
@@ -401,17 +821,98 @@ const confusableList = computed<ConfusableEntry[]>(() => (
   }))
 ));
 
+const favoriteList = computed<FavoriteEntry[]>(() => {
+  const now = Date.now();
+  return store.favoriteWords.map((word) => {
+    const wrongCount = store.wrongCountOf(word.id);
+    const temp = computeWordTemperature(word.id, store.progress[String(word.id)], {
+      wrongCount,
+      now
+    });
+    return {
+      word,
+      note: store.getWordNote(word.id),
+      badge: getStubbornBadge(wrongCount),
+      rare: getRareMeaning(word.word),
+      temp,
+      tempMeta: MEMORY_TEMP_META[temp.level],
+      hasAiNote: !!store.getWordAiNote(word.id)
+    };
+  });
+});
+
+const examWrongList = computed(() => exam.wrongQuestions);
+
+const headerTitle = computed(() => ({
+  mistakes: '错题本',
+  confusables: '易混词对',
+  favorites: '收藏单词',
+  exam: '阅读错题'
+}[activeTab.value]));
+
+const headerSubtitle = computed(() => ({
+  mistakes: `${items.value.length} 个词等待攻克`,
+  confusables: `${confusableList.value.length} 组易混词对`,
+  favorites: `${favoriteList.value.length} 个已收藏单词`,
+  exam: `${examWrongList.value.length} 道阅读错题待重做`
+}[activeTab.value]));
+
+const headerCount = computed(() => ({
+  mistakes: items.value.length,
+  confusables: confusableList.value.length,
+  favorites: favoriteList.value.length,
+  exam: examWrongList.value.length
+}[activeTab.value]));
+
+function syncAiContext() {
+  aiContext.setContext({
+    page: 'mistakes',
+    label: `错题本 · ${headerTitle.value}`,
+    word: null,
+    extraHint: `词汇错题 ${items.value.length} · 易混 ${confusableList.value.length} · 收藏 ${favoriteList.value.length} · 阅读错题 ${examWrongList.value.length}`
+  });
+}
+
+watch([activeTab, () => items.value.length, () => confusableList.value.length, () => favoriteList.value.length, () => examWrongList.value.length], () => {
+  syncAiContext();
+});
+
 const visualTwinCount = computed(() => (
   confusableList.value.reduce((count, pair) => count + (pair.visualTwin ? 1 : 0), 0)
 ));
 
 const sourceNames: Record<MistakeSource, string> = { study: '学习', quiz: '测验', spelling: '拼写' };
 function sourceLabel(sources: MistakeSource[]) { return sources.map((source) => sourceNames[source]).join(' / '); }
+function questionTypeLabel(type: ReadingQuestionType) { return QUESTION_TYPE_LABELS[type] || '阅读题'; }
 function startPractice() { uni.navigateTo({ url: '/pages/study/study?mode=mistakes' }); }
 function startNemesis() { uni.navigateTo({ url: '/pages/study/study?mode=nemesis' }); }
 function startConfusables() { uni.navigateTo({ url: '/pages/study/study?mode=confusables' }); }
+function startCuratedConfusables() { uni.navigateTo({ url: '/pages/study/study?mode=confusables&source=curated' }); }
 function startRare() { uni.navigateTo({ url: '/pages/study/study?mode=rare' }); }
 function openRadioMistakes() { uni.navigateTo({ url: '/pages/radio/radio?source=mistakes' }); }
+function goWords() { uni.navigateTo({ url: '/pages/words/words' }); }
+function goFavorites() { uni.navigateTo({ url: '/pages/favorites/favorites' }); }
+function goExamStudio() { uni.navigateTo({ url: '/pages/exam/exam' }); }
+function toggleFavorite(word: WordItem) {
+  const next = store.toggleWordFavorite(word.id);
+  uni.showToast({
+    title: next ? '已加入收藏夹' : '已取消收藏',
+    icon: 'none',
+    duration: 1100
+  });
+}
+function jumpToWord(word: WordItem) {
+  const unit = word.unit || Math.ceil((word.lesson || 1) / 4);
+  const lesson = word.lesson || 1;
+  uni.navigateTo({
+    url: `/pages/words/words?unit=${unit}&lesson=${lesson}&word=${encodeURIComponent(word.word)}`
+  });
+}
+function goExamWrong(passageId: string, questionId: string) {
+  uni.navigateTo({
+    url: `/pages/exam/exam?tab=wrong&id=${encodeURIComponent(passageId)}&qid=${encodeURIComponent(questionId)}`
+  });
+}
 
 function openAiHelper(word: WordItem) {
   aiWord.value = word;
@@ -434,58 +935,117 @@ function confirmRemovePair(key: string) {
   });
 }
 
+function confirmRemoveFavorite(wordId: number, wordText: string) {
+  uni.showModal({
+    title: `取消收藏「${wordText}」？`,
+    content: '取消后其助记笔记也会一并移除，不影响背诵进度。',
+    success: (result) => {
+      if (result.confirm) store.setWordFavorite(wordId, false);
+    }
+  });
+}
+
+function confirmRemoveExamWrong(passageId: string, questionId: string) {
+  uni.showModal({
+    title: '移出阅读错题？',
+    content: '原真题试卷与解析仍会保留在「真题工坊」。',
+    success: (result) => {
+      if (result.confirm) exam.removeWrongQuestion(passageId, questionId);
+    }
+  });
+}
+
 function goBack() { uni.navigateBack({ delta: 1, fail: () => uni.reLaunch({ url: '/pages/index/index' }) }); }
 </script>
 
 <style scoped>
-.mistake-heading { flex: 1; margin-left: 22rpx; }
-.mistake-total { color: var(--danger); font-size: 37rpx; }
-.mistake-total.is-confusable { color: var(--accent-ink); }
+.mistake-heading { flex: 1; min-width: 0; margin-left: 18rpx; }
+.mistake-heading .top-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mistake-top-right {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 12rpx;
+}
+.fav-hub-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  height: 52rpx;
+  margin: 0;
+  padding: 0 14rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(234, 179, 8, .42);
+  background: rgba(250, 204, 21, .16);
+  color: #a16207;
+  font-size: 18rpx;
+  font-weight: 720;
+  line-height: 52rpx;
+  white-space: nowrap;
+  transition: transform 120ms ease, opacity 140ms ease;
+}
+.fav-hub-btn::after { border: 0; }
+.fav-hub-btn:active { transform: scale(.95); }
+.mistake-total { color: var(--danger); font-size: 35rpx; min-width: 34rpx; text-align: right; }
+.mistake-total.is-confusables { color: var(--accent-ink); }
+.mistake-total.is-favorites { color: #d97706; }
+.mistake-total.is-exam { color: #4f46e5; }
+.mistakes-global-search {
+  margin-bottom: 20rpx;
+}
 
-/* 顶部视图切换胶囊 */
+/* 顶部四频道整合胶囊 */
 .mistakes-tabs {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10rpx;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6rpx;
   margin-bottom: 22rpx;
-  padding: 8rpx;
-  border-radius: 999rpx;
+  padding: 6rpx;
+  border-radius: 26rpx;
   border: 1rpx solid var(--line);
   background: var(--surface-soft);
 }
 .mistakes-tab {
-  display: inline-flex;
+  display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10rpx;
-  height: 64rpx;
+  gap: 4rpx;
+  min-width: 0;
+  height: 76rpx;
   margin: 0;
-  padding: 0 20rpx;
-  border-radius: 999rpx;
+  padding: 6rpx 4rpx;
+  border-radius: 20rpx;
   border: 0;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 23rpx;
+  font-size: 20rpx;
   font-weight: 680;
-  line-height: 64rpx;
-  transition: background 180ms ease, color 180ms ease, box-shadow 180ms ease, transform 120ms ease;
+  line-height: 1.15;
+  transition: opacity 160ms ease, transform 120ms ease;
 }
 .mistakes-tab::after { border: 0; }
-.mistakes-tab:active { transform: scale(.97); }
+.mistakes-tab:active { transform: scale(.96); }
 .mistakes-tab.on {
   background: var(--accent-gradient);
   color: var(--accent-contrast);
   box-shadow: 4rpx 6rpx 16rpx var(--glow);
 }
+.tab-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
 .tab-count {
-  min-width: 34rpx;
-  padding: 0 10rpx;
+  min-width: 30rpx;
+  padding: 0 8rpx;
   border-radius: 999rpx;
   background: rgba(127, 127, 150, .16);
   color: inherit;
-  font-size: 19rpx;
+  font-size: 17rpx;
   font-weight: 700;
-  line-height: 32rpx;
+  line-height: 26rpx;
   text-align: center;
 }
 .mistakes-tab.on .tab-count {
@@ -673,10 +1233,54 @@ function goBack() { uni.navigateBack({ delta: 1, fail: () => uni.reLaunch({ url:
   content-visibility: auto;
   contain-intrinsic-size: auto 240rpx;
 }
+/* 记忆温度顶边微光（纯静态 CSS，零过渡动画） */
+.mistake-card.is-temp-burning {
+  box-shadow: inset 0 4rpx 0 rgba(249, 115, 22, 0.72), inset 0 12rpx 26rpx -16rpx rgba(249, 115, 22, 0.34);
+  background-image: linear-gradient(180deg, rgba(249, 115, 22, 0.08), transparent 44%);
+}
+.mistake-card.is-temp-frozen {
+  box-shadow: inset 0 4rpx 0 rgba(96, 165, 250, 0.78), inset 0 12rpx 26rpx -16rpx rgba(96, 165, 250, 0.38);
+  background-image: linear-gradient(180deg, rgba(96, 165, 250, 0.10), transparent 44%);
+}
+.temp-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid transparent;
+  font-size: 17rpx;
+  font-weight: 700;
+  line-height: 1.35;
+}
 .word-row { display: flex; align-items: center; justify-content: space-between; gap: 14rpx; }
+.word-row-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10rpx;
+}
+.mistake-fav-btn {
+  width: 60rpx;
+  height: 60rpx;
+  color: var(--text-secondary);
+}
+.mistake-fav-btn.on {
+  border-color: rgba(234, 179, 8, .48);
+  background: rgba(250, 204, 21, .18);
+  color: #b45309;
+}
 .word-copy { flex: 1; min-width: 0; }
 .word-line { display: flex; align-items: center; flex-wrap: wrap; gap: 10rpx 14rpx; }
-.word { font-size: 46rpx; font-weight: 700; overflow-wrap: anywhere; }
+.word {
+  font-size: clamp(19px, 5.6vw, 24px);
+  font-weight: 700;
+  word-break: normal;
+  overflow-wrap: normal;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.word::-webkit-scrollbar { display: none; }
 .rare-badge {
   display: inline-flex;
   align-items: center;
@@ -759,6 +1363,11 @@ function goBack() { uni.navigateBack({ delta: 1, fail: () => uni.reLaunch({ url:
 }
 .mistake-ai-btn::after { border: 0; }
 .mistake-ai-btn:active { transform: scale(.94); }
+.mistake-ai-btn.has-note {
+  border-color: rgba(139, 92, 246, .46);
+  background: rgba(139, 92, 246, .18);
+  color: #6d28d9;
+}
 .mistake-ai-text {
   font-size: 19rpx;
   font-weight: 700;
@@ -879,18 +1488,24 @@ function goBack() { uni.navigateBack({ delta: 1, fail: () => uni.reLaunch({ url:
 }
 .pair-word-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8rpx;
+  min-width: 0;
 }
 .diff-word {
   flex: 1;
   min-width: 0;
-  font-size: 32rpx;
+  font-size: clamp(13px, 3.8vw, 17px);
   font-weight: 720;
   line-height: 1.28;
-  overflow-wrap: anywhere;
+  word-break: normal;
+  overflow-wrap: normal;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.diff-word::-webkit-scrollbar { display: none; }
 .diff-same { opacity: .88; }
 .diff-diff {
   padding: 0 3rpx;
@@ -941,6 +1556,246 @@ function goBack() { uni.navigateBack({ delta: 1, fail: () => uni.reLaunch({ url:
   opacity: .78;
 }
 
+/* 易混词分区头 & 空态轻提示 */
+.confusable-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin: 4rpx 4rpx 14rpx;
+}
+.confusable-section-title {
+  color: var(--text);
+  font-size: 27rpx;
+  font-weight: 750;
+  line-height: 1.3;
+}
+.confusable-section-count {
+  padding: 2rpx 14rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), .24);
+  background: rgba(var(--accent-rgb), .10);
+  color: var(--accent-ink);
+  font-size: 19rpx;
+  font-weight: 720;
+  white-space: nowrap;
+}
+.confusable-empty-banner {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  padding: 22rpx 24rpx;
+  border-color: rgba(91, 134, 229, .24);
+  background-image: linear-gradient(135deg, rgba(91, 134, 229, .08), rgba(139, 92, 246, .04) 65%, transparent);
+}
+.empty-banner-icon {
+  flex: 0 0 auto;
+  width: 58rpx;
+  height: 58rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 18rpx;
+  background: rgba(91, 134, 229, .14);
+  color: var(--accent-ink);
+}
+.empty-banner-body { flex: 1; min-width: 0; }
+.empty-banner-title { font-size: 25rpx; font-weight: 740; color: var(--text); }
+.empty-banner-copy { margin-top: 6rpx; font-size: 20rpx; line-height: 1.48; color: var(--text-secondary); }
+
+/* 考研高频形近词库 */
+.curated-section {
+  margin-top: 28rpx;
+  padding-top: 22rpx;
+  border-top: 1rpx solid var(--line);
+}
+.curated-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14rpx;
+}
+.curated-title-wrap { flex: 1; min-width: 0; }
+.curated-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx 12rpx;
+}
+.curated-subtitle {
+  display: block;
+  margin-top: 6rpx;
+  color: var(--text-secondary);
+  font-size: 20rpx;
+  line-height: 1.4;
+}
+.curated-practice-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  height: 56rpx;
+  margin: 0;
+  padding: 0 20rpx;
+  border-radius: 999rpx;
+  border: 0;
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+  font-size: 20rpx;
+  font-weight: 720;
+  line-height: 56rpx;
+  white-space: nowrap;
+  box-shadow: 4rpx 6rpx 16rpx var(--glow);
+}
+.curated-practice-btn::after { border: 0; }
+.curated-practice-btn:active { transform: scale(.96); }
+
+.curated-search {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  margin-top: 18rpx;
+  padding: 0 14rpx 0 22rpx;
+  height: 70rpx;
+  border-radius: 22rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+}
+.curated-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  font-size: 23rpx;
+  color: var(--text);
+}
+.curated-search-clear {
+  flex: 0 0 auto;
+  height: 46rpx;
+  margin: 0;
+  padding: 0 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 19rpx;
+  font-weight: 680;
+  line-height: 46rpx;
+}
+.curated-search-clear::after { border: 0; }
+.curated-search-clear.is-inline { margin-top: 12rpx; }
+
+.curated-list {
+  display: flex;
+  flex-direction: column;
+  gap: 18rpx;
+  margin-top: 18rpx;
+}
+.curated-card {
+  padding: 22rpx 22rpx 18rpx;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 250rpx;
+}
+.curated-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  padding-bottom: 12rpx;
+  border-bottom: 1rpx solid var(--line);
+}
+.curated-group-label {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-size: 25rpx;
+  font-weight: 740;
+  line-height: 1.35;
+}
+.curated-word-count {
+  flex: 0 0 auto;
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  background: rgba(127, 127, 150, .14);
+  color: var(--text-secondary);
+  font-size: 18rpx;
+  font-weight: 700;
+}
+.curated-items {
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+  margin-top: 14rpx;
+}
+.curated-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  padding: 12rpx 14rpx;
+  border-radius: 16rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+}
+.curated-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+.curated-word {
+  font-size: clamp(15px, 4.3vw, 18px);
+  font-weight: 740;
+  line-height: 1.28;
+  color: var(--text);
+  word-break: normal;
+  overflow-wrap: normal;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.curated-word::-webkit-scrollbar { display: none; }
+.curated-meaning {
+  color: var(--text-secondary);
+  font-size: 21rpx;
+  line-height: 1.44;
+  word-break: break-word;
+}
+.curated-tip {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6rpx 10rpx;
+  margin-top: 14rpx;
+  padding: 10rpx 14rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid rgba(91, 134, 229, .22);
+  background: rgba(91, 134, 229, .08);
+  font-size: 20rpx;
+  line-height: 1.48;
+}
+.curated-tip-tag {
+  flex: 0 0 auto;
+  color: var(--accent-ink);
+  font-weight: 740;
+}
+.curated-tip-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+.curated-no-match {
+  margin-top: 18rpx;
+  padding: 36rpx 24rpx;
+  text-align: center;
+}
+.curated-no-match-text {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 23rpx;
+}
+
 .empty { margin-top: 12vh; padding: 48rpx 34rpx; text-align: center; }
 .empty.has-wanted { margin-top: 28rpx; }
 .empty-icon { width: 106rpx; height: 106rpx; display: flex; align-items: center; justify-content: center; margin: 0 auto 24rpx; border-radius: 34rpx; background: var(--surface-soft); color: var(--accent-ink); }
@@ -963,6 +1818,166 @@ function goBack() { uni.navigateBack({ delta: 1, fail: () => uni.reLaunch({ url:
 }
 .ghost-button::after { border: 0; }
 .ghost-button:active { transform: scale(.97); }
+
+/* 收藏单词 & 阅读错题卡片 */
+.fav-hub-banner {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  width: 100%;
+  margin: 0 0 20rpx;
+  padding: 20rpx 24rpx;
+  text-align: left;
+  border-color: rgba(234, 179, 8, .36);
+  background-image: linear-gradient(135deg, rgba(250, 204, 21, .14), rgba(245, 158, 11, .05) 68%, transparent);
+  color: inherit;
+  transition: transform 120ms ease, opacity 140ms ease;
+}
+.fav-hub-banner::after { border: 0; }
+.fav-hub-banner:active { transform: scale(.985); }
+.fav-hub-banner-icon {
+  flex: 0 0 auto;
+  width: 56rpx;
+  height: 56rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 18rpx;
+  background: rgba(250, 204, 21, .22);
+  color: #b45309;
+}
+.fav-hub-banner-copy { flex: 1; min-width: 0; }
+.fav-hub-banner-title { font-size: 25rpx; font-weight: 740; color: var(--text); line-height: 1.3; }
+.fav-hub-banner-sub { margin-top: 4rpx; font-size: 20rpx; color: var(--text-secondary); line-height: 1.4; }
+.fav-hub-banner-cta {
+  flex: 0 0 auto;
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  background: linear-gradient(135deg, #eab308, #f59e0b);
+  color: #1f1600;
+  font-size: 20rpx;
+  font-weight: 720;
+  line-height: 1.35;
+}
+.loc-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 3rpx 12rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), .26);
+  background: rgba(var(--accent-rgb), .10);
+  color: var(--accent-ink);
+  font-size: 18rpx;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.fav-note-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 10rpx;
+  margin-top: 14rpx;
+  padding: 10rpx 14rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid rgba(234, 179, 8, .28);
+  background: rgba(250, 204, 21, .10);
+  font-size: 21rpx;
+  line-height: 1.48;
+}
+.fav-note-tag {
+  flex: 0 0 auto;
+  color: #a16207;
+  font-weight: 740;
+}
+.fav-note-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+.jump-word-btn,
+.jump-exam-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 52rpx;
+  margin: 0;
+  padding: 0 18rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), .32);
+  background: rgba(var(--accent-rgb), .12);
+  color: var(--accent-ink);
+  font-size: 19rpx;
+  font-weight: 700;
+  line-height: 52rpx;
+  white-space: nowrap;
+  transition: transform 120ms ease, opacity 140ms ease;
+}
+.jump-word-btn::after,
+.jump-exam-btn::after { border: 0; }
+.jump-word-btn:active,
+.jump-exam-btn:active { transform: scale(.94); }
+.remove-button.is-unfav {
+  color: #d97706;
+  background: rgba(250, 204, 21, .16);
+}
+.exam-wrong-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14rpx;
+}
+.exam-passage-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-size: 27rpx;
+  font-weight: 740;
+  line-height: 1.38;
+  word-break: break-word;
+}
+.exam-type-badge {
+  flex: 0 0 auto;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(79, 70, 229, .28);
+  background: rgba(79, 70, 229, .12);
+  color: #4338ca;
+  font-size: 18rpx;
+  font-weight: 720;
+  line-height: 1.35;
+}
+.exam-stem {
+  margin-top: 14rpx;
+  color: var(--text);
+  font-size: 25rpx;
+  font-weight: 600;
+  line-height: 1.5;
+  word-break: break-word;
+}
+.exam-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+  margin-top: 14rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 14rpx;
+  border-left: 4rpx solid rgba(79, 70, 229, .55);
+  background: var(--surface-soft);
+}
+.exam-evidence-label {
+  color: var(--text-secondary);
+  font-size: 18rpx;
+  font-weight: 720;
+}
+.exam-evidence-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 21rpx;
+  line-height: 1.52;
+  word-break: break-word;
+}
 </style>
 
 <style>
@@ -1050,6 +2065,49 @@ html.has-photo.photo-dark .mistakes-page .mistake-ai-btn {
   background: rgba(var(--accent-rgb), .18);
   color: var(--accent-ink);
 }
+html[data-theme="dark"] .mistakes-page .mistake-ai-btn.has-note,
+html.has-photo.photo-dark .mistakes-page .mistake-ai-btn.has-note {
+  border-color: rgba(167, 139, 250, .52);
+  background: rgba(139, 92, 246, .26);
+  color: #ddd6fe;
+}
+html[data-theme="dark"] .mistakes-page .fav-hub-btn,
+html.has-photo.photo-dark .mistakes-page .fav-hub-btn {
+  border-color: rgba(250, 204, 21, .44);
+  background: rgba(250, 204, 21, .18);
+  color: #fde047;
+}
+html[data-theme="dark"] .mistakes-page .mistake-fav-btn.on,
+html.has-photo.photo-dark .mistakes-page .mistake-fav-btn.on {
+  border-color: rgba(250, 204, 21, .48);
+  background: rgba(250, 204, 21, .20);
+  color: #fde047;
+}
+html[data-theme="dark"] .mistakes-page .fav-hub-banner,
+html.has-photo.photo-dark .mistakes-page .fav-hub-banner {
+  border-color: rgba(250, 204, 21, .34);
+  background-image: linear-gradient(135deg, rgba(250, 204, 21, .16), rgba(245, 158, 11, .07) 68%, transparent);
+}
+html[data-theme="dark"] .mistakes-page .fav-hub-banner-icon,
+html.has-photo.photo-dark .mistakes-page .fav-hub-banner-icon {
+  background: rgba(250, 204, 21, .24);
+  color: #fde047;
+}
+html[data-theme="dark"] .mistakes-page .fav-hub-banner-cta,
+html.has-photo.photo-dark .mistakes-page .fav-hub-banner-cta {
+  background: linear-gradient(135deg, #facc15, #f59e0b);
+  color: #1c1917;
+}
+html[data-theme="dark"] .mistakes-page .mistake-card.is-temp-burning,
+html.has-photo.photo-dark .mistakes-page .mistake-card.is-temp-burning {
+  box-shadow: inset 0 4rpx 0 rgba(251, 146, 60, 0.78), inset 0 12rpx 26rpx -16rpx rgba(249, 115, 22, 0.42);
+  background-image: linear-gradient(180deg, rgba(249, 115, 22, 0.14), transparent 46%);
+}
+html[data-theme="dark"] .mistakes-page .mistake-card.is-temp-frozen,
+html.has-photo.photo-dark .mistakes-page .mistake-card.is-temp-frozen {
+  box-shadow: inset 0 4rpx 0 rgba(96, 165, 250, 0.84), inset 0 12rpx 26rpx -16rpx rgba(96, 165, 250, 0.46);
+  background-image: linear-gradient(180deg, rgba(96, 165, 250, 0.16), transparent 46%);
+}
 
 html[data-theme="dark"] .mistakes-page .confusable-hero,
 html.has-photo.photo-dark .mistakes-page .confusable-hero {
@@ -1071,17 +2129,82 @@ html.has-photo.photo-dark .mistakes-page .diff-diff {
   background: rgba(251, 146, 60, .26);
   color: #ffd09a;
 }
+html[data-theme="dark"] .mistakes-page .confusable-empty-banner,
+html.has-photo.photo-dark .mistakes-page .confusable-empty-banner {
+  border-color: rgba(130, 166, 255, .30);
+  background-image: linear-gradient(135deg, rgba(96, 140, 245, .14), rgba(160, 118, 250, .08) 65%, transparent);
+}
+html[data-theme="dark"] .mistakes-page .curated-tip,
+html.has-photo.photo-dark .mistakes-page .curated-tip {
+  border-color: rgba(130, 166, 255, .28);
+  background: rgba(96, 140, 245, .14);
+}
+html.glass-off .mistakes-page .confusable-empty-banner {
+  background-color: var(--surface);
+  background-image: none;
+}
+html.is-wide .mistakes-page .curated-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18rpx;
+  align-items: start;
+}
+html.is-wide .mistakes-page .curated-card { min-width: 0; }
+html[data-theme="dark"] .mistakes-page .mistake-total.is-favorites,
+html.has-photo.photo-dark .mistakes-page .mistake-total.is-favorites {
+  color: #fde047;
+}
+html[data-theme="dark"] .mistakes-page .mistake-total.is-exam,
+html.has-photo.photo-dark .mistakes-page .mistake-total.is-exam {
+  color: #a5b4fc;
+}
+html[data-theme="dark"] .mistakes-page .fav-note-box,
+html.has-photo.photo-dark .mistakes-page .fav-note-box {
+  border-color: rgba(250, 204, 21, .30);
+  background: rgba(250, 204, 21, .12);
+}
+html[data-theme="dark"] .mistakes-page .fav-note-tag,
+html.has-photo.photo-dark .mistakes-page .fav-note-tag {
+  color: #fde047;
+}
+html[data-theme="dark"] .mistakes-page .remove-button.is-unfav,
+html.has-photo.photo-dark .mistakes-page .remove-button.is-unfav {
+  color: #fde047;
+  background: rgba(250, 204, 21, .18);
+}
+html[data-theme="dark"] .mistakes-page .exam-type-badge,
+html.has-photo.photo-dark .mistakes-page .exam-type-badge {
+  border-color: rgba(129, 140, 248, .38);
+  background: rgba(99, 102, 241, .22);
+  color: #c7d2fe;
+}
+html[data-theme="dark"] .mistakes-page .jump-word-btn,
+html.has-photo.photo-dark .mistakes-page .jump-word-btn,
+html[data-theme="dark"] .mistakes-page .jump-exam-btn,
+html.has-photo.photo-dark .mistakes-page .jump-exam-btn {
+  border-color: rgba(var(--accent-rgb), .38);
+  background: rgba(var(--accent-rgb), .18);
+  color: var(--accent-ink);
+}
 
 /* 关闭玻璃质感：保留实底卡片可读性 */
 html.glass-off .mistakes-page .wanted-card,
 html.glass-off .mistakes-page .rare-entry,
-html.glass-off .mistakes-page .confusable-hero {
+html.glass-off .mistakes-page .confusable-hero,
+html.glass-off .mistakes-page .fav-hub-banner {
   background-color: var(--surface);
   background-image: none;
 }
 
 /* 平板布局 */
-html.is-wide .mistakes-page .mistakes-tabs { max-width: 460px; }
+html.is-wide .mistakes-page .mistakes-tabs,
+html.is-wide .mistakes-page .mistakes-global-search { max-width: 680px; }
+html.is-wide .mistakes-page .mistakes-tab {
+  flex-direction: row;
+  gap: 8rpx;
+  height: 64rpx;
+  font-size: 22rpx;
+}
 html.is-wide .mistakes-page .mistake-list,
 html.is-wide .mistakes-page .confusable-list {
   display: grid;
