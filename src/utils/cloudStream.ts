@@ -11,6 +11,7 @@ import {
   isUnsupportedReasoningParamError,
   isValidApiBase,
   isValidApiKey,
+  isVisionEnabled,
   normalizeApiKey,
   resolveModelsEndpoint,
   stripReasoningEffortParams,
@@ -131,7 +132,11 @@ export async function streamChat(
     systemPrompt,
     true,
     options?.maxTokens,
-    { reasoningEffort: config.reasoningEffort, apiBase: config.apiBase }
+    {
+      reasoningEffort: config.reasoningEffort,
+      apiBase: config.apiBase,
+      supportsVision: isVisionEnabled(config)
+    }
   );
   const timeoutMs = Number.isFinite(Number(options?.timeoutMs)) && Number(options?.timeoutMs) > 0
     ? Number(options?.timeoutMs)

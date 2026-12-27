@@ -142,6 +142,19 @@
           <view v-else-if="exam.wrongQuestions.length > 0" class="exam-entry-badge">{{ exam.wrongQuestions.length }}</view>
           <text class="entry-arrow exam-entry-arrow">›</text>
         </button>
+        <button class="story-entry glass-card fade-up" aria-label="打开魔性串词小剧场" @click="openStoryTheater">
+          <view class="story-entry-icon">
+            <AppIcon name="sparkles" :size="24" />
+          </view>
+          <view class="story-entry-copy">
+            <view class="story-entry-head">
+              <text class="story-entry-title">魔性串词小剧场</text>
+              <text class="story-entry-tag">{{ storyWrongCount > 0 ? `${storyWrongCount} 错词` : '剧场' }}</text>
+            </view>
+            <view class="story-entry-desc">把易错词编成上头短剧，点词查义点读</view>
+          </view>
+          <text class="entry-arrow story-entry-arrow">›</text>
+        </button>
         <button
           class="favorites-entry is-compact glass-card fade-up"
           :aria-label="`打开收藏夹与 AI 助记本，${favoriteCount} 词收藏，${aiNoteCount} 条助记`"
@@ -332,6 +345,7 @@ import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
 import { useLabStore } from '@/stores/lab';
 import { useExamStore } from '@/stores/exam';
+import { useAiRuntimeStore } from '@/stores/aiRuntime';
 import { downloadBackup, importBackup } from '@/utils/storage';
 import { ASTRA_ROUND, CHUNK_SIZE, EPIC_UNITS, SCOPE_MODES, bestOf, doneCount, scopeKey, scopesOf, type ScopeCell, type ScopeMode } from '@/utils/scopes';
 import { computeLessonTemperature, computeUnitTemperature, type MemoryTempInfo } from '@/utils/memoryTemp';
@@ -346,6 +360,7 @@ const store = useProgressStore();
 const settings = useSettingsStore();
 const lab = useLabStore();
 const exam = useExamStore();
+const aiRuntime = useAiRuntimeStore();
 lab.init();
 const version = APP_VERSION;
 const showBackup = ref(false);
@@ -691,6 +706,26 @@ function openEmergency() {
 function openExam() {
   void playTapFeedback();
   uni.navigateTo({ url: '/pages/exam/exam' });
+}
+const storyWrongCount = computed(() => {
+  const ids = new Set<string>();
+  const todayWrong = store.dailyLog[todayKey.value]?.wrongWords;
+  if (todayWrong && typeof todayWrong === 'object') {
+    for (const [id, count] of Object.entries(todayWrong)) {
+      if (Number(count) > 0 && id) ids.add(String(id));
+    }
+  }
+  for (const item of store.mistakes) {
+    if (item && item.wordId != null) ids.add(String(item.wordId));
+  }
+  for (const [id, count] of Object.entries(store.wrongCounts)) {
+    if (Number(count) > 0 && id) ids.add(String(id));
+  }
+  return ids.size;
+});
+function openStoryTheater() {
+  void playTapFeedback();
+  aiRuntime.openStoryModal();
 }
 function openFavorites() {
   void playTapFeedback();
@@ -1324,6 +1359,7 @@ html.is-tablet.is-landscape .board-copy { display: none; }
 .words-panel .starmap-entry,
 .words-panel .emergency-entry,
 .words-panel .exam-entry,
+.words-panel .story-entry,
 .words-panel .favorites-entry {
   box-sizing: border-box;
   width: 100%;
@@ -1338,10 +1374,12 @@ html.is-tablet.is-landscape .board-copy { display: none; }
 .words-panel .starmap-entry::after,
 .words-panel .emergency-entry::after,
 .words-panel .exam-entry::after,
+.words-panel .story-entry::after,
 .words-panel .favorites-entry::after { border: 0; }
 .words-panel .starmap-entry:active,
 .words-panel .emergency-entry:active,
 .words-panel .exam-entry:active,
+.words-panel .story-entry:active,
 .words-panel .favorites-entry:active { transform: scale(.98); }
 .words-panel .starmap-entry {
   --fade-delay: 420ms;
@@ -1365,6 +1403,14 @@ html.is-tablet.is-landscape .board-copy { display: none; }
     radial-gradient(110% 140% at 0% 0%, rgba(67, 182, 141, .18), transparent 58%),
     radial-gradient(90% 120% at 100% 100%, rgba(var(--accent-rgb), .12), transparent 62%),
     linear-gradient(135deg, rgba(67, 182, 141, .08), var(--surface) 66%);
+}
+.words-panel .story-entry {
+  --fade-delay: 458ms;
+  border-color: rgba(217, 70, 239, .34);
+  background:
+    radial-gradient(110% 140% at 0% 0%, rgba(232, 121, 249, .18), transparent 58%),
+    radial-gradient(90% 120% at 100% 100%, rgba(236, 72, 153, .14), transparent 62%),
+    linear-gradient(135deg, rgba(168, 85, 247, .09), var(--surface) 66%);
 }
 .words-panel .favorites-entry.is-compact {
   --fade-delay: 465ms;
@@ -1401,6 +1447,7 @@ html.is-tablet.is-landscape .board-copy { display: none; }
 .words-panel .starmap-entry-icon,
 .words-panel .emergency-entry-icon,
 .words-panel .exam-entry-icon,
+.words-panel .story-entry-icon,
 .words-panel .favorites-entry-icon {
   width: 72rpx;
   height: 72rpx;
@@ -1423,6 +1470,10 @@ html.is-tablet.is-landscape .board-copy { display: none; }
   background: linear-gradient(145deg, #2FA37C, #4C9FD6);
   box-shadow: 6rpx 8rpx 18rpx rgba(47, 163, 124, .30);
 }
+.words-panel .story-entry-icon {
+  background: linear-gradient(145deg, #E879F9, #EC4899);
+  box-shadow: 6rpx 8rpx 18rpx rgba(217, 70, 239, .30);
+}
 .words-panel .favorites-entry-icon {
   background: linear-gradient(145deg, #F59E0B, #A855F7);
   box-shadow: 6rpx 8rpx 18rpx rgba(245, 158, 11, .30);
@@ -1430,6 +1481,7 @@ html.is-tablet.is-landscape .board-copy { display: none; }
 .words-panel .starmap-entry-copy,
 .words-panel .emergency-entry-copy,
 .words-panel .exam-entry-copy,
+.words-panel .story-entry-copy,
 .words-panel .favorites-entry-copy {
   flex: 1;
   min-width: 0;
@@ -1438,6 +1490,7 @@ html.is-tablet.is-landscape .board-copy { display: none; }
 .words-panel .starmap-entry-head,
 .words-panel .emergency-entry-head,
 .words-panel .exam-entry-head,
+.words-panel .story-entry-head,
 .words-panel .favorites-entry-head {
   display: flex;
   align-items: center;
@@ -1447,6 +1500,7 @@ html.is-tablet.is-landscape .board-copy { display: none; }
 .words-panel .starmap-entry-title,
 .words-panel .emergency-entry-title,
 .words-panel .exam-entry-title,
+.words-panel .story-entry-title,
 .words-panel .favorites-entry-title {
   min-width: 0;
   font-size: 29rpx;
@@ -1459,6 +1513,7 @@ html.is-tablet.is-landscape .board-copy { display: none; }
 .words-panel .starmap-entry-tag,
 .words-panel .emergency-entry-tag,
 .words-panel .exam-entry-tag,
+.words-panel .story-entry-tag,
 .words-panel .favorites-entry-tag {
   flex: 0 0 auto;
   padding: 3rpx 11rpx;
@@ -1482,6 +1537,11 @@ html.is-tablet.is-landscape .board-copy { display: none; }
   border: 1rpx solid rgba(47, 163, 124, .38);
   background: rgba(47, 163, 124, .14);
   color: #248462;
+}
+.words-panel .story-entry-tag {
+  border: 1rpx solid rgba(217, 70, 239, .38);
+  background: rgba(217, 70, 239, .14);
+  color: #A21CAF;
 }
 .words-panel .favorites-entry-tag {
   border: 1rpx solid rgba(245, 158, 11, .40);
@@ -1512,6 +1572,7 @@ html.is-tablet.is-landscape .board-copy { display: none; }
 .words-panel .starmap-entry-desc,
 .words-panel .emergency-entry-desc,
 .words-panel .exam-entry-desc,
+.words-panel .story-entry-desc,
 .words-panel .favorites-entry-desc {
   margin-top: 7rpx;
   color: var(--text-secondary);
@@ -1536,6 +1597,7 @@ html.is-tablet.is-landscape .board-copy { display: none; }
 .words-panel .starmap-entry-arrow { color: #5B8CFF; }
 .words-panel .emergency-entry-arrow { color: #E25E66; }
 .words-panel .exam-entry-arrow { color: #2FA37C; }
+.words-panel .story-entry-arrow { color: #C026D3; }
 .words-panel .favorites-entry-arrow { color: #D97706; }
 
 html[data-theme="dark"] .words-panel .starmap-entry,
@@ -1553,6 +1615,14 @@ html.has-photo.photo-dark .words-panel .exam-entry {
     radial-gradient(110% 140% at 0% 0%, rgba(67, 182, 141, .22), transparent 58%),
     radial-gradient(90% 120% at 100% 100%, rgba(var(--accent-rgb), .16), transparent 62%),
     linear-gradient(135deg, rgba(14, 42, 36, .42), var(--surface) 66%);
+}
+html[data-theme="dark"] .words-panel .story-entry,
+html.has-photo.photo-dark .words-panel .story-entry {
+  border-color: rgba(232, 121, 249, .36);
+  background:
+    radial-gradient(110% 140% at 0% 0%, rgba(217, 70, 239, .24), transparent 58%),
+    radial-gradient(90% 120% at 100% 100%, rgba(236, 72, 153, .18), transparent 62%),
+    linear-gradient(135deg, rgba(52, 16, 58, .44), var(--surface) 66%);
 }
 html[data-theme="dark"] .words-panel .favorites-entry,
 html.has-photo.photo-dark .words-panel .favorites-entry {
@@ -1578,6 +1648,12 @@ html.has-photo.photo-dark .words-panel .exam-entry-tag {
   background: rgba(67, 182, 141, .22);
   border-color: rgba(110, 224, 182, .42);
 }
+html[data-theme="dark"] .words-panel .story-entry-tag,
+html.has-photo.photo-dark .words-panel .story-entry-tag {
+  color: #F0ABFC;
+  background: rgba(217, 70, 239, .22);
+  border-color: rgba(232, 121, 249, .42);
+}
 html[data-theme="dark"] .words-panel .favorites-entry-tag,
 html.has-photo.photo-dark .words-panel .favorites-entry-tag {
   color: #FCD34D;
@@ -1600,6 +1676,8 @@ html[data-theme="dark"] .words-panel .emergency-entry-arrow,
 html.has-photo.photo-dark .words-panel .emergency-entry-arrow { color: #FF9C90; }
 html[data-theme="dark"] .words-panel .exam-entry-arrow,
 html.has-photo.photo-dark .words-panel .exam-entry-arrow { color: #7EE3BD; }
+html[data-theme="dark"] .words-panel .story-entry-arrow,
+html.has-photo.photo-dark .words-panel .story-entry-arrow { color: #E879F9; }
 html[data-theme="dark"] .words-panel .favorites-entry-arrow,
 html.has-photo.photo-dark .words-panel .favorites-entry-arrow { color: #FCD34D; }
 
@@ -1691,6 +1769,10 @@ html.glass-off .words-panel .emergency-entry {
 html.glass-off .words-panel .exam-entry {
   background: var(--surface-strong);
   border-color: rgba(67, 182, 141, .40);
+}
+html.glass-off .words-panel .story-entry {
+  background: var(--surface-strong);
+  border-color: rgba(217, 70, 239, .40);
 }
 html.glass-off .words-panel .favorites-entry {
   background: var(--surface-strong);

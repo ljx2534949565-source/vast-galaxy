@@ -5,6 +5,7 @@ import {
   duplicateCloudProfile as duplicateCloudProfileInConfig,
   isValidApiBase,
   isValidApiKey,
+  isVisionEnabled,
   normalizeReasoningEffort,
   providerLabel,
   readAiConfig,
@@ -105,6 +106,7 @@ export const useLabStore = defineStore('lab', {
     aiReady: (state) => state.ai.provider !== null,
     aiLabel: (state) => providerLabel(state.ai.provider),
     cloudReady: (state) => canUseCloud(state.ai),
+    activeSupportsVision: (state): boolean => isVisionEnabled(state.ai),
     cloudProfiles: (state): CloudAiProfile[] => (Array.isArray(state.ai.profiles) ? state.ai.profiles : []),
     activeCloudProfile: (state): CloudAiProfile | null => {
       const profiles = Array.isArray(state.ai.profiles) ? state.ai.profiles : [];
@@ -228,6 +230,7 @@ export const useLabStore = defineStore('lab', {
       model: string;
       modelsCache?: string[];
       reasoningEffort?: ReasoningEffort;
+      supportsVision?: boolean;
     }): CheckResult & { profileId?: string } {
       const keyCheck = isValidApiKey(input.apiKey);
       if (!keyCheck.ok) return keyCheck;
@@ -243,7 +246,8 @@ export const useLabStore = defineStore('lab', {
           apiBase: input.apiBase,
           model: input.model,
           modelsCache: input.modelsCache,
-          reasoningEffort: input.reasoningEffort
+          reasoningEffort: input.reasoningEffort,
+          supportsVision: input.supportsVision
         }
       );
       this.ai = config;
@@ -264,6 +268,23 @@ export const useLabStore = defineStore('lab', {
       this.ai = {
         ...this.ai,
         reasoningEffort: normalized,
+        profiles
+      };
+      saveAiConfig(this.ai);
+    },
+    /** 显式切换当前激活配置的视觉识图开关 */
+    setSupportsVision(on: boolean): void {
+      const activeId = this.ai.activeProfileId;
+      const profiles = Array.isArray(this.ai.profiles)
+        ? this.ai.profiles.map((item) => (
+          item.id === activeId
+            ? { ...item, supportsVision: on === true, updatedAt: Date.now() }
+            : item
+        ))
+        : [];
+      this.ai = {
+        ...this.ai,
+        supportsVision: on === true,
         profiles
       };
       saveAiConfig(this.ai);

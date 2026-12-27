@@ -2,7 +2,7 @@
 
 一款尊重隐私、支持本地AI的考研单词记忆App
 
-![版本](https://img.shields.io/badge/version-6.1.5-blue)
+![版本](https://img.shields.io/badge/version-6.2.0-blue)
 ![许可证](https://img.shields.io/badge/License-MIT-yellow.svg)
 ![构建状态](https://github.com/ljx2534949565-source/vast-galaxy/actions/workflows/build-apk.yml/badge.svg)
 ![平台](https://img.shields.io/badge/Platform-Android-green)
@@ -10,7 +10,7 @@
 一个面向考研的单词记忆 App。单词、学习进度、错题、壁纸、歌单默认只存在手机本机；AI 助记和音乐播放是可选功能。
 
 - 技术栈：Vue 3 + uni-app（H5）+ Capacitor（安卓壳）
-- 版本：6.1.5（versionCode 60105）
+- 版本：6.2.0（versionCode 60200）
 - 词库：2192 考研核心高频词（10 Unit / 40 Lesson，支持 v1→v2 旧进度与错题无损迁移）
 - 包名：`com.kaoyan.memory`
 - 最低系统：Android 9（API 28）
@@ -74,6 +74,12 @@ android/            Capacitor 安卓壳
 ```
 
 ## 📝 更新日志
+
+- v6.2.0：
+  - **多模态图片输入与 IndexedDB 独立图床**：支持拍照、相册选图与剪贴板粘贴（长边 ≤1280px 压缩，最多 4 张/条），图片仅存 IndexedDB、消息只存轻量 `imageIds`（零 Base64 进 `localStorage`、备份不含图片二进制）；自动识别常见视觉模型并支持手动开关；支持拍题精讲、拍照扫词入库与纸质阅读转录一键导入真题工坊；内置点击放大 Lightbox。
+  - **原生大图请求加固**：`CloudStreamPlugin` 提升请求体上限至 16MB 并改为 32KB 分块写入与 OOM 保护；补齐相册/相机权限声明。
+  - **统一 AI 大脑多会话分槽与跨会话后台续跑**：单轨对话升级为多会话列表（老数据无损迁移，AI 回复收藏不受影响）；支持新建话题、切换、首条自动命名、置顶、改名、删除与按会话独立后台运行；会话列表显示「生成中 / 新回复」，悬浮球绿点精准汇总未读并点进清零；删除会话或消息时自动触发 IndexedDB 孤儿图片垃圾回收。
+  - **首页新增「魔性串词小剧场」彩色玻璃入口**：从 AI 面板移至主界面「今日学习」卡片组，与邻卡色系协调且保留错词数提示。
 
 - v6.1.5：
   - **修复滑屏显存瓦片撕裂**：移除首页 20+ 张 `.glass-card::before` 伪元素额外合成层与全屏遮罩层，转场期间仅保留纯色变量微补偿，杜绝显存压力导致的画面撕裂。

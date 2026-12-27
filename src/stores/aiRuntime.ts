@@ -8,8 +8,10 @@ import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
 import {
   isUnsupportedReasoningParamError,
+  isVisionEnabled,
   stripReasoningEffortParams
 } from '@/utils/ai';
+import { getImageDataUrl, pruneUnusedImages, type ChatImageRef } from '@/utils/imageStore';
 import {
   buildAgentRequestBody,
   buildAgentSystemPrompt,
@@ -28,6 +30,7 @@ import {
   CHAT_KEEP,
   FOLLOWUP_PROMPT,
   buildContinuePrompt,
+  buildTurnContentForApi,
   describeHttpError,
   parseFollowUps,
   readSystemPrompt,
@@ -46,7 +49,15 @@ import {
   runLocalExclusive
 } from '@/utils/localModel';
 import type { WordItem } from '@/utils/quiz';
-import { appendStoryRecord, deleteStoryRecord, getStoryHistory } from '@/utils/storage';
+import {
+  appendStoryRecord,
+  deleteStoryRecord,
+  getAiSessions,
+  getStoryHistory,
+  saveAiSessions,
+  type AiSessionRecord,
+  type AiStoredMessage
+} from '@/utils/storage';
 import {
   buildStoryPrompt,
   normalizeStoryStyle,
@@ -87,6 +98,8 @@ export interface AiRuntimeMessage {
   followUps?: string[];
   receipts?: AiChatReceiptItem[];
   sources?: AiRuntimeSource[];
+  /** 仅存轻量 IndexedDB 图片引用，绝不往 localStorage 写入 Base64 */
+  imageIds?: ChatImageRef[];
   contextLabel?: string;
   model?: string;
 }
@@ -94,21 +107,156 @@ export interface AiRuntimeMessage {
 export interface SendMessageOptions {
   engine?: 'cloud' | 'local';
   source?: 'panel' | 'orb';
+  /** 指定写入的目标会话 ID（省略则取调用瞬间的 activeSessionId） */
+  sessionId?: string;
   /** 超时硬熔断（毫秒），省略时默认 JSON 45s / 流式 95s */
   timeoutMs?: number;
   /** 若当前已有旧请求卡住/运行中，先中止旧请求再立刻发起新提问 */
   forceInterrupt?: boolean;
+  /** 轻量图片引用（将随消息持久化至 localStorage） */
+  imageIds?: ChatImageRef[];
+  /** 当前发送轮次的压缩 Base64 Data URL（仅请求瞬间使用，绝不落盘） */
+  imageDataUrls?: string[];
 }
+
+export interface AiChatSession {
+  id: string;
+  title: string;
+  pinned: boolean;
+  createdAt: number;
+  updatedAt: number;
+  messages: AiRuntimeMessage[];
+  /** 以下为按会话独立维护的运行态，绝不落盘 */
+  running: boolean;
+  phase: AiChatPhase;
+  statusText: string;
+  startedAt: number;
+  unreadCount: number;
+}
+
+const DEFAULT_SESSION_TITLE = '新话题';
+const LEGACY_SESSION_TITLE = '默认对话';
+const SESSION_TITLE_MAX = 32;
+const AUTO_TITLE_MAX = 16;
 
 const CLOUD_JSON_TIMEOUT_MS = 45000;
 const CLOUD_FOLLOWUP_TIMEOUT_MS = 55000;
 const STALE_CHAT_LOCK_MS = 120000;
 
-let chatRunSeq = 0;
-let chatStartedAt = 0;
+const chatRunSeqMap = new Map<string, number>();
+const followUpSeqMap = new Map<string, number>();
+const abortControllerMap = new Map<string, AbortController>();
 let storyRunSeq = 0;
-let followUpSeq = 0;
-let activeFetchAbort: AbortController | null = null;
+
+function nextSeq(map: Map<string, number>, key: string): number {
+  const next = (map.get(key) ?? 0) + 1;
+  map.set(key, next);
+  return next;
+}
+
+function currentSeq(map: Map<string, number>, key: string): number {
+  return map.get(key) ?? 0;
+}
+
+function summarizeSessionTitle(rawText: string, hasImages = false): string {
+  const cleaned = String(rawText ?? '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/[#>*_`[\]()]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return hasImages ? '图片提问' : DEFAULT_SESSION_TITLE;
+  return cleaned.length > AUTO_TITLE_MAX ? `${cleaned.slice(0, AUTO_TITLE_MAX)}…` : cleaned;
+}
+
+function isAutoTitleEligible(title: string): boolean {
+  const t = String(title ?? '').trim();
+  return !t || t === DEFAULT_SESSION_TITLE || t === LEGACY_SESSION_TITLE;
+}
+
+function makeSession(init?: Partial<AiChatSession>): AiChatSession {
+  const now = Date.now();
+  return {
+    id: init?.id || makeId('sess'),
+    title: (init?.title && init.title.trim()) ? init.title.trim().slice(0, SESSION_TITLE_MAX) : DEFAULT_SESSION_TITLE,
+    pinned: init?.pinned === true,
+    createdAt: Number.isFinite(init?.createdAt) ? Number(init?.createdAt) : now,
+    updatedAt: Number.isFinite(init?.updatedAt) ? Number(init?.updatedAt) : now,
+    messages: Array.isArray(init?.messages) ? init!.messages : [],
+    running: false,
+    phase: 'idle',
+    statusText: '',
+    startedAt: 0,
+    unreadCount: 0
+  };
+}
+
+function storedToSession(record: AiSessionRecord): AiChatSession {
+  const messages: AiRuntimeMessage[] = (record.messages || []).map((m) => ({
+    id: m.id,
+    role: m.role,
+    content: m.content,
+    at: m.at,
+    ...(m.failed ? { failed: true } : {}),
+    ...(m.truncated ? { truncated: true } : {}),
+    ...(m.imageIds?.length ? { imageIds: m.imageIds.map((img) => ({ ...img })) } : {}),
+    ...(m.followUps?.length ? { followUps: [...m.followUps] } : {}),
+    ...(m.receipts?.length
+      ? {
+          receipts: m.receipts.map((rc) => ({
+            ...rc,
+            toolId: rc.toolId as AiToolId
+          }))
+        }
+      : {}),
+    ...(m.sources?.length ? { sources: m.sources.map((s) => ({ ...s })) } : {}),
+    ...(m.contextLabel ? { contextLabel: m.contextLabel } : {}),
+    ...(m.model ? { model: m.model } : {})
+  }));
+  return makeSession({
+    id: record.id,
+    title: record.title,
+    pinned: record.pinned === true,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+    messages
+  });
+}
+
+function sessionToStored(session: AiChatSession): AiSessionRecord {
+  const messages: AiStoredMessage[] = session.messages
+    .filter((m) => !m.pending && (m.content.trim().length > 0 || (m.imageIds?.length ?? 0) > 0))
+    .map((m) => ({
+      id: m.id,
+      role: m.role,
+      content: m.content,
+      at: m.at,
+      ...(m.failed ? { failed: true } : {}),
+      ...(m.truncated ? { truncated: true } : {}),
+      ...(m.imageIds?.length
+        ? {
+            imageIds: m.imageIds.map((img) => ({
+              id: img.id,
+              width: img.width,
+              height: img.height,
+              ...(img.mimeType ? { mimeType: img.mimeType } : {})
+            }))
+          }
+        : {}),
+      ...(m.followUps?.length ? { followUps: [...m.followUps] } : {}),
+      ...(m.receipts?.length ? { receipts: m.receipts.map((rc) => ({ ...rc })) } : {}),
+      ...(m.sources?.length ? { sources: m.sources.map((s) => ({ ...s })) } : {}),
+      ...(m.contextLabel ? { contextLabel: m.contextLabel } : {}),
+      ...(m.model ? { model: m.model } : {})
+    }));
+  return {
+    id: session.id,
+    title: session.title,
+    ...(session.pinned ? { pinned: true } : {}),
+    createdAt: session.createdAt,
+    updatedAt: session.updatedAt,
+    messages
+  };
+}
 
 function makeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -127,6 +275,7 @@ function turnsToRuntimeMessages(turns: ChatTurn[]): AiRuntimeMessage[] {
       at,
       ...(turn.failed ? { failed: true } : {}),
       ...(turn.truncated ? { truncated: true } : {}),
+      ...(turn.imageIds?.length ? { imageIds: turn.imageIds.map((img) => ({ ...img })) } : {}),
       ...(turn.followUps?.length ? { followUps: [...turn.followUps] } : {})
     });
   }
@@ -135,13 +284,14 @@ function turnsToRuntimeMessages(turns: ChatTurn[]): AiRuntimeMessage[] {
 
 function runtimeMessagesToTurns(messages: AiRuntimeMessage[]): ChatTurn[] {
   const turns: ChatTurn[] = messages
-    .filter((msg) => !msg.pending && msg.content.trim().length > 0)
+    .filter((msg) => !msg.pending && (msg.content.trim().length > 0 || (msg.imageIds?.length ?? 0) > 0))
     .map((msg) => ({
       role: msg.role,
       content: msg.content,
       at: msg.at,
       ...(msg.failed ? { failed: true } : {}),
       ...(msg.truncated ? { truncated: true } : {}),
+      ...(msg.imageIds?.length ? { imageIds: msg.imageIds.map((img) => ({ id: img.id, width: img.width, height: img.height, ...(img.mimeType ? { mimeType: img.mimeType } : {}) })) } : {}),
       ...(msg.followUps?.length ? { followUps: [...msg.followUps] } : {})
     }));
   const sliced = turns.slice(-CHAT_KEEP);
@@ -174,10 +324,11 @@ async function postCloudJson(
   url: string,
   headers: Record<string, string>,
   body: Record<string, unknown>,
-  timeoutMs = CLOUD_JSON_TIMEOUT_MS
+  timeoutMs = CLOUD_JSON_TIMEOUT_MS,
+  sessionId = '__default__'
 ): Promise<{ ok: boolean; status?: number; payload?: unknown; error?: string }> {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  activeFetchAbort = controller;
+  if (controller) abortControllerMap.set(sessionId, controller);
   let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -267,7 +418,7 @@ async function postCloudJson(
     };
   } finally {
     if (timer !== null) clearTimeout(timer);
-    if (activeFetchAbort === controller) activeFetchAbort = null;
+    if (abortControllerMap.get(sessionId) === controller) abortControllerMap.delete(sessionId);
   }
 }
 
@@ -450,13 +601,11 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
     requestedTab: null as number | null,
     /** 供 AiPanel 感知「从悬浮球全屏展开」并自动进入 chat 视图 */
     pendingOpenChatView: false,
-    /** 与 lab.chat 双向同步，保证全屏 AI 与悬浮球共用同一份实时会话 */
-    messages: [] as AiRuntimeMessage[],
+    /** 多会话列表（置顶优先，按 updatedAt 倒序展示） */
+    sessions: [] as AiChatSession[],
+    /** 当前聚焦的会话 ID（全屏与悬浮球共享同一激活会话） */
+    activeSessionId: '' as string,
     preferredEngine: 'cloud' as 'cloud' | 'local',
-    chatRunning: false,
-    chatPhase: 'idle' as AiChatPhase,
-    chatStatusText: '',
-    unreadChatCount: 0,
     storyOpen: false,
     storyGlobalOpen: false,
     storyMinimized: false,
@@ -474,9 +623,43 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
     initialized: false
   }),
   getters: {
-    hasBackgroundActivity: (state): boolean => state.chatRunning || state.storyRunning,
-    hasUnread: (state): boolean => state.unreadChatCount > 0 || state.unreadStoryCount > 0,
-    unreadTotal: (state): number => state.unreadChatCount + state.unreadStoryCount,
+    sortedSessions: (state): AiChatSession[] => {
+      return [...state.sessions].sort((a, b) => {
+        const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+        if (pinDiff !== 0) return pinDiff;
+        return (b.updatedAt - a.updatedAt) || (b.createdAt - a.createdAt);
+      });
+    },
+    activeSession(state): AiChatSession | null {
+      if (!state.sessions.length) return null;
+      return state.sessions.find((s) => s.id === state.activeSessionId) ?? state.sessions[0];
+    },
+    /** 向后兼容：始终返回当前激活会话的消息列表 */
+    messages(): AiRuntimeMessage[] {
+      return this.activeSession?.messages ?? [];
+    },
+    /** 向后兼容：仅代表当前激活会话是否在生成（不阻塞用户切到其他会话继续聊） */
+    chatRunning(): boolean {
+      return this.activeSession?.running === true;
+    },
+    chatPhase(): AiChatPhase {
+      return this.activeSession?.phase ?? 'idle';
+    },
+    chatStatusText(): string {
+      return this.activeSession?.statusText ?? '';
+    },
+    anyChatRunning: (state): boolean => state.sessions.some((s) => s.running),
+    unreadChatCount: (state): number =>
+      state.sessions.reduce((sum, s) => sum + (s.unreadCount > 0 ? s.unreadCount : 0), 0),
+    hasBackgroundActivity(): boolean {
+      return this.anyChatRunning || this.storyRunning;
+    },
+    hasUnread(): boolean {
+      return this.unreadChatCount > 0 || this.unreadStoryCount > 0;
+    },
+    unreadTotal(): number {
+      return this.unreadChatCount + this.unreadStoryCount;
+    },
     orbVisibleToUser: (state): boolean => !state.fullScreenAiActive,
     hasCloud(): boolean {
       const lab = useLabStore();
@@ -507,12 +690,69 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
     }
   },
   actions: {
-    /** 幂等从 lab.chat 同步历史消息并加载故事剧场历史记录 */
+    findSession(sessionId?: string): AiChatSession | null {
+      if (!this.sessions.length) return null;
+      const targetId = sessionId || this.activeSessionId;
+      return this.sessions.find((s) => s.id === targetId) ?? null;
+    },
+    ensureActiveSession(): AiChatSession {
+      const existing = this.findSession(this.activeSessionId) ?? this.sessions[0];
+      if (existing) {
+        if (this.activeSessionId !== existing.id) this.activeSessionId = existing.id;
+        return existing;
+      }
+      const created = makeSession({ title: DEFAULT_SESSION_TITLE });
+      this.sessions.push(created);
+      this.activeSessionId = created.id;
+      this.persistSessions();
+      return created;
+    },
+    collectAllImageIds(): string[] {
+      const ids = new Set<string>();
+      for (const s of this.sessions) {
+        for (const m of s.messages) {
+          if (!Array.isArray(m.imageIds)) continue;
+          for (const ref of m.imageIds) {
+            if (ref?.id) ids.add(ref.id);
+          }
+        }
+      }
+      return [...ids];
+    },
+    persistSessions() {
+      saveAiSessions(this.sessions.map(sessionToStored));
+    },
+    /** 幂等初始化：老版本单轨 lab.chat 自动无损迁移为第一条默认会话 */
     initFromLab() {
       if (this.initialized) return;
       const lab = useLabStore();
       lab.init();
-      this.messages = turnsToRuntimeMessages(lab.chat);
+      const stored = getAiSessions();
+      if (stored.length > 0) {
+        this.sessions = stored.map(storedToSession);
+        this.activeSessionId = this.sortedSessions[0].id;
+      } else if (lab.chat.length > 0) {
+        const legacyMsgs = turnsToRuntimeMessages(lab.chat);
+        const firstUser = legacyMsgs.find((m) => m.role === 'user');
+        const createdAt = legacyMsgs[0]?.at || Date.now();
+        const updatedAt = legacyMsgs[legacyMsgs.length - 1]?.at || createdAt;
+        const migrated = makeSession({
+          id: 'session_default',
+          title: firstUser
+            ? summarizeSessionTitle(firstUser.content, (firstUser.imageIds?.length ?? 0) > 0)
+            : LEGACY_SESSION_TITLE,
+          createdAt,
+          updatedAt,
+          messages: legacyMsgs
+        });
+        this.sessions = [migrated];
+        this.activeSessionId = migrated.id;
+        this.persistSessions();
+      } else {
+        const initial = makeSession({ title: DEFAULT_SESSION_TITLE });
+        this.sessions = [initial];
+        this.activeSessionId = initial.id;
+      }
       this.storyHistory = getStoryHistory();
       if (!this.storyCurrent && this.storyHistory.length > 0) {
         this.storyCurrent = this.storyHistory[0];
@@ -521,17 +761,89 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       this.storyPreferredEngine = this.preferredEngine;
       this.initialized = true;
     },
-    /** 将实时消息列表回写 lab.chat 并落盘 */
+    /** 落盘全部会话并将当前激活会话同步回写 lab.chat（向后兼容旧版读取） */
     syncMessagesToLab() {
+      this.persistSessions();
       const lab = useLabStore();
       lab.init();
-      const next = runtimeMessagesToTurns(this.messages);
+      const active = this.findSession(this.activeSessionId);
+      const next = active ? runtimeMessagesToTurns(active.messages) : [];
       if (!next.length) {
-        if (this.messages.length === 0) lab.resetChat();
+        lab.chat = [];
+        saveChat([]);
         return;
       }
       lab.chat = next;
       saveChat(next);
+    },
+    createSession(title?: string): string {
+      this.initFromLab();
+      const session = makeSession({
+        title: title && title.trim() ? title.trim().slice(0, SESSION_TITLE_MAX) : DEFAULT_SESSION_TITLE
+      });
+      this.sessions.unshift(session);
+      this.activeSessionId = session.id;
+      this.syncMessagesToLab();
+      return session.id;
+    },
+    /** 切换会话：绝不中止其他会话的后台任务，仅清除目标会话的未读计数 */
+    switchSession(id: string): boolean {
+      this.initFromLab();
+      const target = this.sessions.find((s) => s.id === id);
+      if (!target) return false;
+      this.activeSessionId = target.id;
+      target.unreadCount = 0;
+      this.syncMessagesToLab();
+      return true;
+    },
+    renameSession(id: string, title: string): boolean {
+      const target = this.findSession(id);
+      if (!target) return false;
+      const clean = String(title ?? '').trim().slice(0, SESSION_TITLE_MAX);
+      if (!clean) return false;
+      target.title = clean;
+      this.persistSessions();
+      return true;
+    },
+    togglePinSession(id: string): boolean {
+      const target = this.findSession(id);
+      if (!target) return false;
+      target.pinned = !target.pinned;
+      this.persistSessions();
+      return target.pinned;
+    },
+    /** 删除会话：仅终止该会话自身任务，并触发 IndexedDB 孤儿图片垃圾回收 */
+    deleteSession(id: string): boolean {
+      this.initFromLab();
+      const idx = this.sessions.findIndex((s) => s.id === id);
+      if (idx < 0) return false;
+      this.stopChat(id);
+      this.sessions.splice(idx, 1);
+      chatRunSeqMap.delete(id);
+      followUpSeqMap.delete(id);
+      abortControllerMap.delete(id);
+      if (!this.sessions.length) {
+        const fresh = makeSession({ title: DEFAULT_SESSION_TITLE });
+        this.sessions.push(fresh);
+        this.activeSessionId = fresh.id;
+      } else if (this.activeSessionId === id) {
+        this.activeSessionId = this.sortedSessions[0].id;
+      }
+      this.syncMessagesToLab();
+      void pruneUnusedImages(this.collectAllImageIds());
+      return true;
+    },
+    /** 删除单条消息并联动清理不再被引用的 IndexedDB 图片 */
+    deleteMessage(sessionId: string, msgId: string): boolean {
+      const target = this.findSession(sessionId);
+      if (!target) return false;
+      const idx = target.messages.findIndex((m) => m.id === msgId);
+      if (idx < 0) return false;
+      target.messages.splice(idx, 1);
+      target.updatedAt = Date.now();
+      this.syncMessagesToLab();
+      void pruneUnusedImages(this.collectAllImageIds());
+      return true;
     },
     setPreferredEngine(engine: 'cloud' | 'local') {
       this.preferredEngine = engine;
@@ -539,7 +851,7 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
     setStoryPreferredEngine(engine: 'cloud' | 'local') {
       this.storyPreferredEngine = engine;
     },
-    /** 打开悬浮球并立即按 mode 清除对应未读 */
+    /** 打开悬浮球并按当前模式清除当前查看会话的未读（保留其他会话未读） */
     openOrb(mode?: AiOrbMode, prompt?: string) {
       this.initFromLab();
       if (mode === 'chat' || mode === 'story') {
@@ -550,7 +862,8 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       }
       this.orbOpen = true;
       if (this.orbMode === 'chat') {
-        this.unreadChatCount = 0;
+        const active = this.findSession(this.activeSessionId);
+        if (active) active.unreadCount = 0;
       } else {
         this.unreadStoryCount = 0;
       }
@@ -562,27 +875,30 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
     setOrbMode(mode: AiOrbMode) {
       this.orbMode = mode;
       if (mode === 'chat') {
-        this.unreadChatCount = 0;
+        const active = this.findSession(this.activeSessionId);
+        if (active) active.unreadCount = 0;
       } else if (mode === 'story') {
         this.unreadStoryCount = 0;
       }
     },
-    /** 进入全屏 AI 时置 true、关闭半屏抽屉并立刻清空 chat 未读 */
+    /** 进入全屏 AI 时置 true、关闭半屏抽屉并清空当前激活会话未读 */
     setFullScreenAiActive(active: boolean) {
       this.fullScreenAiActive = active;
       if (active) {
         this.orbOpen = false;
-        this.unreadChatCount = 0;
+        const cur = this.findSession(this.activeSessionId);
+        if (cur) cur.unreadCount = 0;
       }
     },
-    markChatRead() {
-      this.unreadChatCount = 0;
+    markChatRead(sessionId?: string) {
+      const target = this.findSession(sessionId);
+      if (target) target.unreadCount = 0;
     },
     markStoryRead() {
       this.unreadStoryCount = 0;
     },
     markAllRead() {
-      this.unreadChatCount = 0;
+      for (const s of this.sessions) s.unreadCount = 0;
       this.unreadStoryCount = 0;
     },
     requestTabSwitch(tabIndex: number) {
@@ -662,34 +978,39 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
         this.storyMinimized = true;
       }
     },
-    clearConversation() {
-      this.stopChat();
-      followUpSeq += 1;
-      this.messages = [];
-      this.unreadChatCount = 0;
-      this.chatStatusText = '';
-      this.chatPhase = 'idle';
-      const lab = useLabStore();
-      lab.init();
-      lab.resetChat();
+    clearConversation(sessionId?: string) {
+      const target = this.findSession(sessionId) ?? this.ensureActiveSession();
+      this.stopChat(target.id);
+      nextSeq(followUpSeqMap, target.id);
+      target.messages = [];
+      target.unreadCount = 0;
+      target.statusText = '';
+      target.phase = 'idle';
+      target.updatedAt = Date.now();
+      this.syncMessagesToLab();
+      void pruneUnusedImages(this.collectAllImageIds());
     },
-    /** 仅在用户明确点击「停止生成」或「清空对话」或异常超时解锁时调用 */
-    stopChat() {
-      const wasRunning = this.chatRunning;
-      chatRunSeq += 1;
-      chatStartedAt = 0;
-      followUpSeq += 1;
-      this.chatRunning = false;
-      this.chatPhase = 'idle';
-      this.chatStatusText = '';
-      if (activeFetchAbort) {
-        try { activeFetchAbort.abort(); } catch { /* 忽略 */ }
-        activeFetchAbort = null;
+    /** 仅终止指定会话的任务（默认当前激活会话），不影响其他后台并发会话 */
+    stopChat(sessionId?: string) {
+      const target = this.findSession(sessionId);
+      if (!target) return;
+      const sid = target.id;
+      const wasRunning = target.running;
+      nextSeq(chatRunSeqMap, sid);
+      nextSeq(followUpSeqMap, sid);
+      target.startedAt = 0;
+      target.running = false;
+      target.phase = 'idle';
+      target.statusText = '';
+      const abort = abortControllerMap.get(sid);
+      if (abort) {
+        try { abort.abort(); } catch { /* 忽略 */ }
+        abortControllerMap.delete(sid);
       }
-      if (wasRunning) {
+      if (wasRunning && !this.sessions.some((s) => s.id !== sid && s.running)) {
         void cancelCloudStream();
       }
-      for (const msg of this.messages) {
+      for (const msg of target.messages) {
         if (msg.pending) {
           msg.pending = false;
           if (!msg.content.trim()) {
@@ -699,13 +1020,17 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       }
       this.syncMessagesToLab();
     },
-    /** 在完成一次后台聊天任务时判断是否点亮未读绿点 */
-    recordChatUnreadIfHidden() {
-      const viewingChat = this.fullScreenAiActive || (this.orbOpen && this.orbMode === 'chat');
-      if (viewingChat) {
-        this.unreadChatCount = 0;
+    /** 在完成一次后台聊天任务时判断是否点亮该会话未读标记（并汇总到悬浮球绿点） */
+    recordChatUnreadIfHidden(sessionId?: string) {
+      this.initFromLab();
+      const target = this.findSession(sessionId) ?? this.ensureActiveSession();
+      const viewingThisSession =
+        this.activeSessionId === target.id &&
+        (this.fullScreenAiActive || (this.orbOpen && this.orbMode === 'chat'));
+      if (viewingThisSession) {
+        target.unreadCount = 0;
       } else {
-        this.unreadChatCount += 1;
+        target.unreadCount += 1;
       }
     },
     /** 在完成一次后台小剧场任务时判断是否点亮未读绿点 */
@@ -717,16 +1042,19 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
         this.unreadStoryCount += 1;
       }
     },
-    async generateFollowUpsFor(msgId: string, engine: 'cloud' | 'local') {
+    async generateFollowUpsFor(msgId: string, engine: 'cloud' | 'local', sessionId?: string) {
       const lab = useLabStore();
       if (!lab.followUpsEnabled) return;
-      const idx = this.messages.findIndex((m) => m.id === msgId);
-      if (idx < 0 || idx !== this.messages.length - 1) return;
-      const target = this.messages[idx];
+      const session = this.findSession(sessionId);
+      if (!session) return;
+      const sid = session.id;
+      const idx = session.messages.findIndex((m) => m.id === msgId);
+      if (idx < 0 || idx !== session.messages.length - 1) return;
+      const target = session.messages[idx];
       if (!target || target.role !== 'assistant' || target.failed || target.pending || !target.content.trim()) return;
 
-      const seq = ++followUpSeq;
-      const contextTurns: ChatTurn[] = this.messages
+      const seq = nextSeq(followUpSeqMap, sid);
+      const contextTurns: ChatTurn[] = session.messages
         .slice(0, idx + 1)
         .filter((m) => !m.pending && !m.failed && m.content.trim())
         .map((m) => ({
@@ -754,22 +1082,30 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
         return;
       }
 
-      if (seq !== followUpSeq || !list.length) return;
-      const latestIdx = this.messages.findIndex((m) => m.id === msgId);
-      if (latestIdx < 0 || latestIdx !== this.messages.length - 1) return;
-      const latest = this.messages[latestIdx];
+      if (seq !== currentSeq(followUpSeqMap, sid) || !list.length) return;
+      const latestSession = this.findSession(sid);
+      if (!latestSession) return;
+      const latestIdx = latestSession.messages.findIndex((m) => m.id === msgId);
+      if (latestIdx < 0 || latestIdx !== latestSession.messages.length - 1) return;
+      const latest = latestSession.messages[latestIdx];
       if (!latest || latest.role !== 'assistant' || latest.failed || latest.pending) return;
       latest.followUps = list;
       this.syncMessagesToLab();
     },
     async sendMessage(rawText: string, options?: SendMessageOptions): Promise<boolean> {
       this.initFromLab();
-      const prompt = String(rawText ?? '').trim();
-      if (!prompt) return false;
-      if (this.chatRunning) {
-        const isStaleLock = chatStartedAt > 0 && Date.now() - chatStartedAt > STALE_CHAT_LOCK_MS;
+      const attachedRefs = Array.isArray(options?.imageIds) ? options.imageIds.filter((r) => r && r.id) : [];
+      const attachedUrls = Array.isArray(options?.imageDataUrls)
+        ? options.imageDataUrls.filter((u) => typeof u === 'string' && u.startsWith('data:image/'))
+        : [];
+      const prompt = String(rawText ?? '').trim() || (attachedRefs.length > 0 ? '请分析这些图片。' : '');
+      if (!prompt && attachedRefs.length === 0) return false;
+      const targetSession = (options?.sessionId ? this.findSession(options.sessionId) : null) ?? this.ensureActiveSession();
+      const targetSessionId = targetSession.id;
+      if (targetSession.running) {
+        const isStaleLock = targetSession.startedAt > 0 && Date.now() - targetSession.startedAt > STALE_CHAT_LOCK_MS;
         if (options?.forceInterrupt || isStaleLock) {
-          this.stopChat();
+          this.stopChat(targetSessionId);
         } else {
           return false;
         }
@@ -795,17 +1131,22 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
         role: 'user',
         content: prompt,
         at: Date.now(),
+        ...(attachedRefs.length > 0 ? { imageIds: attachedRefs.map((r) => ({ id: r.id, width: r.width, height: r.height, ...(r.mimeType ? { mimeType: r.mimeType } : {}) })) } : {}),
         ...(contextBadge ? { contextLabel: contextBadge } : {})
       };
 
       if (!cloudOk && !localOk) {
-        this.messages.push(userMsg, {
+        targetSession.messages.push(userMsg, {
           id: makeId('a'),
           role: 'assistant',
           at: Date.now(),
           failed: true,
           content: '当前尚未开启可用 AI 引擎。请前往「AI」页面开启联网总开关并配置云端 API，或加载离线 GGUF 模型后再提问。'
         });
+        targetSession.updatedAt = Date.now();
+        if (isAutoTitleEligible(targetSession.title)) {
+          targetSession.title = summarizeSessionTitle(prompt, attachedRefs.length > 0);
+        }
         this.syncMessagesToLab();
         return false;
       }
@@ -815,22 +1156,62 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
         : this.activeChatEngine;
       this.preferredEngine = engine;
 
-      const currentRun = ++chatRunSeq;
-      chatStartedAt = Date.now();
-      followUpSeq += 1;
+      const currentRun = nextSeq(chatRunSeqMap, targetSessionId);
+      targetSession.startedAt = Date.now();
+      nextSeq(followUpSeqMap, targetSessionId);
+      if (isAutoTitleEligible(targetSession.title)) {
+        targetSession.title = summarizeSessionTitle(prompt, attachedRefs.length > 0);
+      }
+      targetSession.updatedAt = Date.now();
 
-      // 发送历史对话给模型前先清洗助手气泡，防止以前残留的脏 JSON 诱导模型继续模仿
-      const historyBefore: AgentMessage[] = this.messages
-        .filter((m) => !m.pending && !m.failed && m.content.trim())
-        .slice(-CHAT_CONTEXT)
-        .map((m) => ({
-          role: m.role,
-          content: m.role === 'assistant' ? sanitizeAssistantOutput(m.content) : m.content
-        }))
-        .filter((m) => String(m.content ?? '').trim().length > 0);
-      const apiMessages: AgentMessage[] = [...historyBefore, { role: 'user', content: prompt }];
+      const visionReady = engine === 'cloud' && cloudOk && isVisionEnabled(lab.ai);
+      // 若本条带图但当前模型不支持识图或处于本地纯文本模式，直接友好提示避免 400
+      if ((attachedRefs.length > 0 || attachedUrls.length > 0) && !visionReady) {
+        targetSession.messages.push(userMsg, {
+          id: makeId('a'),
+          role: 'assistant',
+          at: Date.now(),
+          failed: true,
+          content: engine === 'local'
+            ? '当前为本地纯文本模型，暂不支持图片识别。请切换到支持视觉的云端模型（如 Gemini / GPT-4o）后再发图。'
+            : `当前模型「${lab.ai.model}」未开启视觉识图支持。请在 AI 配置弹窗打开「视觉识图」开关或更换视觉模型后再发图。`
+        });
+        this.syncMessagesToLab();
+        return false;
+      }
 
-      this.messages.push(userMsg);
+      // 历史消息回放：支持识图则按需读取 IndexedDB 图片（仅最近 1 轮带原图省流量/防爆包），否则降级为 [附带 N 张图片]
+      const recentHistory = targetSession.messages
+        .filter((m) => !m.pending && !m.failed && (m.content.trim() || (m.imageIds?.length ?? 0) > 0))
+        .slice(-CHAT_CONTEXT);
+      const historyBefore: AgentMessage[] = [];
+      for (const m of recentHistory) {
+        const cleanText = m.role === 'assistant' ? sanitizeAssistantOutput(m.content) : m.content;
+        const imgCount = m.imageIds?.length ?? 0;
+        if (m.role === 'user' && imgCount > 0) {
+          const marker = `[附带 ${imgCount} 张图片]`;
+          historyBefore.push({
+            role: 'user',
+            content: cleanText.trim() ? `${cleanText}\n${marker}` : marker
+          });
+        } else if (cleanText.trim()) {
+          historyBefore.push({ role: m.role, content: cleanText });
+        }
+      }
+
+      // 本轮若只传了 imageIds 未传 imageDataUrls，自动从 IndexedDB 异步读出
+      let resolvedCurrentUrls = attachedUrls;
+      if (visionReady && attachedRefs.length > 0 && resolvedCurrentUrls.length === 0) {
+        const fetched = await Promise.all(attachedRefs.map((ref) => getImageDataUrl(ref.id)));
+        resolvedCurrentUrls = fetched.filter((u) => u.startsWith('data:image/'));
+      }
+      const currentUserContent = buildTurnContentForApi(
+        { content: prompt, imageIds: attachedRefs, imageDataUrls: resolvedCurrentUrls },
+        visionReady
+      );
+      const apiMessages: AgentMessage[] = [...historyBefore, { role: 'user', content: currentUserContent }];
+
+      targetSession.messages.push(userMsg);
       const assistantMsg: AiRuntimeMessage = {
         id: makeId('a'),
         role: 'assistant',
@@ -842,9 +1223,8 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
         model: engine === 'cloud' ? lab.ai.model : (lab.localModelName || 'local'),
         ...(contextBadge ? { contextLabel: contextBadge } : {})
       };
-      this.messages.push(assistantMsg);
-      // Pinia 数组元素需要通过引用或索引更新以保证响应式
-      const targetMsg = this.messages[this.messages.length - 1];
+      targetSession.messages.push(assistantMsg);
+      const targetMsg = targetSession.messages[targetSession.messages.length - 1];
 
       const mergeSources = (incoming: AiRuntimeSource[]) => {
         if (!incoming.length) return;
@@ -859,9 +1239,9 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
         targetMsg.sources = existing.slice(0, 8);
       };
 
-      this.chatRunning = true;
-      this.chatPhase = 'thinking';
-      this.chatStatusText = '思考中…';
+      targetSession.running = true;
+      targetSession.phase = 'thinking';
+      targetSession.statusText = '思考中…';
 
       const basePrompt = lab.systemPrompt || readSystemPrompt();
       const webSearchReady = canUseWebSearch({
@@ -887,13 +1267,13 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       body: Record<string, unknown>,
       timeoutMs: number
     ) => {
-      const res = await postCloudJson(url, headers, body, timeoutMs);
+      const res = await postCloudJson(url, headers, body, timeoutMs, targetSessionId);
       if (
         !res.ok
         && ('reasoning_effort' in body || 'thinking' in body)
         && isUnsupportedReasoningParamError(res.status ?? 0, res.error ?? '')
       ) {
-        return postCloudJson(url, headers, stripReasoningEffortParams(body), timeoutMs);
+        return postCloudJson(url, headers, stripReasoningEffortParams(body), timeoutMs, targetSessionId);
       }
       return res;
     };
@@ -909,19 +1289,22 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
             lab.ai,
             apiMessages.map((m) => ({
               role: m.role === 'assistant' ? 'assistant' : 'user',
-              content: String(m.content ?? ''),
+              content: typeof m.content === 'string' ? m.content : prompt,
+              ...(m.role === 'user' && Array.isArray(m.content)
+                ? { imageIds: attachedRefs, imageDataUrls: resolvedCurrentUrls }
+                : {}),
               at: Date.now()
             })),
             sysPrompt,
             (_piece, full) => {
-              if (currentRun !== chatRunSeq) return;
-              this.chatPhase = 'streaming';
-              this.chatStatusText = '正在回复…';
+              if (currentRun !== currentSeq(chatRunSeqMap, targetSessionId)) return;
+              targetSession.phase = 'streaming';
+              targetSession.statusText = '正在回复…';
               targetMsg.content = sanitizeAssistantOutput(full);
             },
             { maxTokens, ...(streamTimeoutMs ? { timeoutMs: streamTimeoutMs } : {}) }
           );
-          if (currentRun !== chatRunSeq) return false;
+          if (currentRun !== currentSeq(chatRunSeqMap, targetSessionId)) return false;
           const cleanText = sanitizeAssistantOutput(res.text || targetMsg.content || '');
           if (!res.ok && !cleanText) {
             targetMsg.failed = true;
@@ -969,7 +1352,7 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
             reqBody,
             jsonTimeoutMs
           );
-          if (currentRun !== chatRunSeq) return false;
+          if (currentRun !== currentSeq(chatRunSeqMap, targetSessionId)) return false;
           if (!firstRes.ok) {
             targetMsg.failed = true;
             targetMsg.content = firstRes.error || '云端请求失败，请稍后重试。';
@@ -1007,8 +1390,8 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
             const roundCalls = latestParsed.toolCalls.slice(0, 10);
             if (!roundCalls.length) break;
 
-            this.chatPhase = 'tool';
-            this.chatStatusText = round > 0 ? `正在执行第 ${round + 1} 轮工具…` : '正在执行工具…';
+            targetSession.phase = 'tool';
+            targetSession.statusText = round > 0 ? `正在执行第 ${round + 1} 轮工具…` : '正在执行工具…';
             const roundReceipts: Array<Awaited<ReturnType<typeof executeAiToolCall>>> = [];
             for (const call of roundCalls) {
               const rc = await executeAiToolCall(
@@ -1029,13 +1412,13 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
                 ...(rc.undoPayload ? { undoPayload: rc.undoPayload } : {}),
                 undone: false
               });
-              if (currentRun !== chatRunSeq) return false;
+              if (currentRun !== currentSeq(chatRunSeqMap, targetSessionId)) return false;
               targetMsg.receipts = [...uiReceipts];
             }
 
             if (round < MAX_TOOL_ROUNDS - 1) {
-              this.chatPhase = 'thinking';
-              this.chatStatusText = '正在整理分析…';
+              targetSession.phase = 'thinking';
+              targetSession.statusText = '正在整理分析…';
               const openaiCalls = roundCalls.map((c, idx) => ({
                 id: c.id || `call_${round}_${idx}`,
                 type: 'function',
@@ -1089,7 +1472,7 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
                 nextBody,
                 followUpTimeoutMs
               );
-              if (currentRun !== chatRunSeq) return false;
+              if (currentRun !== currentSeq(chatRunSeqMap, targetSessionId)) return false;
               if (!nextRes.ok) {
                 break;
               }
@@ -1120,8 +1503,8 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
           }
 
           // 若达到轮数上限或标准 tool role 失败/空正文，走稳健汇总降级（不带 tools）
-          this.chatPhase = 'thinking';
-          this.chatStatusText = '正在整理分析…';
+          targetSession.phase = 'thinking';
+          targetSession.statusText = '正在整理分析…';
           const outcome = await runToolFollowUp(
             {
               apiMessages: conversationMessages,
@@ -1137,7 +1520,7 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
               apiBase: lab.ai.apiBase
             },
             {
-              isCancelled: () => currentRun !== chatRunSeq,
+              isCancelled: () => currentRun !== currentSeq(chatRunSeqMap, targetSessionId),
               postStandardFollowUp: (body) =>
                 sendJsonWithReasoningFallback(endpoint.url, endpoint.headers, body, followUpTimeoutMs),
               streamFallback: async (messages, fallbackSys) => {
@@ -1150,9 +1533,9 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
                   })),
                   fallbackSys,
                   (_piece, full) => {
-                    if (currentRun !== chatRunSeq) return;
-                    this.chatPhase = 'streaming';
-                    this.chatStatusText = '正在回复…';
+                    if (currentRun !== currentSeq(chatRunSeqMap, targetSessionId)) return;
+                    targetSession.phase = 'streaming';
+                    targetSession.statusText = '正在回复…';
                     targetMsg.content = sanitizeAssistantOutput(full);
                   },
                   { maxTokens, ...(streamTimeoutMs ? { timeoutMs: streamTimeoutMs } : {}) }
@@ -1162,7 +1545,7 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
             }
           );
 
-          if (currentRun !== chatRunSeq) return false;
+          if (currentRun !== currentSeq(chatRunSeqMap, targetSessionId)) return false;
           const cleanOutcome = sanitizeAssistantOutput(outcome.content || '');
           targetMsg.content = cleanOutcome || '工具已执行，但汇总回复为空，请点击重试。';
           targetMsg.truncated = outcome.truncated;
@@ -1193,15 +1576,15 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
             localGenerateStream(
               flatPrompt,
               (_piece, full) => {
-                if (currentRun !== chatRunSeq) return;
-                this.chatPhase = 'streaming';
-                this.chatStatusText = '本地生成中…';
+                if (currentRun !== currentSeq(chatRunSeqMap, targetSessionId)) return;
+                targetSession.phase = 'streaming';
+                targetSession.statusText = '本地生成中…';
                 targetMsg.content = sanitizeAssistantOutput(full);
               },
               { maxTokens: settings.resolvedLocalPredict }
             )
           );
-          if (currentRun !== chatRunSeq) return false;
+          if (currentRun !== currentSeq(chatRunSeqMap, targetSessionId)) return false;
 
           const finalText = (res.text || targetMsg.content || '').trim();
           if (!res.ok && !finalText) {
@@ -1213,8 +1596,8 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
           if (activeTools.length > 0) {
             const parsed = parseToolCallsFromResponse(finalText);
             if (parsed.toolCalls.length > 0) {
-              this.chatPhase = 'tool';
-              this.chatStatusText = '正在执行工具…';
+              targetSession.phase = 'tool';
+              targetSession.statusText = '正在执行工具…';
               const runtime = buildToolRuntime(mergeSources);
               const uiReceipts: AiChatReceiptItem[] = [];
               for (const call of parsed.toolCalls.slice(0, 4)) {
@@ -1235,7 +1618,7 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
                   undone: false
                 });
               }
-              if (currentRun !== chatRunSeq) return false;
+              if (currentRun !== currentSeq(chatRunSeqMap, targetSessionId)) return false;
               targetMsg.receipts = uiReceipts;
               targetMsg.content = sanitizeAssistantOutput(parsed.content) || uiReceipts.map((r) => r.summary).join('\n');
               targetMsg.truncated = false;
@@ -1253,30 +1636,33 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
 
         return false;
       } catch (err) {
-        if (currentRun !== chatRunSeq) return false;
+        if (currentRun !== currentSeq(chatRunSeqMap, targetSessionId)) return false;
         targetMsg.failed = true;
         targetMsg.content = (err as Error)?.message || '执行出错，请稍后重试。';
         return false;
       } finally {
         targetMsg.pending = false;
-        if (currentRun === chatRunSeq) {
-          chatStartedAt = 0;
-          this.chatRunning = false;
-          this.chatPhase = 'idle';
-          this.chatStatusText = '';
+        if (currentRun === currentSeq(chatRunSeqMap, targetSessionId)) {
+          targetSession.startedAt = 0;
+          targetSession.running = false;
+          targetSession.phase = 'idle';
+          targetSession.statusText = '';
+          targetSession.updatedAt = Date.now();
           this.syncMessagesToLab();
-          this.recordChatUnreadIfHidden();
+          this.recordChatUnreadIfHidden(targetSessionId);
           if (succeeded && shouldGenerateFollowUps) {
-            void this.generateFollowUpsFor(targetMsg.id, engine);
+            void this.generateFollowUpsFor(targetMsg.id, engine, targetSessionId);
           }
         }
       }
     },
     async continueMessage(msgId: string, options?: SendMessageOptions): Promise<boolean> {
-      if (this.chatRunning) return false;
-      const idx = this.messages.findIndex((m) => m.id === msgId);
+      const targetSession = (options?.sessionId ? this.findSession(options.sessionId) : null) ?? this.activeSession;
+      if (!targetSession || targetSession.running) return false;
+      const targetSessionId = targetSession.id;
+      const idx = targetSession.messages.findIndex((m) => m.id === msgId);
       if (idx < 0) return false;
-      const msg = this.messages[idx];
+      const msg = targetSession.messages[idx];
       if (!msg || msg.role !== 'assistant' || msg.failed || !msg.truncated || !msg.content.trim()) {
         return false;
       }
@@ -1294,13 +1680,13 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       const engine: 'cloud' | 'local' = options?.engine
         ? (options.engine === 'cloud' && cloudOk ? 'cloud' : options.engine === 'local' && localOk ? 'local' : (cloudOk ? 'cloud' : 'local'))
         : this.activeChatEngine;
-      const currentRun = ++chatRunSeq;
-      chatStartedAt = Date.now();
-      followUpSeq += 1;
+      const currentRun = nextSeq(chatRunSeqMap, targetSessionId);
+      targetSession.startedAt = Date.now();
+      nextSeq(followUpSeqMap, targetSessionId);
 
       const baseText = msg.content;
       const continuePrompt = buildContinuePrompt(baseText);
-      const priorTurns = this.messages
+      const priorTurns = targetSession.messages
         .slice(0, idx)
         .filter((m) => !m.pending && !m.failed && m.content.trim())
         .slice(-6)
@@ -1319,9 +1705,9 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
 
       msg.pending = true;
       msg.truncated = false;
-      this.chatRunning = true;
-      this.chatPhase = 'streaming';
-      this.chatStatusText = '续写中…';
+      targetSession.running = true;
+      targetSession.phase = 'streaming';
+      targetSession.statusText = '续写中…';
 
       let succeeded = false;
       try {
@@ -1335,12 +1721,12 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
             ],
             sysPrompt,
             (_piece, full) => {
-              if (currentRun !== chatRunSeq) return;
+              if (currentRun !== currentSeq(chatRunSeqMap, targetSessionId)) return;
               msg.content = baseText + sanitizeAssistantOutput(full);
             },
             { maxTokens, ...(options?.timeoutMs ? { timeoutMs: options.timeoutMs } : {}) }
           );
-          if (currentRun !== chatRunSeq) return false;
+          if (currentRun !== currentSeq(chatRunSeqMap, targetSessionId)) return false;
           const cleanResText = sanitizeAssistantOutput(res.text || '');
           if (!res.ok && !cleanResText && msg.content === baseText) {
             msg.truncated = true;
@@ -1368,13 +1754,13 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
             localGenerateStream(
               flatPrompt,
               (_piece, full) => {
-                if (currentRun !== chatRunSeq) return;
+                if (currentRun !== currentSeq(chatRunSeqMap, targetSessionId)) return;
                 msg.content = baseText + sanitizeAssistantOutput(full);
               },
               { maxTokens: settings.resolvedLocalPredict }
             )
           );
-          if (currentRun !== chatRunSeq) return false;
+          if (currentRun !== currentSeq(chatRunSeqMap, targetSessionId)) return false;
           const appended = sanitizeAssistantOutput(res.text || '');
           if (!res.ok && !appended && msg.content === baseText) {
             msg.truncated = true;
@@ -1388,38 +1774,50 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
         }
         return false;
       } catch (err) {
-        if (currentRun !== chatRunSeq) return false;
+        if (currentRun !== currentSeq(chatRunSeqMap, targetSessionId)) return false;
         if (msg.content === baseText) msg.truncated = true;
         uni.showToast({ title: (err as Error)?.message || '续写出错，请重试', icon: 'none' });
         return false;
       } finally {
         msg.pending = false;
-        if (currentRun === chatRunSeq) {
-          chatStartedAt = 0;
-          this.chatRunning = false;
-          this.chatPhase = 'idle';
-          this.chatStatusText = '';
+        if (currentRun === currentSeq(chatRunSeqMap, targetSessionId)) {
+          targetSession.startedAt = 0;
+          targetSession.running = false;
+          targetSession.phase = 'idle';
+          targetSession.statusText = '';
+          targetSession.updatedAt = Date.now();
           this.syncMessagesToLab();
-          this.recordChatUnreadIfHidden();
+          this.recordChatUnreadIfHidden(targetSessionId);
           if (succeeded && !msg.truncated) {
-            void this.generateFollowUpsFor(msg.id, engine);
+            void this.generateFollowUpsFor(msg.id, engine, targetSessionId);
           }
         }
       }
     },
     async retryLastFailed(options?: SendMessageOptions): Promise<boolean> {
-      const last = this.messages[this.messages.length - 1];
-      if (!last?.failed || this.chatRunning) return false;
-      const lastUser = [...this.messages].reverse().find((m) => m.role === 'user');
+      const targetSession = (options?.sessionId ? this.findSession(options.sessionId) : null) ?? this.activeSession;
+      if (!targetSession || targetSession.running) return false;
+      const last = targetSession.messages[targetSession.messages.length - 1];
+      if (!last?.failed) return false;
+      const lastUser = [...targetSession.messages].reverse().find((m) => m.role === 'user');
       if (!lastUser) return false;
-      // 移除失败回复与对应 user 消息后重新走 sendMessage
-      const userIdx = this.messages.lastIndexOf(lastUser);
-      this.messages = this.messages.slice(0, userIdx);
+      const userIdx = targetSession.messages.lastIndexOf(lastUser);
+      const retryImages = lastUser.imageIds ? lastUser.imageIds.map((r) => ({ ...r })) : undefined;
+      targetSession.messages = targetSession.messages.slice(0, userIdx);
       this.syncMessagesToLab();
-      return this.sendMessage(lastUser.content, options);
+      return this.sendMessage(lastUser.content, {
+        ...options,
+        sessionId: targetSession.id,
+        ...(retryImages?.length ? { imageIds: retryImages } : {})
+      });
     },
-    undoReceipt(msgId: string, receiptId: string): boolean {
-      const msg = this.messages.find((m) => m.id === msgId);
+    undoReceipt(msgId: string, receiptId: string, sessionId?: string): boolean {
+      const session = sessionId
+        ? this.findSession(sessionId)
+        : (this.activeSession?.messages.some((m) => m.id === msgId)
+          ? this.activeSession
+          : this.sessions.find((s) => s.messages.some((m) => m.id === msgId)) ?? null);
+      const msg = session?.messages.find((m) => m.id === msgId);
       const rc = msg?.receipts?.find((r) => r.id === receiptId);
       if (!rc || rc.undone || !rc.undoPayload) return false;
 
@@ -1455,6 +1853,7 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
           }
         }
         rc.undone = true;
+        this.persistSessions();
         uni.showToast({ title: '已撤销该操作', icon: 'success' });
         return true;
       } catch (err) {

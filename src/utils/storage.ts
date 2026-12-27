@@ -75,8 +75,59 @@ export const STORAGE_KEYS = {
   knownWords: 'ky_v1_known_words',
   wordAiNotes: 'ky_v1_word_ai_notes',
   favoriteAiReplies: 'ky_v1_favorite_ai_replies',
-  favoriteStories: 'ky_v1_favorite_stories'
+  favoriteStories: 'ky_v1_favorite_stories',
+  aiSessions: 'ky_v1_ai_sessions'
 } as const;
+
+export interface AiStoredReceipt {
+  id: string;
+  toolId: string;
+  group: 'read' | 'write';
+  ok: boolean;
+  summary: string;
+  blocked?: boolean;
+  undoLabel?: string;
+  undoPayload?: Record<string, unknown>;
+  undone?: boolean;
+}
+
+export interface AiStoredSource {
+  title: string;
+  url?: string;
+  snippet?: string;
+}
+
+export interface AiStoredImageRef {
+  id: string;
+  width: number;
+  height: number;
+  mimeType?: string;
+}
+
+export interface AiStoredMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  at: number;
+  failed?: boolean;
+  truncated?: boolean;
+  followUps?: string[];
+  receipts?: AiStoredReceipt[];
+  sources?: AiStoredSource[];
+  /** 仅存轻量 IndexedDB 引用，绝不落盘 Base64 */
+  imageIds?: AiStoredImageRef[];
+  contextLabel?: string;
+  model?: string;
+}
+
+export interface AiSessionRecord {
+  id: string;
+  title: string;
+  pinned?: boolean;
+  createdAt: number;
+  updatedAt: number;
+  messages: AiStoredMessage[];
+}
 
 export interface FavoriteAiReplyItem {
   id: string;
@@ -303,6 +354,7 @@ export interface BackupPayload {
     wordAiNotes?: Record<string, WordAiNoteItem>;
     favoriteAiReplies?: FavoriteAiReplyItem[];
     favoriteStories?: FavoriteStoryItem[];
+    aiSessions?: AiSessionRecord[];
   };
 }
 
@@ -1138,6 +1190,152 @@ export function saveFavoriteStories(items: FavoriteStoryItem[]): void {
   write(STORAGE_KEYS.favoriteStories, sanitizeFavoriteStories(items));
 }
 
+const AI_SESSION_LIMIT = 50;
+const AI_SESSION_MSG_LIMIT = 80;
+const AI_SESSION_TITLE_MAX = 32;
+
+function sanitizeStoredImageRefs(raw: unknown): AiStoredImageRef[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AiStoredImageRef[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim().slice(0, 120) : '';
+    if (!id || id.startsWith('data:')) continue;
+    const width = Number.isFinite(Number(obj.width)) && Number(obj.width) > 0 ? Math.round(Number(obj.width)) : 0;
+    const height = Number.isFinite(Number(obj.height)) && Number(obj.height) > 0 ? Math.round(Number(obj.height)) : 0;
+    const mimeType = typeof obj.mimeType === 'string' && obj.mimeType.startsWith('image/')
+      ? obj.mimeType.slice(0, 40)
+      : undefined;
+    out.push({ id, width, height, ...(mimeType ? { mimeType } : {}) });
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+
+function sanitizeStoredSources(raw: unknown): AiStoredSource[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AiStoredSource[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const title = typeof obj.title === 'string' ? obj.title.trim().slice(0, 160) : '';
+    const url = typeof obj.url === 'string' && /^https?:\/\//i.test(obj.url.trim()) ? obj.url.trim().slice(0, 500) : '';
+    const snippet = typeof obj.snippet === 'string' ? obj.snippet.trim().slice(0, 300) : '';
+    if (!title && !url) continue;
+    out.push({ title: title || url, ...(url ? { url } : {}), ...(snippet ? { snippet } : {}) });
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+function sanitizeStoredReceipts(raw: unknown): AiStoredReceipt[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AiStoredReceipt[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim().slice(0, 120) : '';
+    const toolId = typeof obj.toolId === 'string' ? obj.toolId.trim().slice(0, 60) : '';
+    const summary = typeof obj.summary === 'string' ? obj.summary.trim().slice(0, 400) : '';
+    if (!id || !toolId) continue;
+    out.push({
+      id,
+      toolId,
+      group: obj.group === 'write' ? 'write' : 'read',
+      ok: obj.ok === true,
+      summary,
+      ...(obj.blocked === true ? { blocked: true } : {}),
+      ...(typeof obj.undoLabel === 'string' && obj.undoLabel.trim() ? { undoLabel: obj.undoLabel.trim().slice(0, 80) } : {}),
+      ...(obj.undoPayload && typeof obj.undoPayload === 'object' && !Array.isArray(obj.undoPayload)
+        ? { undoPayload: obj.undoPayload as Record<string, unknown> }
+        : {}),
+      ...(obj.undone === true ? { undone: true } : {})
+    });
+    if (out.length >= 16) break;
+  }
+  return out;
+}
+
+/** 清洗多会话列表：剥离任何 Base64 图片字段与 pending 临时态，置顶优先后按 updatedAt 倒序截断。 */
+export function sanitizeAiSessions(value: unknown): AiSessionRecord[] {
+  if (!Array.isArray(value)) return [];
+  const clean: AiSessionRecord[] = [];
+  const seenIds = new Set<string>();
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const obj = raw as Partial<AiSessionRecord>;
+    const id = typeof obj.id === 'string' ? obj.id.trim().slice(0, 120) : '';
+    if (!id || seenIds.has(id)) continue;
+    seenIds.add(id);
+    const title = typeof obj.title === 'string' && obj.title.trim()
+      ? obj.title.trim().slice(0, AI_SESSION_TITLE_MAX)
+      : '新话题';
+    const createdAt = sanitizeTimestamp(obj.createdAt);
+    const updatedAt = sanitizeTimestamp(obj.updatedAt) || createdAt;
+    const pinned = obj.pinned === true;
+    const messages: AiStoredMessage[] = [];
+    if (Array.isArray(obj.messages)) {
+      for (const rawMsg of obj.messages) {
+        if (!rawMsg || typeof rawMsg !== 'object' || Array.isArray(rawMsg)) continue;
+        const m = rawMsg as unknown as Record<string, unknown>;
+        const role = m.role === 'user' || m.role === 'assistant' ? m.role : null;
+        if (!role) continue;
+        if (m.pending === true) continue;
+        const msgId = typeof m.id === 'string' && m.id.trim()
+          ? m.id.trim().slice(0, 120)
+          : `m_${sanitizeTimestamp(m.at)}_${messages.length}`;
+        const content = typeof m.content === 'string' ? m.content.slice(0, FAVORITE_AI_CONTENT_MAX) : '';
+        const imageIds = sanitizeStoredImageRefs(m.imageIds);
+        if (!content.trim() && imageIds.length === 0) continue;
+        const followUps = Array.isArray(m.followUps)
+          ? m.followUps.filter((q): q is string => typeof q === 'string' && q.trim().length > 0).slice(0, 4)
+          : [];
+        const receipts = sanitizeStoredReceipts(m.receipts);
+        const sources = sanitizeStoredSources(m.sources);
+        const contextLabel = typeof m.contextLabel === 'string' ? m.contextLabel.trim().slice(0, FAVORITE_META_MAX) : '';
+        const model = typeof m.model === 'string' ? m.model.trim().slice(0, FAVORITE_META_MAX) : '';
+        messages.push({
+          id: msgId,
+          role,
+          content,
+          at: sanitizeTimestamp(m.at),
+          ...(m.failed === true ? { failed: true } : {}),
+          ...(m.truncated === true ? { truncated: true } : {}),
+          ...(imageIds.length ? { imageIds } : {}),
+          ...(followUps.length ? { followUps } : {}),
+          ...(receipts.length ? { receipts } : {}),
+          ...(sources.length ? { sources } : {}),
+          ...(contextLabel ? { contextLabel } : {}),
+          ...(model ? { model } : {})
+        });
+      }
+    }
+    clean.push({
+      id,
+      title,
+      ...(pinned ? { pinned: true } : {}),
+      createdAt,
+      updatedAt,
+      messages: messages.slice(-AI_SESSION_MSG_LIMIT)
+    });
+  }
+  clean.sort((a, b) => {
+    const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+    if (pinDiff !== 0) return pinDiff;
+    return (b.updatedAt - a.updatedAt) || (b.createdAt - a.createdAt);
+  });
+  return clean.slice(0, AI_SESSION_LIMIT);
+}
+
+export function getAiSessions(): AiSessionRecord[] {
+  return sanitizeAiSessions(read<unknown>(STORAGE_KEYS.aiSessions, []));
+}
+
+export function saveAiSessions(sessions: AiSessionRecord[]): void {
+  write(STORAGE_KEYS.aiSessions, sanitizeAiSessions(sessions));
+}
+
 export function getExamArchive(): ReadingPassageRecord[] {
   return sanitizeExamArchive(read<unknown>(STORAGE_KEYS.examArchive, []));
 }
@@ -1600,6 +1798,7 @@ export function initStorage(): void {
   writeIfEmpty(STORAGE_KEYS.wordAiNotes, {});
   writeIfEmpty(STORAGE_KEYS.favoriteAiReplies, []);
   writeIfEmpty(STORAGE_KEYS.favoriteStories, []);
+  writeIfEmpty(STORAGE_KEYS.aiSessions, []);
 }
 
 /**
@@ -1655,7 +1854,8 @@ export function exportBackup(): string {
       knownWords: getKnownWords(),
       wordAiNotes: getWordAiNotes(),
       favoriteAiReplies: getFavoriteAiReplies(),
-      favoriteStories: getFavoriteStories()
+      favoriteStories: getFavoriteStories(),
+      aiSessions: getAiSessions()
     }
   };
   return JSON.stringify(payload, null, 2);
@@ -1842,6 +2042,9 @@ export function importBackup(json: string): { progressCount: number; mistakeCoun
   }
   if (parsed.data.favoriteStories !== undefined) {
     saveFavoriteStories(sanitizeFavoriteStories(parsed.data.favoriteStories));
+  }
+  if (parsed.data.aiSessions !== undefined) {
+    saveAiSessions(sanitizeAiSessions(parsed.data.aiSessions));
   }
   write(STORAGE_KEYS.meta, { schemaVersion: SCHEMA_VERSION, updatedAt: new Date().toISOString() });
   return { progressCount: Object.keys(progress).length, mistakeCount: mistakes.length };

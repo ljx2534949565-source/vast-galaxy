@@ -22,17 +22,58 @@ import { DEFAULT_AI_MAX_TOKENS, normalizeAiMaxTokens } from '@/utils/aiComplexit
 
 export type ChatRole = 'system' | 'user' | 'assistant';
 
+export interface ChatContentPartText {
+  type: 'text';
+  text: string;
+}
+
+export interface ChatContentPartImageUrl {
+  type: 'image_url';
+  image_url: {
+    url: string;
+  };
+}
+
+export type ChatContentPart = ChatContentPartText | ChatContentPartImageUrl;
+
 export interface ChatTurn {
   role: ChatRole;
   content: string;
   /** 毫秒时间戳；界面上只在分组时用 */
   at: number;
+  /** 轻量图片引用（二进制仅存 IndexedDB，绝不写入 localStorage） */
+  imageIds?: Array<{ id: string; width: number; height: number; mimeType?: string }>;
+  /** 仅请求发送瞬间使用（绝不落盘）：已解析的压缩 Base64 Data URL 列表 */
+  imageDataUrls?: string[];
   /** 请求失败时留在气泡上，重试时据此找回上一条用户消息 */
   failed?: boolean;
   /** 这条回答是否因达到输出长度上限而被截断 */
   truncated?: boolean;
   /** 这条回答下方由模型生成的「用户可能追问」，点击即填进输入框 */
   followUps?: string[];
+}
+
+/** 构造单条消息发送给云端的 content：支持识图且有图片时输出标准 OpenAI 多模态数组；否则自动降级纯文本 */
+export function buildTurnContentForApi(
+  turn: Pick<ChatTurn, 'content' | 'imageIds' | 'imageDataUrls'>,
+  visionEnabled: boolean
+): string | ChatContentPart[] {
+  const text = String(turn.content ?? '');
+  const dataUrls = Array.isArray(turn.imageDataUrls)
+    ? turn.imageDataUrls.filter((u) => typeof u === 'string' && u.startsWith('data:image/'))
+    : [];
+  const imgCount = Math.max(dataUrls.length, Array.isArray(turn.imageIds) ? turn.imageIds.length : 0);
+  if (imgCount === 0) return text;
+  if (!visionEnabled || dataUrls.length === 0) {
+    const marker = `[附带 ${imgCount} 张图片]`;
+    return text.trim() ? `${text}\n${marker}` : marker;
+  }
+  const parts: ChatContentPart[] = [];
+  if (text.trim()) parts.push({ type: 'text', text });
+  for (const url of dataUrls) {
+    parts.push({ type: 'image_url', image_url: { url } });
+  }
+  return parts;
 }
 
 export const CHAT_STORAGE_KEY = 'ky_v1_chat';
@@ -97,9 +138,13 @@ export function buildRequestBody(
   systemPrompt?: string,
   stream = false,
   maxTokens = DEFAULT_AI_MAX_TOKENS,
-  reasoning?: { reasoningEffort?: ReasoningEffort; apiBase?: string }
+  reasoning?: { reasoningEffort?: ReasoningEffort; apiBase?: string; supportsVision?: boolean }
 ) {
-  const context = messages.slice(-CHAT_CONTEXT).map((turn) => ({ role: turn.role, content: turn.content }));
+  const visionEnabled = reasoning?.supportsVision === true;
+  const context = messages.slice(-CHAT_CONTEXT).map((turn) => ({
+    role: turn.role,
+    content: buildTurnContentForApi(turn, visionEnabled)
+  }));
   const prompt = systemPrompt ?? readSystemPrompt();
   const body: Record<string, unknown> = {
     model: normalizeModel(model),

@@ -237,7 +237,7 @@ export function buildAgentSystemPrompt(
 
 export interface AgentMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
-  content: string | null;
+  content: string | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }> | null;
   tool_call_id?: string;
   name?: string;
   tool_calls?: unknown[];
@@ -1217,10 +1217,23 @@ export async function runToolFollowUp(
   const fallbackMessages: Array<{ role: 'user' | 'assistant'; content: string }> = [
     ...req.apiMessages
       .filter((m): m is AgentMessage & { role: 'user' | 'assistant' } => m.role === 'user' || m.role === 'assistant')
-      .map((m) => ({
-        role: m.role,
-        content: m.role === 'assistant' ? sanitizeAssistantOutput(String(m.content ?? '')) : String(m.content ?? '')
-      }))
+      .map((m) => {
+        let text = '';
+        if (typeof m.content === 'string') {
+          text = m.content;
+        } else if (Array.isArray(m.content)) {
+          const textParts = m.content
+            .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+            .map((p) => p.text)
+            .join('\n');
+          const imgCount = m.content.filter((p) => p.type === 'image_url').length;
+          text = [textParts, imgCount > 0 ? `[附带 ${imgCount} 张图片]` : ''].filter(Boolean).join('\n');
+        }
+        return {
+          role: m.role,
+          content: m.role === 'assistant' ? sanitizeAssistantOutput(text) : text
+        };
+      })
       .filter((m) => m.content.trim().length > 0),
     {
       role: 'user',

@@ -1367,7 +1367,7 @@ describe('AI 回复收藏与小剧场收藏持久化、备份往返与零泄漏�
     expect(rt.messages).toHaveLength(2);
     expect(rt.orbVisibleToUser).toBe(true);
 
-    rt.unreadChatCount = 2;
+    rt.ensureActiveSession().unreadCount = 2;
     rt.unreadStoryCount = 1;
     expect(rt.hasUnread).toBe(true);
     expect(rt.unreadTotal).toBe(3);
