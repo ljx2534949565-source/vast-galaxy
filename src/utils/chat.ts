@@ -7,12 +7,16 @@
  * 约束没变：只有 provider=cloud、联网开关打开、Key 合法这三条同时成立才会发请求。
  */
 import {
+  applyReasoningEffort,
   canUseCloud,
+  isUnsupportedReasoningParamError,
   isValidApiBase,
   isValidApiKey,
   normalizeApiKey,
   normalizeModel,
-  type AiConfig
+  stripReasoningEffortParams,
+  type AiConfig,
+  type ReasoningEffort
 } from '@/utils/ai';
 import { DEFAULT_AI_MAX_TOKENS, normalizeAiMaxTokens } from '@/utils/aiComplexity';
 
@@ -92,17 +96,24 @@ export function buildRequestBody(
   model: string,
   systemPrompt?: string,
   stream = false,
-  maxTokens = DEFAULT_AI_MAX_TOKENS
+  maxTokens = DEFAULT_AI_MAX_TOKENS,
+  reasoning?: { reasoningEffort?: ReasoningEffort; apiBase?: string }
 ) {
   const context = messages.slice(-CHAT_CONTEXT).map((turn) => ({ role: turn.role, content: turn.content }));
   const prompt = systemPrompt ?? readSystemPrompt();
-  return {
+  const body: Record<string, unknown> = {
     model: normalizeModel(model),
     stream,
     temperature: 0.6,
     max_tokens: normalizeAiMaxTokens(maxTokens),
     messages: [{ role: 'system', content: prompt }, ...context]
   };
+  applyReasoningEffort(body, {
+    reasoningEffort: reasoning?.reasoningEffort,
+    apiBase: reasoning?.apiBase,
+    model
+  });
+  return body;
 }
 
 /** 构造续写提示词：简洁明确让模型从断点无缝续写、不重复前文 */
@@ -260,15 +271,11 @@ export async function requestChat(
   if (!endpoint) {
     return { ok: false, content: '', error: '还没配置好：需要选云端方案、打开联网、填好接口地址和 Key。' };
   }
-  const body = JSON.stringify(buildRequestBody(messages, config.model, systemPrompt, false, maxTokens));
-
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), TOTAL_TIMEOUT_MS) : null;
 
-  try {
+  const sendOnce = async (payloadObj: Record<string, unknown>) => {
     const native = nativeBridge();
-    let status = 0;
-    let text = '';
     if (native) {
       let nativeTimer: ReturnType<typeof setTimeout> | null = null;
       try {
@@ -283,26 +290,45 @@ export async function requestChat(
           native.post({
             url: endpoint.url,
             headers: endpoint.headers,
-            data: JSON.parse(body),
+            data: payloadObj,
             connectTimeout: CONNECT_TIMEOUT_MS,
             readTimeout: READ_TIMEOUT_MS
           }),
           timeoutPromise
         ]);
-        status = Number(response?.status) || 0;
-        text = typeof response?.data === 'string' ? response.data : JSON.stringify(response?.data ?? '');
+        const s = Number(response?.status) || 0;
+        const t = typeof response?.data === 'string' ? response.data : JSON.stringify(response?.data ?? '');
+        return { status: s, text: t };
       } finally {
         if (nativeTimer !== null) clearTimeout(nativeTimer);
       }
-    } else {
-      const response = await fetch(endpoint.url, {
-        method: 'POST',
-        headers: endpoint.headers,
-        body,
-        signal: controller?.signal
-      });
-      status = response.status;
-      text = await response.text();
+    }
+    const response = await fetch(endpoint.url, {
+      method: 'POST',
+      headers: endpoint.headers,
+      body: JSON.stringify(payloadObj),
+      signal: controller?.signal
+    });
+    return { status: response.status, text: await response.text() };
+  };
+
+  try {
+    const payloadObj = buildRequestBody(
+      messages,
+      config.model,
+      systemPrompt,
+      false,
+      maxTokens,
+      { reasoningEffort: config.reasoningEffort, apiBase: config.apiBase }
+    );
+    let { status, text } = await sendOnce(payloadObj);
+
+    if (
+      ('reasoning_effort' in payloadObj || 'thinking' in payloadObj)
+      && isUnsupportedReasoningParamError(status, text)
+    ) {
+      const stripped = stripReasoningEffortParams(payloadObj);
+      ({ status, text } = await sendOnce(stripped));
     }
 
     if (status < 200 || status >= 300) {

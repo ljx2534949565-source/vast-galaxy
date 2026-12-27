@@ -98,17 +98,17 @@ function makeRecord(id: string, createdAt: number, extras: Partial<ReadingPassag
 }
 
 describe('examStudio plugins & helpers', () => {
-  it('registers 5 exam plugins with only reading_part_a available (5×2=10)', () => {
+  it('registers 5 exam plugins with objective types available (reading_part_a / new_type / cloze)', () => {
     expect(EXAM_PLUGINS).toHaveLength(5);
     const available = EXAM_PLUGINS.filter((p) => p.available);
-    expect(available).toHaveLength(1);
-    expect(available[0].id).toBe('reading_part_a');
+    expect(available.map((p) => p.id)).toEqual(['reading_part_a', 'new_type', 'cloze']);
     expect(available[0].questionCount).toBe(5);
     expect(available[0].scorePerQuestion).toBe(2);
     expect(available[0].totalScore).toBe(10);
     for (const plugin of EXAM_PLUGINS) {
       if (!plugin.available) expect(plugin.badge).toBe('敬请期待');
     }
+    expect(EXAM_PLUGINS.filter((p) => !p.available).map((p) => p.id)).toEqual(['translation', 'writing']);
     expect(getExamPlugin('cloze').shortLabel).toBe('完形');
   });
 

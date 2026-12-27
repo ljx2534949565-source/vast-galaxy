@@ -456,3 +456,42 @@ describe('runToolFollowUp (two-round & automatic fallback)', () => {
     expect(out.content).toContain('已读取学情总览');
   });
 });
+
+describe('DeepSeek DSML tool_calls parsing and streaming leak prevention', () => {
+  it('extracts fullwidth and ASCII DSML invoke calls into structured ParsedToolCall list', () => {
+    const raw = [
+      '先帮你执行测试：',
+      '<｜DSML｜calls>',
+      '<｜DSML｜invoke name="favorite_word">',
+      '<｜DSML｜parameter name="word" string="true">ambition</｜DSML｜parameter>',
+      '</｜DSML｜invoke>',
+      '< | | DSML | | invoke name="get_exam_mistakes">',
+      '< | | DSML | | parameter name="limit" string="false">5</ | | DSML | | parameter>',
+      '</ | | DSML | | invoke>',
+      '</｜DSML｜calls>'
+    ].join('\n');
+
+    const parsed = parseToolCallsFromResponse(raw);
+    expect(parsed.toolCalls).toHaveLength(2);
+    expect(parsed.toolCalls[0]).toMatchObject({
+      name: 'favorite_word',
+      source: 'dsml',
+      arguments: { word: 'ambition' }
+    });
+    expect(parsed.toolCalls[1]).toMatchObject({
+      name: 'get_exam_mistakes',
+      source: 'dsml',
+      arguments: { limit: 5 }
+    });
+    expect(parsed.content).toBe('先帮你执行测试：');
+    expect(parsed.content).not.toContain('DSML');
+  });
+
+  it('strips partial unclosed DSML tail during streaming so raw tags never leak', () => {
+    const streamChunk = '正在查询中…\n< | | DSML | | calls>\n< | | DSML | | invoke name="favorite_word">';
+    const cleaned = sanitizeAssistantOutput(streamChunk);
+    expect(cleaned).toBe('正在查询中…');
+    expect(cleaned).not.toContain('DSML');
+    expect(cleaned).not.toContain('invoke');
+  });
+});

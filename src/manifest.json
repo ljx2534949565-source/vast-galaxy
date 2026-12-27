@@ -2,8 +2,8 @@
   "name": "Vast Galaxy",
   "appid": "__UNI__KYMEMORY01",
   "description": "考研词汇记忆应用（本地优先，云端可选）",
-  "versionName": "6.1.4",
-  "versionCode": "60104",
+  "versionName": "6.1.5",
+  "versionCode": "60105",
   "transformPx": false,
   "uniStatistics": { "enable": false },
   "app-plus": {

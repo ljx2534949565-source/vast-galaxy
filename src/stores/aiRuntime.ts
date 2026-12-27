@@ -7,6 +7,10 @@ import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
 import {
+  isUnsupportedReasoningParamError,
+  stripReasoningEffortParams
+} from '@/utils/ai';
+import {
   buildAgentRequestBody,
   buildAgentSystemPrompt,
   executeAiToolCall,
@@ -877,6 +881,23 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       let succeeded = false;
       let shouldGenerateFollowUps = false;
 
+    const sendJsonWithReasoningFallback = async (
+      url: string,
+      headers: Record<string, string>,
+      body: Record<string, unknown>,
+      timeoutMs: number
+    ) => {
+      const res = await postCloudJson(url, headers, body, timeoutMs);
+      if (
+        !res.ok
+        && ('reasoning_effort' in body || 'thinking' in body)
+        && isUnsupportedReasoningParamError(res.status ?? 0, res.error ?? '')
+      ) {
+        return postCloudJson(url, headers, stripReasoningEffortParams(body), timeoutMs);
+      }
+      return res;
+    };
+
       try {
         // ── 分支 A：云端 + 零工具极简（严格不发 tools 与工具说明） ──
         if (engine === 'cloud' && cloudOk && activeTools.length === 0) {
@@ -919,7 +940,7 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
           return succeeded;
         }
 
-        // ── 分支 B：云端 + 已启用工具（稳健两轮 + 自动降级双保险） ──
+        // ── 分支 B：云端 + 已启用工具（稳健多轮最多 4 轮 + DSML 兼容 + 自动降级双保险） ──
         if (engine === 'cloud' && cloudOk) {
           const endpoint = resolveEndpoint(lab.ai);
           if (!endpoint) {
@@ -936,11 +957,18 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
             contextText,
             stream: false,
             protocol: 'openai',
-            webSearchReady
+            webSearchReady,
+            reasoningEffort: lab.ai.reasoningEffort,
+            apiBase: lab.ai.apiBase
           });
           reqBody.max_tokens = maxTokens;
 
-          const firstRes = await postCloudJson(endpoint.url, endpoint.headers, reqBody, jsonTimeoutMs);
+          const firstRes = await sendJsonWithReasoningFallback(
+            endpoint.url,
+            endpoint.headers,
+            reqBody,
+            jsonTimeoutMs
+          );
           if (currentRun !== chatRunSeq) return false;
           if (!firstRes.ok) {
             targetMsg.failed = true;
@@ -964,53 +992,154 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
             return succeeded;
           }
 
-          // 逐个执行工具并立刻更新回执气泡（绝不覆盖正文为「已读取学情总览。」）
-          this.chatPhase = 'tool';
-          this.chatStatusText = '正在执行工具…';
+          // 多轮工具执行（最多 4 轮，支持一次请求连续测试读写全部 9 个工具）
+          const MAX_TOOL_ROUNDS = 4;
           const runtime = buildToolRuntime(mergeSources);
-          const rawReceipts = [];
           const uiReceipts: AiChatReceiptItem[] = [];
-          for (const call of parsed.toolCalls.slice(0, 6)) {
-            const rc = await executeAiToolCall(
-              { name: call.name, arguments: call.arguments },
-              settings.aiFeatures,
-              runtime
-            );
-            rawReceipts.push(rc);
-            uiReceipts.push({
-              id: makeId('rc'),
-              toolId: rc.toolId,
-              group: rc.group,
-              ok: rc.ok,
-              summary: rc.summary,
-              ...(rc.blocked ? { blocked: true } : {}),
-              ...(rc.undoLabel ? { undoLabel: rc.undoLabel } : {}),
-              ...(rc.undoPayload ? { undoPayload: rc.undoPayload } : {}),
-              undone: false
-            });
-            if (currentRun !== chatRunSeq) return false;
-            targetMsg.receipts = [...uiReceipts];
+          const allReceipts: Array<Awaited<ReturnType<typeof executeAiToolCall>>> = [];
+          let latestParsed = parsed;
+          let conversationMessages: AgentMessage[] = [...apiMessages];
+          let finishedInLoop = false;
+          let finalLoopText = '';
+          let finalLoopTruncated = false;
+
+          for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
+            const roundCalls = latestParsed.toolCalls.slice(0, 10);
+            if (!roundCalls.length) break;
+
+            this.chatPhase = 'tool';
+            this.chatStatusText = round > 0 ? `正在执行第 ${round + 1} 轮工具…` : '正在执行工具…';
+            const roundReceipts: Array<Awaited<ReturnType<typeof executeAiToolCall>>> = [];
+            for (const call of roundCalls) {
+              const rc = await executeAiToolCall(
+                { name: call.name, arguments: call.arguments },
+                settings.aiFeatures,
+                runtime
+              );
+              roundReceipts.push(rc);
+              allReceipts.push(rc);
+              uiReceipts.push({
+                id: makeId('rc'),
+                toolId: rc.toolId,
+                group: rc.group,
+                ok: rc.ok,
+                summary: rc.summary,
+                ...(rc.blocked ? { blocked: true } : {}),
+                ...(rc.undoLabel ? { undoLabel: rc.undoLabel } : {}),
+                ...(rc.undoPayload ? { undoPayload: rc.undoPayload } : {}),
+                undone: false
+              });
+              if (currentRun !== chatRunSeq) return false;
+              targetMsg.receipts = [...uiReceipts];
+            }
+
+            if (round < MAX_TOOL_ROUNDS - 1) {
+              this.chatPhase = 'thinking';
+              this.chatStatusText = '正在整理分析…';
+              const openaiCalls = roundCalls.map((c, idx) => ({
+                id: c.id || `call_${round}_${idx}`,
+                type: 'function',
+                function: {
+                  name: c.name,
+                  arguments: typeof c.rawArguments === 'string' && c.rawArguments.trim()
+                    ? c.rawArguments
+                    : JSON.stringify(c.arguments || {})
+                }
+              }));
+              const toolReplyMessages: AgentMessage[] = roundCalls.map((call, idx) => {
+                const rc = roundReceipts[idx];
+                return {
+                  role: 'tool',
+                  tool_call_id: call.id || `call_${round}_${idx}`,
+                  name: call.name,
+                  content: JSON.stringify({
+                    ok: rc?.ok ?? false,
+                    summary: rc?.summary ?? '',
+                    ...(rc?.data !== undefined ? { data: rc.data } : {}),
+                    ...(rc?.error ? { error: rc.error } : {})
+                  })
+                };
+              });
+              const nextMessages: AgentMessage[] = [
+                ...conversationMessages,
+                {
+                  role: 'assistant',
+                  content: sanitizeAssistantOutput(latestParsed.content || '') || null,
+                  tool_calls: openaiCalls
+                },
+                ...toolReplyMessages
+              ];
+              const nextBody = buildAgentRequestBody({
+                messages: nextMessages,
+                model: lab.ai.model,
+                features: settings.aiFeatures,
+                systemPrompt: basePrompt,
+                contextText,
+                stream: false,
+                protocol: 'openai',
+                webSearchReady,
+                reasoningEffort: lab.ai.reasoningEffort,
+                apiBase: lab.ai.apiBase
+              });
+              nextBody.max_tokens = maxTokens;
+
+              const nextRes = await sendJsonWithReasoningFallback(
+                endpoint.url,
+                endpoint.headers,
+                nextBody,
+                followUpTimeoutMs
+              );
+              if (currentRun !== chatRunSeq) return false;
+              if (!nextRes.ok) {
+                break;
+              }
+              const nextTruncated = isFinishReasonLength(nextRes.payload);
+              const nextParsed = parseToolCallsFromResponse(nextRes.payload);
+              if (nextParsed.toolCalls.length > 0) {
+                conversationMessages = nextMessages;
+                latestParsed = nextParsed;
+                continue;
+              }
+              const cleanFinal = sanitizeAssistantOutput(nextParsed.content || '');
+              if (cleanFinal) {
+                finalLoopText = cleanFinal;
+                finalLoopTruncated = nextTruncated;
+                finishedInLoop = true;
+              }
+              break;
+            }
           }
 
+          if (finishedInLoop) {
+            targetMsg.content = finalLoopText;
+            targetMsg.truncated = finalLoopTruncated;
+            lab.markAiOk();
+            succeeded = true;
+            shouldGenerateFollowUps = !targetMsg.truncated;
+            return succeeded;
+          }
+
+          // 若达到轮数上限或标准 tool role 失败/空正文，走稳健汇总降级（不带 tools）
           this.chatPhase = 'thinking';
           this.chatStatusText = '正在整理分析…';
-
           const outcome = await runToolFollowUp(
             {
-              apiMessages,
-              assistantContent: sanitizeAssistantOutput(parsed.content || ''),
-              toolCalls: parsed.toolCalls,
-              receipts: rawReceipts,
+              apiMessages: conversationMessages,
+              assistantContent: sanitizeAssistantOutput(latestParsed.content || ''),
+              toolCalls: latestParsed.toolCalls,
+              receipts: allReceipts,
               model: lab.ai.model,
               features: settings.aiFeatures,
               systemPrompt: basePrompt,
               contextText,
-              maxTokens
+              maxTokens,
+              reasoningEffort: lab.ai.reasoningEffort,
+              apiBase: lab.ai.apiBase
             },
             {
               isCancelled: () => currentRun !== chatRunSeq,
               postStandardFollowUp: (body) =>
-                postCloudJson(endpoint.url, endpoint.headers, body, followUpTimeoutMs),
+                sendJsonWithReasoningFallback(endpoint.url, endpoint.headers, body, followUpTimeoutMs),
               streamFallback: async (messages, fallbackSys) => {
                 const res = await streamChat(
                   lab.ai,

@@ -32,23 +32,23 @@ export const EXAM_PLUGINS: readonly ExamTypePlugin[] = [
     id: 'new_type',
     label: '阅读新题型 Part B',
     shortLabel: '新题型',
-    badge: '敬请期待',
-    description: '多项对应与小标题匹配训练模块。',
+    badge: '已开放',
+    description: '多项对应与小标题匹配训练（5 题匹配 A–G 7 选项池，每题 2 分）。',
     scorePerQuestion: 2,
     questionCount: 5,
     totalScore: 10,
-    available: false
+    available: true
   },
   {
     id: 'cloze',
     label: '英语知识运用（完形）',
     shortLabel: '完形',
-    badge: '敬请期待',
-    description: '20 空语篇衔接与词汇辨析专项训练。',
+    badge: '已开放',
+    description: '语篇衔接与词汇辨析专项（默认 10 空速刷 / 可选 20 空全真，满分 10 分）。',
     scorePerQuestion: 0.5,
     questionCount: 20,
     totalScore: 10,
-    available: false
+    available: true
   },
   {
     id: 'translation',
@@ -85,6 +85,8 @@ export interface ExamCustomConfig {
   protagonist: string;
   plot: string;
   embedMistakes: boolean;
+  clozeBlankCount?: 10 | 20;
+  newTypeSubtype?: 'headings' | 'matching';
 }
 
 export interface ExamPreset {
@@ -107,17 +109,33 @@ export interface WordFavoriteItem {
   note?: string;
 }
 
-export type ReadingQuestionType = 'detail' | 'vocab' | 'inference' | 'attitude' | 'main_idea';
+export type ReadingQuestionType =
+  | 'detail'
+  | 'vocab'
+  | 'inference'
+  | 'attitude'
+  | 'main_idea'
+  | 'cloze_vocab'
+  | 'cloze_logic'
+  | 'cloze_collocation'
+  | 'new_headings'
+  | 'new_matching';
+
+export interface OptionBankItem {
+  key: string;
+  text: string;
+  translation?: string;
+}
 
 export interface ReadingQuestion {
   id: string;
   index: number;
   type: ReadingQuestionType;
   stem: string;
-  options: [string, string, string, string];
+  options: string[];
   questionTranslation?: string;
-  optionTranslations?: [string, string, string, string];
-  answer: 0 | 1 | 2 | 3;
+  optionTranslations?: string[];
+  answer: number;
   evidenceParagraph: number;
   evidenceSentence: string;
   explanation: string;
@@ -135,6 +153,9 @@ export interface ReadingPassageRecord {
   translations: string[];
   questions: ReadingQuestion[];
   embeddedWords: string[];
+  newTypeSubtype?: 'headings' | 'matching';
+  optionBank?: OptionBankItem[];
+  blankCount?: number;
   customConfig?: ExamCustomConfig;
   userAnswers: Array<number | null>;
   submitted: boolean;
@@ -585,41 +606,62 @@ function isProtectedPassage(record: ReadingPassageRecord): boolean {
 
 function cleanOptionLabelPrefix(value: string): string {
   return value
-    .replace(/^\s*(?:[\(\[（【]\s*[A-Da-d]\s*[\)\]）】]|[A-Da-d]\s*[\.、\)）:：\-])\s*/, '')
+    .replace(/^\s*(?:[\(\[（【]\s*[A-Ga-g]\s*[\)\]）】]|[A-Ga-g]\s*[\.、\)）:：\-])\s*/, '')
     .trim();
+}
+
+const VALID_QUESTION_TYPES = new Set<ReadingQuestionType>([
+  'detail',
+  'vocab',
+  'inference',
+  'attitude',
+  'main_idea',
+  'cloze_vocab',
+  'cloze_logic',
+  'cloze_collocation',
+  'new_headings',
+  'new_matching'
+]);
+
+function sanitizeOptionBank(raw: unknown): OptionBankItem[] | undefined {
+  if (!Array.isArray(raw) || raw.length < 4 || raw.length > 7) return undefined;
+  const out: OptionBankItem[] = [];
+  raw.forEach((entry, idx) => {
+    if (!entry || typeof entry !== 'object') return;
+    const obj = entry as Record<string, unknown>;
+    const key = cleanText(obj.key, 4).toUpperCase() || String.fromCharCode(65 + idx);
+    const text = cleanText(obj.text, 320);
+    if (!text) return;
+    const translation = cleanText(obj.translation, 320);
+    out.push({ key, text, ...(translation ? { translation } : {}) });
+  });
+  return out.length >= 4 ? out : undefined;
 }
 
 function sanitizeQuestion(raw: unknown, fallbackIndex: number, maxParagraph: number): ReadingQuestion | null {
   if (!raw || typeof raw !== 'object') return null;
   const q = raw as Record<string, unknown>;
   const stem = cleanText(q.stem, 400);
-  if (!stem || !Array.isArray(q.options) || q.options.length !== 4) return null;
-  const options = q.options.map((opt) => cleanText(opt, 260)) as [string, string, string, string];
+  if (!stem || !Array.isArray(q.options) || q.options.length < 4 || q.options.length > 7) return null;
+  const options = q.options.map((opt) => cleanText(opt, 320));
   if (options.some((opt) => !opt)) return null;
   const answerNum = Number(q.answer);
-  if (!Number.isInteger(answerNum) || answerNum < 0 || answerNum > 3) return null;
-  const typeRaw = q.type;
-  const type: ReadingQuestionType =
-    typeRaw === 'detail'
-    || typeRaw === 'vocab'
-    || typeRaw === 'inference'
-    || typeRaw === 'attitude'
-    || typeRaw === 'main_idea'
-      ? typeRaw
-      : 'detail';
+  if (!Number.isInteger(answerNum) || answerNum < 0 || answerNum >= options.length) return null;
+  const typeRaw = q.type as ReadingQuestionType;
+  const type: ReadingQuestionType = VALID_QUESTION_TYPES.has(typeRaw) ? typeRaw : 'detail';
   const rawPara = Number(q.evidenceParagraph);
   const clampedPara = Number.isFinite(rawPara)
     ? Math.max(0, Math.min(maxParagraph, Math.floor(rawPara)))
     : 0;
 
   const questionTranslation = cleanText(q.questionTranslation, 400);
-  let optionTranslations: [string, string, string, string] | undefined;
-  if (Array.isArray(q.optionTranslations) && q.optionTranslations.length === 4) {
+  let optionTranslations: string[] | undefined;
+  if (Array.isArray(q.optionTranslations) && q.optionTranslations.length === options.length) {
     const cleanedTrans = q.optionTranslations.map((item) =>
-      cleanOptionLabelPrefix(cleanText(item, 260))
+      cleanOptionLabelPrefix(cleanText(item, 320))
     );
     if (cleanedTrans.every(Boolean)) {
-      optionTranslations = cleanedTrans as [string, string, string, string];
+      optionTranslations = cleanedTrans;
     }
   }
 
@@ -631,7 +673,7 @@ function sanitizeQuestion(raw: unknown, fallbackIndex: number, maxParagraph: num
     options,
     ...(questionTranslation ? { questionTranslation } : {}),
     ...(optionTranslations ? { optionTranslations } : {}),
-    answer: answerNum as 0 | 1 | 2 | 3,
+    answer: answerNum,
     evidenceParagraph: clampedPara,
     evidenceSentence: cleanText(q.evidenceSentence, 400),
     explanation: cleanText(q.explanation, 600)
@@ -686,12 +728,20 @@ function sanitizePassageRecord(raw: unknown): ReadingPassageRecord | null {
     return out;
   };
 
-  const userAnswers = questions.map((_, idx) => {
+  const userAnswers = questions.map((q, idx) => {
     const val = Array.isArray(item.userAnswers) ? item.userAnswers[idx] : null;
     if (val === null || val === undefined) return null;
     const n = Number(val);
-    return Number.isInteger(n) && n >= 0 && n <= 3 ? n : null;
+    return Number.isInteger(n) && n >= 0 && n < q.options.length ? n : null;
   });
+
+  const optionBank = sanitizeOptionBank(item.optionBank);
+  const newTypeSubtype = item.newTypeSubtype === 'headings' || item.newTypeSubtype === 'matching'
+    ? item.newTypeSubtype
+    : undefined;
+  const blankCount = Number.isFinite(Number(item.blankCount)) && Number(item.blankCount) > 0
+    ? Math.round(Number(item.blankCount))
+    : undefined;
 
   const computedWordCount = paragraphs
     .join(' ')
@@ -714,6 +764,9 @@ function sanitizePassageRecord(raw: unknown): ReadingPassageRecord | null {
     embeddedWords: Array.isArray(item.embeddedWords)
       ? item.embeddedWords.map((w) => cleanText(w, 40)).filter(Boolean)
       : [],
+    ...(newTypeSubtype ? { newTypeSubtype } : {}),
+    ...(optionBank ? { optionBank } : {}),
+    ...(blankCount ? { blankCount } : {}),
     ...(item.customConfig ? { customConfig: normalizeExamCustomConfig(item.customConfig) } : {}),
     userAnswers,
     submitted: item.submitted === true,

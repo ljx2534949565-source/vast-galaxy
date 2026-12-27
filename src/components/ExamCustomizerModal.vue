@@ -16,9 +16,9 @@
             <view class="ecm-head-icon">
               <AppIcon name="sparkles" :size="16" />
             </view>
-            <text class="ecm-title">自定义阅读命题</text>
+            <text class="ecm-title">{{ modalTitle }}</text>
           </view>
-          <text class="ecm-subtitle">趣味为壳，英语二学术评述为骨 · 350–420 词 · 5 题</text>
+          <text class="ecm-subtitle">{{ modalSubtitle }}</text>
         </view>
         <button class="ecm-close-btn" aria-label="关闭自定义出题面板" @click="close">
           <AppIcon name="close" :size="18" />
@@ -88,6 +88,38 @@
             </view>
           </view>
           <text v-else class="ecm-preset-empty">暂无保存的预设，配好一套题材后点「存为预设」可随时复用。</text>
+        </view>
+
+        <!-- 完形空数 / 新题型子类型专属切换 -->
+        <view v-if="activeExamType === 'cloze'" class="ecm-section">
+          <text class="ecm-label">完形空数</text>
+          <view class="ecm-pills">
+            <button
+              class="ecm-pill"
+              :class="{ on: (form.clozeBlankCount ?? 10) === 10 }"
+              @click="form.clozeBlankCount = 10"
+            >10 空速刷（每空 1 分）</button>
+            <button
+              class="ecm-pill"
+              :class="{ on: form.clozeBlankCount === 20 }"
+              @click="form.clozeBlankCount = 20"
+            >20 空全真（每空 0.5 分）</button>
+          </view>
+        </view>
+        <view v-else-if="activeExamType === 'new_type'" class="ecm-section">
+          <text class="ecm-label">新题型子类型</text>
+          <view class="ecm-pills">
+            <button
+              class="ecm-pill"
+              :class="{ on: (form.newTypeSubtype ?? 'headings') === 'headings' }"
+              @click="form.newTypeSubtype = 'headings'"
+            >小标题对应（段落配标题）</button>
+            <button
+              class="ecm-pill"
+              :class="{ on: form.newTypeSubtype === 'matching' }"
+              @click="form.newTypeSubtype = 'matching'"
+            >多项对应（人物配观点）</button>
+          </view>
         </view>
 
         <!-- 风格 & 题材 -->
@@ -294,7 +326,7 @@
         </button>
         <button class="ecm-btn is-primary" :disabled="generating" @click="onSubmitGenerate">
           <AppIcon name="sparkles" :size="16" />
-          <text class="ecm-btn-text">{{ generating ? '正在命题…' : '开始生成英语二阅读' }}</text>
+          <text class="ecm-btn-text">{{ generating ? '后台命题中…' : submitBtnText }}</text>
         </button>
       </view>
     </view>
@@ -316,6 +348,7 @@ import {
   TOPIC_OPTIONS,
   type ExamCustomConfig,
   type ExamPreset,
+  type ExamTypeId,
   type LoreCard
 } from '@/utils/examStudio';
 import { canUseWebSearch } from '@/utils/webSearch';
@@ -327,7 +360,25 @@ const props = defineProps<{
   visible: boolean;
   initialConfig?: ExamCustomConfig;
   generating?: boolean;
+  examType?: ExamTypeId;
 }>();
+
+const activeExamType = computed<ExamTypeId>(() => props.examType || 'reading_part_a');
+const modalTitle = computed(() => {
+  if (activeExamType.value === 'cloze') return '自定义完形命题';
+  if (activeExamType.value === 'new_type') return '自定义新题型命题';
+  return '自定义阅读命题';
+});
+const modalSubtitle = computed(() => {
+  if (activeExamType.value === 'cloze') return '英语知识运用 · 默认 10 空速刷 / 可选 20 空全真 · 10 分';
+  if (activeExamType.value === 'new_type') return 'Part B 7选5 匹配 · 小标题对应 / 多项对应 · 10 分';
+  return '趣味为壳，英语二学术评述为骨 · 350–420 词 · 5 题';
+});
+const submitBtnText = computed(() => {
+  if (activeExamType.value === 'cloze') return '后台生成完形填空';
+  if (activeExamType.value === 'new_type') return '后台生成阅读新题型';
+  return '开始生成英语二阅读';
+});
 
 const emit = defineEmits<{
   (e: 'close'): void;

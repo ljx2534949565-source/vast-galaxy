@@ -218,24 +218,12 @@
                 </view>
 
                 <view v-else class="aao-rich-body">
-                  <template v-for="(block, bIdx) in parseMessageBlocks(msg.content)" :key="bIdx">
-                    <view v-if="block.kind === 'code'" class="aao-code-block">
-                      <text class="aao-code-text">{{ block.text }}</text>
-                    </view>
-                    <view v-else-if="block.kind === 'empty'" class="aao-line-gap" />
-                    <view v-else class="aao-line">
-                      <template v-for="(seg, sIdx) in block.segments" :key="sIdx">
-                        <text v-if="seg.kind === 'bold'" class="aao-seg-bold">{{ seg.text }}</text>
-                        <text v-else-if="seg.kind === 'code'" class="aao-seg-code">{{ seg.text }}</text>
-                        <text v-else class="aao-seg-text">{{ seg.text }}</text>
-                      </template>
-                      <text
-                        v-if="msg.pending && bIdx === parseMessageBlocks(msg.content).length - 1"
-                        class="aao-cursor"
-                        aria-hidden="true"
-                      >▍</text>
-                    </view>
-                  </template>
+                  <SafeMarkdownView :content="msg.content" />
+                  <text
+                    v-if="msg.pending"
+                    class="aao-cursor"
+                    aria-hidden="true"
+                  >▍</text>
                 </view>
               </view>
 
@@ -344,7 +332,7 @@
             </view>
           </view>
 
-          <!-- 输入区上方轻量联网搜索开关 + 运行态提示 -->
+          <!-- 输入区上方轻量联网搜索 + 思考强度快捷开关 + 运行态提示 -->
           <view class="aao-compose-meta">
             <button
               class="aao-web-pill"
@@ -355,6 +343,16 @@
               <text class="aao-web-dot" aria-hidden="true" />
               <text>🌐 联网搜索</text>
               <text class="aao-web-state">{{ webSearchActive ? '开' : (webSearchConfigured ? '关' : '未配') }}</text>
+            </button>
+            <button
+              v-if="lab.ai.provider === 'cloud'"
+              class="aao-web-pill"
+              :class="{ 'is-on': currentEffort !== 'auto' }"
+              :aria-label="`切换思考强度，当前${currentEffortLabel}`"
+              @click="cycleReasoningEffort"
+            >
+              <text>🧠 思考</text>
+              <text class="aao-web-state">{{ currentEffortLabel }}</text>
             </button>
             <button
               v-if="generating"
@@ -587,7 +585,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
+import SafeMarkdownView from '@/components/SafeMarkdownView.vue';
 import StoryTheaterModal from '@/components/StoryTheaterModal.vue';
+import { REASONING_EFFORT_OPTIONS, normalizeReasoningEffort } from '@/utils/ai';
 import { useTTS } from '@/composables/useTTS';
 import { getRareMeaning } from '@/data/rareMeanings';
 import { useAiContextStore } from '@/stores/aiContext';
@@ -729,6 +729,18 @@ const webSearchConfigured = computed(() => {
   return true;
 });
 const webSearchActive = computed(() => settings.webSearchEnabled && webSearchConfigured.value);
+
+const currentEffort = computed(() => normalizeReasoningEffort(lab.ai.reasoningEffort));
+const currentEffortLabel = computed(
+  () => REASONING_EFFORT_OPTIONS.find((item) => item.value === currentEffort.value)?.shortLabel || '自动'
+);
+
+function cycleReasoningEffort() {
+  const idx = REASONING_EFFORT_OPTIONS.findIndex((item) => item.value === currentEffort.value);
+  const next = REASONING_EFFORT_OPTIONS[(idx + 1) % REASONING_EFFORT_OPTIONS.length];
+  lab.setReasoningEffort(next.value);
+  uni.showToast({ title: `思考强度：${next.label}`, icon: 'none', duration: 1100 });
+}
 
 function toggleWebSearch() {
   if (!lab.ai.network) {
@@ -1506,11 +1518,43 @@ function unmountDrawerAnim() {
   }, 210);
 }
 
-function scrollToBottom() {
+function resolveMsgListEl(): HTMLElement | null {
+  const raw = msgListEl.value as unknown as { $el?: unknown } | null;
+  if (raw instanceof HTMLElement) return raw;
+  if (raw?.$el instanceof HTMLElement) return raw.$el;
+  if (typeof document !== 'undefined') {
+    return document.querySelector('.aao-msg-list') as HTMLElement | null;
+  }
+  return null;
+}
+
+function applyScrollToBottom() {
+  const el = resolveMsgListEl();
+  if (el) el.scrollTop = el.scrollHeight;
+}
+
+let scrollBottomTimers: Array<ReturnType<typeof setTimeout>> = [];
+function clearScrollBottomTimers() {
+  while (scrollBottomTimers.length) {
+    const t = scrollBottomTimers.pop();
+    if (t !== undefined) clearTimeout(t);
+  }
+}
+
+function scrollToBottom(force = false) {
+  if (!force && (!aiRuntime.orbOpen || aiRuntime.orbMode !== 'chat')) return;
+  clearScrollBottomTimers();
   nextTick(() => {
-    const raw = msgListEl.value as unknown as { $el?: unknown } | null;
-    const el = raw instanceof HTMLElement ? raw : (raw?.$el instanceof HTMLElement ? raw.$el : null);
-    if (el) el.scrollTop = el.scrollHeight;
+    applyScrollToBottom();
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => {
+        applyScrollToBottom();
+        window.requestAnimationFrame(() => applyScrollToBottom());
+      });
+    }
+    // 兼容抽屉高度/表格/数学公式在开窗动画完成后才定高
+    scrollBottomTimers.push(setTimeout(() => applyScrollToBottom(), 90));
+    scrollBottomTimers.push(setTimeout(() => applyScrollToBottom(), 240));
   });
 }
 
@@ -1636,14 +1680,27 @@ watch(
         if (aiRuntime.storyWordPool.length === 0) aiRuntime.refreshStoryWords();
       }
       mountDrawerAnim();
+      if (aiRuntime.orbMode === 'chat') {
+        scrollToBottom(true);
+      }
       if (aiRuntime.pendingDraft) {
         triggerPendingDraft();
       }
     } else {
+      clearScrollBottomTimers();
       unmountDrawerAnim();
     }
   },
   { immediate: true }
+);
+
+watch(
+  () => aiRuntime.orbMode,
+  (mode) => {
+    if (aiRuntime.orbOpen && mode === 'chat') {
+      scrollToBottom(true);
+    }
+  }
 );
 
 /* ── 实时自动滚底 ── */

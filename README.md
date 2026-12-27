@@ -2,7 +2,7 @@
 
 一款尊重隐私、支持本地AI的考研单词记忆App
 
-![版本](https://img.shields.io/badge/version-6.1.4-blue)
+![版本](https://img.shields.io/badge/version-6.1.5-blue)
 ![许可证](https://img.shields.io/badge/License-MIT-yellow.svg)
 ![构建状态](https://github.com/ljx2534949565-source/vast-galaxy/actions/workflows/build-apk.yml/badge.svg)
 ![平台](https://img.shields.io/badge/Platform-Android-green)
@@ -10,7 +10,7 @@
 一个面向考研的单词记忆 App。单词、学习进度、错题、壁纸、歌单默认只存在手机本机；AI 助记和音乐播放是可选功能。
 
 - 技术栈：Vue 3 + uni-app（H5）+ Capacitor（安卓壳）
-- 版本：6.1.4（versionCode 60104）
+- 版本：6.1.5（versionCode 60105）
 - 词库：2192 考研核心高频词（10 Unit / 40 Lesson，支持 v1→v2 旧进度与错题无损迁移）
 - 包名：`com.kaoyan.memory`
 - 最低系统：Android 9（API 28）
@@ -75,6 +75,12 @@ android/            Capacitor 安卓壳
 
 ## 📝 更新日志
 
+- v6.1.5：
+  - **修复滑屏显存瓦片撕裂**：移除首页 20+ 张 `.glass-card::before` 伪元素额外合成层与全屏遮罩层，转场期间仅保留纯色变量微补偿，杜绝显存压力导致的画面撕裂。
+  - **新增 AI 思考强度切换（5 档）**：支持 `自动 / 关闭 / 轻度 / 标准 / 深度`（DeepSeek 自动映射 `thinking`，其他端点传 `reasoning_effort`，不支持参数时 400 自动回退）；配置弹窗与对话工具栏均可一键切换。
+  - **修复 DeepSeek `<｜DSML｜...>` 工具调用泄漏**：自动解析并真正执行全角/半角/空格变体 DSML 调用，流式阶段剥离未闭合尾巴，工具执行轮数提升至 4 轮。
+  - **悬浮球自动滚底 + 零 `v-html` 富 Markdown/公式渲染**：打开 AI 悬浮球自动定位至最新消息；全屏与悬浮球统一支持标题、带 `<br>` 表格、列表、引用、代码块及行内/块级 LaTeX 数学公式。
+  - **补齐英语二完形与新题型 Part B + 后台独立命题**：开放 `cloze`（10 空速刷 / 20 空全真）与 `new_type`（小标题 / 多项对应，7 选 5）；AI 出题迁入 Pinia 后台续跑，退出页面绝不中断。
 - v6.1.4：
   - **恢复原版橡皮筋拉伸手感**：还原经典的开方阻尼拉伸（`88px` 上限）、1:1 往回推复原、过冲弹性回弹与快速滑动惯性撞边回弹，同时补全 v6.1.x 全浮层/弹窗/横向滚动条与内部可滚容器豁免。
   - **横滑切页纯 GPU 玻璃渐变落地**：将首页面板 `.glass-card` 的静态毛玻璃迁至 `::before` 伪元素，落地时以 420ms 纯 GPU `opacity` 渐入，消除控件从透明到半透明的 1 帧硬切换（零 `backdrop-filter` 补间动画）。

@@ -256,24 +256,7 @@
               <view class="dot" /><view class="dot" /><view class="dot" />
             </view>
             <view v-else-if="turn.role === 'assistant'" class="bubble-text md-safe">
-              <template v-for="(block, bIdx) in parseSafeBlocks(turn.content)" :key="bIdx">
-                <view v-if="block.kind === 'code'" class="md-safe-pre" data-horizontal-scroll>
-                  <text class="md-safe-code-block">{{ block.text }}</text>
-                </view>
-                <view v-else-if="block.kind === 'hr'" class="md-safe-hr" />
-                <view v-else-if="block.kind === 'empty'" class="md-safe-gap" />
-                <view
-                  v-else
-                  class="md-safe-line"
-                  :class="`is-${block.kind}`"
-                >
-                  <template v-for="(seg, sIdx) in block.segments" :key="sIdx">
-                    <text v-if="seg.kind === 'bold'" class="md-safe-bold">{{ seg.text }}</text>
-                    <text v-else-if="seg.kind === 'code'" class="md-safe-inline-code">{{ seg.text }}</text>
-                    <text v-else>{{ seg.text }}</text>
-                  </template>
-                </view>
-              </template>
+              <SafeMarkdownView :content="turn.content" />
             </view>
             <text v-else class="bubble-text">{{ turn.content }}</text>
             <view v-if="turn.failed" class="bubble-actions">
@@ -415,6 +398,16 @@
           <text>🌐 联网搜索</text>
           <text class="web-pill-state">{{ webSearchActive ? '开' : (webSearchConfigured ? '关' : '未配') }}</text>
         </button>
+        <button
+          v-if="lab.ai.provider === 'cloud'"
+          class="web-search-pill"
+          :class="{ 'is-on': currentEffort !== 'auto' }"
+          :aria-label="`切换思考强度，当前${currentEffortLabel}`"
+          @click="cycleReasoningEffort"
+        >
+          <text>🧠 思考</text>
+          <text class="web-pill-state">{{ currentEffortLabel }}</text>
+        </button>
         <text v-if="!waiting" class="composer-tool-badge" :class="{ 'is-lite': activeToolCount === 0 }">
           {{ activeToolCount === 0 ? '零工具极简' : `工具箱 ${activeToolCount}/${AI_ALL_TOOL_IDS.length}` }}
         </text>
@@ -500,13 +493,14 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import AiSetupDialog from '@/components/AiSetupDialog.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
+import SafeMarkdownView from '@/components/SafeMarkdownView.vue';
 import { useAiRuntimeStore, type AiChatReceiptItem, type AiRuntimeMessage, type AiRuntimeSource } from '@/stores/aiRuntime';
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
 import { getWordById } from '@/utils/wordLookup';
 import { useTTS } from '@/composables/useTTS';
-import { isValidApiKey, maskApiKey } from '@/utils/ai';
+import { REASONING_EFFORT_OPTIONS, isValidApiKey, maskApiKey, normalizeReasoningEffort } from '@/utils/ai';
 import { formatToolReceiptDisplay } from '@/utils/aiAgentTools';
 import { AI_ALL_TOOL_IDS, getActiveAiToolIds } from '@/utils/aiComplexity';
 import { resolveWebSearchEndpoint } from '@/utils/webSearch';
@@ -540,6 +534,18 @@ const webSearchConfigured = computed(() => {
   return true;
 });
 const webSearchActive = computed(() => settings.webSearchEnabled && webSearchConfigured.value);
+
+const currentEffort = computed(() => normalizeReasoningEffort(lab.ai.reasoningEffort));
+const currentEffortLabel = computed(
+  () => REASONING_EFFORT_OPTIONS.find((item) => item.value === currentEffort.value)?.shortLabel || '自动'
+);
+
+function cycleReasoningEffort() {
+  const idx = REASONING_EFFORT_OPTIONS.findIndex((item) => item.value === currentEffort.value);
+  const next = REASONING_EFFORT_OPTIONS[(idx + 1) % REASONING_EFFORT_OPTIONS.length];
+  lab.setReasoningEffort(next.value);
+  uni.showToast({ title: `思考强度：${next.label}`, icon: 'none', duration: 1100 });
+}
 
 function toggleWebSearch() {
   void playTapFeedback();

@@ -1,17 +1,45 @@
 import { defineStore } from 'pinia';
+import { getRareMeaningWords } from '@/data/rareMeanings';
 import {
   DEFAULT_EXAM_CUSTOM_CONFIG,
+  extractRecentBlacklist,
+  findLoreCardByKeyword,
   normalizeExamCustomConfig,
+  pickNextStructure,
   sanitizeExamArchive,
   sanitizeExamPresets,
   sanitizeLoreCards,
   type ExamCustomConfig,
   type ExamPreset,
+  type ExamTypeId,
   type LoreCard,
   type ReadingPassageRecord,
   type ReadingQuestion
 } from '@/utils/examStudio';
-import { gradeReadingPassage, type PassageGradeResult } from '@/utils/examPlugins/readingPartA';
+import {
+  buildReadingPartAPrompt,
+  gradeReadingPassage,
+  parseReadingJson,
+  type PassageGradeResult
+} from '@/utils/examPlugins/readingPartA';
+
+const EXAM_SYSTEM_PROMPT = '你是考研英语（二）命题专家。请写出自然、地道、逻辑严密的主流外刊学术评述文章（严禁生造伪学术隐喻或硬塞无关词汇），并严格按照用户要求只输出一个合法 JSON 对象，不要包含 markdown 代码围栏、解释说明或多余寒暄。';
+import {
+  buildClozePrompt,
+  gradeClozePassage,
+  parseClozeJson
+} from '@/utils/examPlugins/cloze';
+import {
+  buildNewTypePrompt,
+  gradeNewTypePassage,
+  parseNewTypeJson
+} from '@/utils/examPlugins/newType';
+import { cancelCloudStream, streamChat } from '@/utils/cloudStream';
+import { generateStream as localGenerateStream, runLocalExclusive } from '@/utils/localModel';
+import { canUseWebSearch, resolveLoreWithCache, type WebSearchConfig } from '@/utils/webSearch';
+import { useLabStore } from '@/stores/lab';
+import { useProgressStore } from '@/stores/progress';
+import { useSettingsStore } from '@/stores/settings';
 import {
   getExamArchive,
   getExamPresets,
@@ -20,6 +48,75 @@ import {
   saveExamPresets,
   saveLoreCards
 } from '@/utils/storage';
+
+let examGenSeq = 0;
+
+function gradeByExamType(
+  passage: ReadingPassageRecord,
+  answers: Array<number | null>
+): PassageGradeResult {
+  if (passage.examType === 'cloze') return gradeClozePassage(passage, answers);
+  if (passage.examType === 'new_type') return gradeNewTypePassage(passage, answers);
+  return gradeReadingPassage(passage, answers);
+}
+
+function collectEmbeddedWords(config: ExamCustomConfig): string[] {
+  const settings = useSettingsStore();
+  const progress = useProgressStore();
+  if (!settings.aiFeatures.examEmbedMistakes || !config.embedMistakes) return [];
+  if (!progress.loaded) progress.init();
+  const picked: string[] = [];
+  const seen = new Set<string>();
+  const push = (word: string) => {
+    const clean = String(word ?? '').trim();
+    if (!clean || !/^[A-Za-z-]+$/.test(clean)) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    picked.push(clean);
+  };
+  for (const w of progress.wantedWords(8)) {
+    push(w.word);
+    if (picked.length >= 6) break;
+  }
+  if (picked.length < 8) {
+    for (const w of progress.mistakeWords()) {
+      push(w.word);
+      if (picked.length >= 8) break;
+    }
+  }
+  if (picked.length < 10) {
+    const rareList = getRareMeaningWords();
+    if (rareList.length > 0) {
+      const start = Math.floor(Math.random() * rareList.length);
+      for (let i = 0; i < rareList.length && picked.length < 10; i += 1) {
+        push(rareList[(start + i) % rareList.length].word);
+      }
+    }
+  }
+  return picked.slice(0, 10);
+}
+
+function looksLikeTruncatedOutput(raw: string): boolean {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return false;
+  let braces = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === '{') braces += 1;
+    else if (ch === '}') braces -= 1;
+  }
+  return braces > 0 || inStr;
+}
 
 function evidenceTextOf(passage: ReadingPassageRecord, question: ReadingQuestion): string {
   const fromPara = passage.paragraphs[question.evidenceParagraph];
@@ -36,7 +133,29 @@ export const useExamStore = defineStore('exam', {
     presets: [] as ExamPreset[],
     lastCustomConfig: { ...DEFAULT_EXAM_CUSTOM_CONFIG } as ExamCustomConfig,
     activePassageId: '',
-    loaded: false
+    loaded: false,
+    // ── 后台独立续跑出题状态（退出 exam.vue 绝不中断） ──
+    generating: false,
+    generatingType: 'reading_part_a' as ExamTypeId,
+    generatingChannel: '' as '' | 'cloud' | 'local',
+    generatingStatus: '',
+    generatingError: '',
+    generatingStartedAt: 0,
+    generatingCharCount: 0,
+    generatingPromptText: '',
+    generatingRawOutput: '',
+    generatingTruncated: false,
+    lastGeneratedId: '',
+    lastAutoLoreCards: [] as LoreCard[],
+    unreadReadyCount: 0,
+    lastGenMeta: null as null | {
+      examType: ExamTypeId;
+      promptText: string;
+      config: ExamCustomConfig;
+      structureLabel: string;
+      embeddedWords: string[];
+      channel: 'cloud' | 'local';
+    }
   }),
   getters: {
     activePassage(state): ReadingPassageRecord | null {
@@ -182,10 +301,11 @@ export const useExamStore = defineStore('exam', {
     setAnswer(passageId: string, questionIndex: number, optionIndex: number | null) {
       this._updatePassage(passageId, (passage) => {
         if (questionIndex < 0 || questionIndex >= passage.questions.length) return passage;
+        const maxOpt = passage.questions[questionIndex].options.length - 1;
         const userAnswers = [...passage.userAnswers];
         while (userAnswers.length < passage.questions.length) userAnswers.push(null);
         userAnswers[questionIndex] =
-          optionIndex !== null && Number.isInteger(optionIndex) && optionIndex >= 0 && optionIndex <= 3
+          optionIndex !== null && Number.isInteger(optionIndex) && optionIndex >= 0 && optionIndex <= maxOpt
             ? optionIndex
             : null;
         return { ...passage, userAnswers };
@@ -194,7 +314,7 @@ export const useExamStore = defineStore('exam', {
     submitPassage(passageId: string): PassageGradeResult | null {
       const target = this.archive.find((item) => item.id === passageId);
       if (!target) return null;
-      const result = gradeReadingPassage(target, target.userAnswers);
+      const result = gradeByExamType(target, target.userAnswers);
       this._updatePassage(passageId, (passage) => ({
         ...passage,
         submitted: true,
@@ -213,7 +333,7 @@ export const useExamStore = defineStore('exam', {
           const q = passage.questions[i];
           if (!(q.id in answers)) continue;
           const picked = answers[q.id];
-          if (!Number.isInteger(picked) || picked < 0 || picked > 3) continue;
+          if (!Number.isInteger(picked) || picked < 0 || picked >= q.options.length) continue;
           nextAnswers[i] = picked;
           if (picked === q.answer) {
             nextWrong.delete(q.id);
@@ -322,6 +442,273 @@ export const useExamStore = defineStore('exam', {
     },
     setLastCustomConfig(config: ExamCustomConfig) {
       this.lastCustomConfig = normalizeExamCustomConfig(config);
+    },
+    clearUnreadReady() {
+      this.unreadReadyCount = 0;
+    },
+    consumeLastGeneratedId(): string {
+      const id = this.lastGeneratedId;
+      this.lastGeneratedId = '';
+      this.unreadReadyCount = 0;
+      return id;
+    },
+    dismissGeneratingError() {
+      this.generatingError = '';
+      this.generatingTruncated = false;
+    },
+    cancelBackgroundGenerate() {
+      examGenSeq += 1;
+      if (this.generatingChannel === 'cloud') {
+        void cancelCloudStream();
+      }
+      this.generating = false;
+      this.generatingChannel = '';
+      this.generatingStatus = '';
+      this.generatingCharCount = 0;
+    },
+    /**
+     * 后台独立命题管线：支持 reading_part_a / cloze / new_type。
+     * 退出 exam.vue 绝不中止，完成后自动写入 archive 并增加 unreadReadyCount。
+     */
+    async startBackgroundGenerate(params: {
+      examType: ExamTypeId;
+      config: ExamCustomConfig;
+    }): Promise<{ status: 'done' | 'need_import' | 'cancelled' | 'error'; record?: ReadingPassageRecord; error?: string }> {
+      if (this.generating) {
+        return { status: 'error', error: '当前正在后台出题中，请稍候。' };
+      }
+      if (!this.loaded) this.init();
+      const settings = useSettingsStore();
+      const lab = useLabStore();
+      lab.init();
+
+      const examType: ExamTypeId = params.examType === 'cloze' || params.examType === 'new_type'
+        ? params.examType
+        : 'reading_part_a';
+      const config = normalizeExamCustomConfig(params.config);
+      this.setLastCustomConfig(config);
+
+      const token = ++examGenSeq;
+      this.generating = true;
+      this.generatingType = examType;
+      this.generatingChannel = '';
+      this.generatingError = '';
+      this.generatingRawOutput = '';
+      this.generatingTruncated = false;
+      this.generatingCharCount = 0;
+      this.generatingStartedAt = Date.now();
+      this.lastAutoLoreCards = [];
+      this.generatingStatus = '正在准备命题上下文…';
+
+      try {
+        // 1. 联网查设 LoreCard
+        const loreCards: LoreCard[] = [];
+        const fetchedLoreCards: LoreCard[] = [];
+        const pushCard = (card: LoreCard | null) => {
+          if (!card || loreCards.some((c) => c.id === card.id)) return;
+          loreCards.push(card);
+        };
+        const keywords = [config.protagonist, config.worldview]
+          .map((s) => String(s ?? '').trim())
+          .filter((s) => s.length >= 2);
+        const wsConfig: WebSearchConfig = {
+          networkEnabled: lab.ai.network === true,
+          webSearchEnabled: settings.webSearchEnabled === true,
+          provider: settings.webSearchProvider,
+          apiKey: settings.webSearchKey,
+          endpoint: settings.webSearchEndpoint
+        };
+        const allowWeb = settings.aiFeatures.webSearchLore === true && canUseWebSearch(wsConfig);
+        for (const keyword of keywords) {
+          const cached = findLoreCardByKeyword(this.loreCards, keyword);
+          if (cached) {
+            pushCard(cached);
+            continue;
+          }
+          if (!allowWeb) continue;
+          try {
+            this.generatingStatus = `正在联网查设「${keyword}」…`;
+            const resolved = await resolveLoreWithCache({ keyword, cards: this.loreCards, config: wsConfig });
+            if (resolved.created && resolved.card) {
+              const saved = this.upsertLoreCard(resolved.card) ?? resolved.card;
+              pushCard(saved);
+              if (!fetchedLoreCards.some((c) => c.id === saved.id)) fetchedLoreCards.push(saved);
+            } else if (resolved.card) {
+              pushCard(resolved.card);
+            }
+          } catch {
+            // 查设失败优雅降级，不阻断出题
+          }
+        }
+        if (token !== examGenSeq) return { status: 'cancelled' };
+        if (fetchedLoreCards.length > 0) this.lastAutoLoreCards = fetchedLoreCards;
+
+        // 2. 防重黑名单与结构轮换
+        const blacklist = settings.aiFeatures.examAntiRepeat
+          ? extractRecentBlacklist(this.archive, 10)
+          : undefined;
+        const structure = pickNextStructure(blacklist?.structures ?? []);
+        const embeddedWords = collectEmbeddedWords(config);
+        const loreSummary = loreCards.map((c) => `${c.keyword}：${c.summary}`).join('；');
+
+        // 3. 按题型构建 Prompt
+        let promptText = '';
+        if (examType === 'cloze') {
+          promptText = buildClozePrompt({
+            config,
+            blankCount: config.clozeBlankCount === 20 ? 20 : 10,
+            structure,
+            recentTitles: blacklist?.titles ?? [],
+            targetWords: embeddedWords,
+            loreSummary
+          });
+        } else if (examType === 'new_type') {
+          promptText = buildNewTypePrompt({
+            config,
+            subtype: config.newTypeSubtype === 'matching' ? 'matching' : 'headings',
+            structure,
+            recentTitles: blacklist?.titles ?? [],
+            targetWords: embeddedWords,
+            loreSummary
+          });
+        } else {
+          promptText = buildReadingPartAPrompt({
+            config,
+            embeddedWords,
+            blacklist,
+            structure,
+            loreCards
+          });
+        }
+        this.generatingPromptText = promptText;
+
+        // 4. 选可用通道
+        const cloudAvailable = lab.cloudReady && lab.ai.network === true;
+        const localAvailable = lab.localLoaded;
+        let selectedChannel: 'cloud' | 'local' | '' = '';
+        if (lab.ai.provider === 'local' && localAvailable) selectedChannel = 'local';
+        else if (cloudAvailable) selectedChannel = 'cloud';
+        else if (localAvailable) selectedChannel = 'local';
+
+        if (!selectedChannel) {
+          return { status: 'need_import' };
+        }
+
+        const typeName = examType === 'cloze'
+          ? '完形填空'
+          : examType === 'new_type'
+            ? '阅读新题型'
+            : '英语二阅读';
+        this.generatingChannel = selectedChannel;
+        this.generatingStatus = selectedChannel === 'cloud'
+          ? `云端正在后台命制${typeName}…`
+          : `本地模型正在离线命制${typeName}…`;
+        this.lastGenMeta = {
+          examType,
+          promptText,
+          config,
+          structureLabel: structure.label,
+          embeddedWords,
+          channel: selectedChannel
+        };
+
+        let rawOutput = '';
+        let ok = false;
+        let errMsg = '';
+        let wasTruncated = false;
+
+        if (selectedChannel === 'cloud') {
+          const res = await streamChat(
+            lab.ai,
+            [{ role: 'user', content: promptText, at: Date.now() }],
+            EXAM_SYSTEM_PROMPT,
+            (_piece, full) => {
+              if (token !== examGenSeq) return;
+              this.generatingCharCount = full.length;
+            },
+            { maxTokens: settings.resolvedCloudMaxTokens('exam') }
+          );
+          ok = res.ok;
+          rawOutput = res.text;
+          wasTruncated = res.truncated === true;
+          errMsg = res.error || '';
+        } else {
+          const localPrompt = `${EXAM_SYSTEM_PROMPT}\n\n${promptText}`;
+          const res = await runLocalExclusive(() =>
+            localGenerateStream(
+              localPrompt,
+              (_piece, full) => {
+                if (token !== examGenSeq) return;
+                this.generatingCharCount = full.length;
+              },
+              { maxTokens: settings.resolvedLocalPredict }
+            )
+          );
+          ok = res.ok;
+          rawOutput = res.text;
+          wasTruncated = res.truncated === true;
+          errMsg = res.error || '';
+        }
+
+        if (token !== examGenSeq) return { status: 'cancelled' };
+
+        if (!ok) {
+          this.generatingRawOutput = rawOutput;
+          const truncatedGuess = wasTruncated || looksLikeTruncatedOutput(rawOutput);
+          this.generatingTruncated = truncatedGuess;
+          const message = truncatedGuess
+            ? '输出因长度上限被截断，可一键续写补全或手动导入 JSON。'
+            : (errMsg || '模型调用失败，可点击「手动导入 JSON」兜底。');
+          this.generatingError = message;
+          return { status: 'error', error: message };
+        }
+
+        // 5. 按题型解析并落盘
+        try {
+          const record = examType === 'cloze'
+            ? parseClozeJson(rawOutput, { config, structure: structure.label })
+            : examType === 'new_type'
+              ? parseNewTypeJson(rawOutput, {
+                config,
+                structure: structure.label,
+                subtype: config.newTypeSubtype === 'matching' ? 'matching' : 'headings'
+              })
+              : parseReadingJson(rawOutput, {
+                topic: config.topic,
+                structure: structure.label,
+                embeddedWords,
+                customConfig: config,
+                examType: 'reading_part_a'
+              });
+          this.generatingRawOutput = '';
+          this.generatingTruncated = false;
+          this.lastGenMeta = null;
+          this.addPassage(record);
+          this.lastGeneratedId = record.id;
+          this.unreadReadyCount += 1;
+          return { status: 'done', record };
+        } catch (parseErr) {
+          const isTruncated = wasTruncated || looksLikeTruncatedOutput(rawOutput);
+          this.generatingRawOutput = rawOutput;
+          this.generatingTruncated = isTruncated;
+          const message = isTruncated
+            ? '输出因长度上限被截断，可一键续写补全（已保留已生成部分）。'
+            : `解析失败：${(parseErr as Error)?.message || 'JSON 格式不合规'}。可手动导入或重试。`;
+          this.generatingError = message;
+          return { status: 'error', error: message };
+        }
+      } catch (err) {
+        if (token !== examGenSeq) return { status: 'cancelled' };
+        const message = `生成异常：${(err as Error)?.message || '未知错误'}`;
+        this.generatingError = message;
+        return { status: 'error', error: message };
+      } finally {
+        if (token === examGenSeq) {
+          this.generating = false;
+          this.generatingChannel = '';
+          this.generatingStatus = '';
+        }
+      }
     }
   }
 });

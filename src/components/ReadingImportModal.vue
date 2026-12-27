@@ -28,7 +28,7 @@
         <!-- 区块一：专属出题 Prompt -->
         <view class="rim-section">
           <view class="rim-section-head">
-            <text class="rim-section-label">① 英语二阅读 Part A 专属出题 Prompt</text>
+            <text class="rim-section-label">① {{ promptSectionTitle }}</text>
             <button
               class="rim-chip-btn is-accent"
               :disabled="!promptText"
@@ -94,16 +94,25 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import { readClipboard } from '@/utils/clipboard';
 import { parseReadingJson } from '@/utils/examPlugins/readingPartA';
-import type { ReadingPassageRecord } from '@/utils/examStudio';
+import { parseClozeJson } from '@/utils/examPlugins/cloze';
+import { parseNewTypeJson } from '@/utils/examPlugins/newType';
+import type { ExamTypeId, ReadingPassageRecord } from '@/utils/examStudio';
 
 const props = defineProps<{
   visible: boolean;
   promptText: string;
+  examType?: ExamTypeId;
 }>();
+
+const promptSectionTitle = computed(() => {
+  if (props.examType === 'cloze') return '完形填空专属出题 Prompt';
+  if (props.examType === 'new_type') return '阅读新题型 Part B 专属出题 Prompt';
+  return '英语二阅读 Part A 专属出题 Prompt';
+});
 
 const emit = defineEmits<{
   (e: 'close'): void;
@@ -173,11 +182,15 @@ function validateAndImport() {
     return;
   }
   try {
-    const record = parseReadingJson(raw);
+    const record = props.examType === 'cloze'
+      ? parseClozeJson(raw)
+      : props.examType === 'new_type'
+        ? parseNewTypeJson(raw)
+        : parseReadingJson(raw);
     jsonInput.value = '';
     emit('imported', record);
     emit('close');
-    uni.showToast({ title: '已成功导入阅读试卷', icon: 'success' });
+    uni.showToast({ title: '已成功导入试卷', icon: 'success' });
   } catch (err) {
     errorMsg.value = (err as Error)?.message || 'JSON 校验未通过，请确认格式符合出题 Prompt 要求。';
   }

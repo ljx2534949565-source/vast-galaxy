@@ -33,11 +33,11 @@
           <button
             class="exam-head-btn is-primary"
             :disabled="generating"
-            aria-label="生成新阅读真题"
+            :aria-label="`生成新${activePluginLabel}`"
             @click="onClickGenerateEntry"
           >
             <AppIcon name="sparkles" :size="15" />
-            <text class="exam-head-btn-text">{{ generating ? '生成中' : '新阅读' }}</text>
+            <text class="exam-head-btn-text">{{ generating ? '出题中' : `新${activePluginShortLabel}` }}</text>
           </button>
         </view>
       </view>
@@ -138,7 +138,7 @@
           <button class="exam-mini-btn is-accent" @click="openImportModal">
             <text>手动导入 JSON</text>
           </button>
-          <button class="exam-mini-btn" @click="genError = ''">
+          <button class="exam-mini-btn" @click="exam.dismissGeneratingError()">
             <text>收起</text>
           </button>
         </view>
@@ -150,9 +150,9 @@
           <view class="exam-empty-icon">
             <AppIcon name="book" :size="36" />
           </view>
-          <text class="exam-empty-title">还没有阅读篇章</text>
+          <text class="exam-empty-title">还没有{{ activePluginLabel }}篇章</text>
           <text class="exam-empty-desc">
-            对标考研英语（二）Part A：350–420 词学术评述、4–5 段、5 道四选题。自动埋入你的错词与熟词僻义，点击正文任意单词即可定位词库课次。
+            {{ activeEmptyDesc }}
           </text>
           <view class="exam-empty-actions">
             <button
@@ -161,7 +161,7 @@
               @click="onClickGenerateEntry"
             >
               <AppIcon name="sparkles" :size="18" />
-              <text>{{ settings.aiFeatures.examCustomEnabled ? '定制生成一篇阅读' : '一键极速生成阅读' }}</text>
+              <text>{{ settings.aiFeatures.examCustomEnabled ? `定制生成一篇${activePluginShortLabel}` : `一键生成${activePluginShortLabel}` }}</text>
             </button>
             <button class="secondary-button exam-empty-cta" @click="openImportModal">
               <AppIcon name="upload" :size="18" />
@@ -263,10 +263,14 @@
               </view>
             </view>
 
-            <!-- 正文段落列表（零 v-html 纯 token 渲染） -->
+            <!-- 正文段落列表（零 v-html 纯 token 渲染；完形填空自动渲染可点击内联空位） -->
             <view class="exam-article glass-card">
               <view class="exam-article-tip">
-                <text>点击正文任意英文词即可查释义、定位课次与收藏记笔记</text>
+                <text>
+                  {{ activePassage.examType === 'cloze'
+                    ? '点击正文空位定位选项，或点击任意英文词查释义定位课次'
+                    : '点击正文任意英文词即可查释义、定位课次与收藏记笔记' }}
+                </text>
               </view>
               <view
                 v-for="(paraTokens, pIdx) in tokenizedParagraphs"
@@ -277,13 +281,20 @@
               >
                 <view class="exam-para-line">
                   <text class="exam-para-index">P{{ pIdx + 1 }}</text>
-                  <view class="exam-para-text serif"><text
+                  <view class="exam-para-text serif"><template
                       v-for="(tok, tIdx) in paraTokens"
                       :key="tIdx"
-                      class="exam-token"
-                      :class="tokenClasses(tok)"
-                      @click="onClickToken(tok)"
-                    >{{ tok.text }}</text></view>
+                    ><text
+                        v-if="tok.isBlank"
+                        class="exam-cloze-blank"
+                        :class="clozeBlankClasses(tok)"
+                        @click.stop="onClickClozeBlank(tok)"
+                      >{{ clozeBlankLabel(tok) }}</text><text
+                        v-else
+                        class="exam-token"
+                        :class="tokenClasses(tok)"
+                        @click="onClickToken(tok)"
+                      >{{ tok.text }}</text></template></view>
                 </view>
                 <view
                   v-if="showTranslations && activePassage.translations[pIdx]"
@@ -291,6 +302,37 @@
                 >
                   <text class="exam-trans-tag">译</text>
                   <text class="exam-trans-text">{{ activePassage.translations[pIdx] }}</text>
+                </view>
+              </view>
+            </view>
+
+            <!-- 新题型 Part B：7 项选项池 [A]–[G] -->
+            <view
+              v-if="activePassage.examType === 'new_type' && activePassage.optionBank && activePassage.optionBank.length"
+              class="exam-bank-card glass-card"
+            >
+              <view class="exam-bank-head">
+                <text class="exam-bank-title">
+                  {{ activePassage.newTypeSubtype === 'matching' ? '观点匹配池（A–G）' : '小标题选项池（A–G）' }}
+                </text>
+                <text class="exam-bank-sub">已使用 {{ usedBankKeys.size }} / {{ activePassage.questions.length }}</text>
+              </view>
+              <view class="exam-bank-list">
+                <view
+                  v-for="(item, bIdx) in activePassage.optionBank"
+                  :key="item.key"
+                  class="exam-bank-item"
+                  :class="{ 'is-used': usedBankKeys.has(bIdx) }"
+                >
+                  <text class="exam-bank-key">{{ item.key }}</text>
+                  <view class="exam-bank-body">
+                    <text class="exam-bank-text serif">{{ item.text }}</text>
+                    <text
+                      v-if="(activePassage.submitted || showTranslations) && item.translation"
+                      class="exam-bank-zh"
+                    >{{ item.translation }}</text>
+                  </view>
+                  <text v-if="usedBankKeys.has(bIdx)" class="exam-bank-used-tag">已用</text>
                 </view>
               </view>
             </view>
@@ -385,7 +427,7 @@
                       v-if="activePassage.submitted && !retryWrongMode"
                       class="exam-q-status"
                       :class="isQuestionWrong(q) ? 'is-wrong' : 'is-correct'"
-                    >{{ isQuestionWrong(q) ? '待攻克' : '答对 +2' }}</text>
+                    >{{ isQuestionWrong(q) ? '待攻克' : `答对 +${questionScoreOf(activePassage)}` }}</text>
                   </view>
                   <button
                     class="exam-star-btn is-small"
@@ -413,7 +455,18 @@
 
                 <text class="exam-q-stem serif">{{ q.stem }}</text>
 
-                <view class="exam-opt-list">
+                <view v-if="activePassage.examType === 'new_type'" class="exam-newtype-grid">
+                  <button
+                    v-for="(opt, oIdx) in q.options"
+                    :key="oIdx"
+                    class="exam-newtype-btn"
+                    :class="optionClasses(q, oIdx)"
+                    @click.stop="onPickOption(q, oIdx)"
+                  >
+                    <text class="exam-newtype-letter">{{ LETTERS[oIdx] }}</text>
+                  </button>
+                </view>
+                <view v-else class="exam-opt-list">
                   <button
                     v-for="(opt, oIdx) in q.options"
                     :key="oIdx"
@@ -448,9 +501,9 @@
                     <text v-else class="exam-explain-user is-miss">未作答</text>
                   </view>
 
-                  <!-- 题干与选项逐项中文译文（兼容旧篇章，缺字段自动隐藏） -->
+                  <!-- 题干与选项逐项中文译文（兼容旧篇章与 4–7 项新题型） -->
                   <view
-                    v-if="q.questionTranslation || (q.optionTranslations && q.optionTranslations.length === 4)"
+                    v-if="q.questionTranslation || (q.optionTranslations && q.optionTranslations.length === q.options.length)"
                     class="exam-q-trans-block"
                   >
                     <view v-if="q.questionTranslation" class="exam-q-trans-stem">
@@ -458,7 +511,7 @@
                       <text class="exam-q-trans-stem-text">{{ q.questionTranslation }}</text>
                     </view>
                     <view
-                      v-if="q.optionTranslations && q.optionTranslations.length === 4"
+                      v-if="q.optionTranslations && q.optionTranslations.length === q.options.length"
                       class="exam-q-trans-opts"
                     >
                       <view
@@ -554,7 +607,7 @@
               译：{{ item.question.questionTranslation }}
             </text>
             <view
-              v-if="item.question.optionTranslations && item.question.optionTranslations.length === 4"
+              v-if="item.question.optionTranslations && item.question.optionTranslations.length === item.question.options.length"
               class="exam-item-opts-zh"
             >
               <text
@@ -624,7 +677,7 @@
               译：{{ item.question.questionTranslation }}
             </text>
             <view
-              v-if="item.question.optionTranslations && item.question.optionTranslations.length === 4"
+              v-if="item.question.optionTranslations && item.question.optionTranslations.length === item.question.options.length"
               class="exam-item-opts-zh"
             >
               <text
@@ -903,6 +956,7 @@
       :visible="customizerOpen"
       :initial-config="customizerInitialConfig"
       :generating="generating"
+      :exam-type="activePluginId"
       @close="customizerOpen = false"
       @generate="onGenerateFromModal"
     />
@@ -917,6 +971,7 @@
     <ReadingImportModal
       :visible="importModalOpen"
       :prompt-text="currentPromptText"
+      :exam-type="activePluginId"
       @close="importModalOpen = false"
       @imported="onImportedPassage"
     />
@@ -959,6 +1014,15 @@ import {
   type ReadingToken
 } from '@/utils/examPlugins/readingPartA';
 import {
+  buildClozePrompt,
+  tokenizeClozeParagraph,
+  type ClozeToken
+} from '@/utils/examPlugins/cloze';
+import {
+  buildNewTypePrompt,
+  parseNewTypeJson
+} from '@/utils/examPlugins/newType';
+import {
   DEFAULT_EXAM_CUSTOM_CONFIG,
   EXAM_PLUGINS,
   extractRecentBlacklist,
@@ -989,8 +1053,8 @@ interface DialogState {
   onConfirm: () => void;
 }
 
-const LETTERS = ['A', 'B', 'C', 'D'] as const;
-const EXAM_SYSTEM_PROMPT = '你是考研英语（二）阅读理解 Part A 命题专家。请写出自然、地道、逻辑严密的主流外刊学术评述文章（严禁生造伪学术隐喻或硬塞无关词汇），并严格按照用户要求只输出一个合法 JSON 对象，不要包含 markdown 代码围栏、解释说明或多余寒暄。';
+const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G'] as const;
+const EXAM_SYSTEM_PROMPT = '你是考研英语（二）命题专家。请写出自然、地道、逻辑严密的主流外刊学术评述文章（严禁生造伪学术隐喻或硬塞无关词汇），并严格按照用户要求只输出一个合法 JSON 对象，不要包含 markdown 代码围栏、解释说明或多余寒暄。';
 
 const exam = useExamStore();
 const progress = useProgressStore();
@@ -1033,54 +1097,53 @@ const loreSummaryDraft = ref('');
 const highlightedLoreId = ref('');
 const recentWebLoreCards = ref<LoreCard[]>([]);
 
-// 生成管线状态
-const generating = ref(false);
-const activeGenChannel = ref<'cloud' | 'local' | ''>('');
-const genStatusText = ref('正在准备命题提示词…');
-const streamCharCount = ref(0);
-const genError = ref('');
+// 生成管线状态（全部托管在 exam store，退出本页绝不中止）
+const generating = computed(() => exam.generating);
+const activeGenChannel = computed(() => exam.generatingChannel);
+const genStatusText = computed(() => exam.generatingStatus || '正在后台命题…');
+const streamCharCount = computed(() => exam.generatingCharCount);
+const genError = computed(() => exam.generatingError);
+const lastRawOutput = computed(() => exam.generatingRawOutput);
+const lastTruncated = computed(() => exam.generatingTruncated);
 const currentPromptText = ref('');
-const lastRawOutput = ref('');
-const lastTruncated = ref(false);
-const lastPromptContext = ref<{
-  promptText: string;
-  config: ExamCustomConfig;
-  structureLabel: string;
-  embeddedWords: string[];
-  channel: 'cloud' | 'local';
-} | null>(null);
-let genRunToken = 0;
 let bgmSwitchedNotified = false;
 
-/** 判断输出文本是否像被长度上限截断的半截 JSON */
-function looksLikeTruncatedJson(raw: string): boolean {
-  const trimmed = String(raw ?? '').trim();
-  if (!trimmed) return false;
-  const body = trimmed.replace(/^```(?:json|JSON)?\s*/i, '').trim();
-  if (!body.startsWith('{')) return false;
-  if (!body.endsWith('}') && !body.endsWith('```')) return true;
-  let brace = 0;
-  let bracket = 0;
-  let inString = false;
-  let escaped = false;
-  for (let i = 0; i < body.length; i += 1) {
-    const ch = body[i];
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (ch === '\\') escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') inString = true;
-    else if (ch === '{') brace += 1;
-    else if (ch === '}') brace -= 1;
-    else if (ch === '[') bracket += 1;
-    else if (ch === ']') bracket -= 1;
+const activePluginLabel = computed(() => {
+  if (activePluginId.value === 'cloze') return '完形填空';
+  if (activePluginId.value === 'new_type') return '阅读新题型';
+  return '阅读理解 Part A';
+});
+const activePluginShortLabel = computed(() => {
+  if (activePluginId.value === 'cloze') return '完形';
+  if (activePluginId.value === 'new_type') return '新题型';
+  return '阅读';
+});
+const activeEmptyDesc = computed(() => {
+  if (activePluginId.value === 'cloze') {
+    return '对标考研英语（二）英语知识运用：默认 10 空速刷 / 可选 20 空全真，满分 10 分。正文空位可点击联动选项，核心词随时查课次。';
   }
-  return inString || brace > 0 || bracket > 0;
-}
+  if (activePluginId.value === 'new_type') {
+    return '对标考研英语（二）阅读新题型 Part B：7 选 5 小标题对应 / 多项对应，每题 2 分满分 10 分，附完整译文与干扰项解析。';
+  }
+  return '对标考研英语（二）Part A：350–420 词学术评述、4–5 段、5 道四选题。自动埋入你的错词与熟词僻义，点击正文任意单词即可定位词库课次。';
+});
 
-const activePassage = computed<ReadingPassageRecord | null>(() => exam.activePassage);
+const activePassage = computed<ReadingPassageRecord | null>(() => {
+  const cur = exam.activePassage;
+  if (cur && (cur.examType || 'reading_part_a') === activePluginId.value) return cur;
+  const fallback = exam.archive.find((item) => (item.examType || 'reading_part_a') === activePluginId.value);
+  return fallback ?? null;
+});
+
+const usedBankKeys = computed<Set<number>>(() => {
+  const p = activePassage.value;
+  const set = new Set<number>();
+  if (!p || p.examType !== 'new_type') return set;
+  for (const val of p.userAnswers) {
+    if (typeof val === 'number' && val >= 0) set.add(val);
+  }
+  return set;
+});
 
 const viewTabs = computed<Array<{ id: ExamViewTab; label: string; count: number }>>(() => [
   { id: 'practice', label: '刷一篇', count: 0 },
@@ -1106,15 +1169,26 @@ const embeddedWordSet = computed<ReadonlySet<string>>(() => {
   return new Set(words.map((w) => String(w).trim().toLowerCase()).filter(Boolean));
 });
 
-const tokenizedParagraphs = computed<ReadingToken[][]>(() => {
+const tokenizedParagraphs = computed<ClozeToken[][]>(() => {
   const passage = activePassage.value;
   if (!passage) return [];
+  const ctx = {
+    nemesisIds: nemesisIdSet.value,
+    embeddedWords: embeddedWordSet.value,
+    showHighlights: showHighlights.value
+  };
+  if (passage.examType === 'cloze') {
+    return passage.paragraphs.map((para, pIdx) =>
+      tokenizeClozeParagraph(para, {
+        ...ctx,
+        evidenceSentence: activeEvidenceParagraph.value === pIdx ? activeEvidenceSentence.value : undefined
+      })
+    );
+  }
   return passage.paragraphs.map((para, pIdx) =>
     tokenizeReadingParagraph(para, {
-      nemesisIds: nemesisIdSet.value,
-      embeddedWords: embeddedWordSet.value,
-      evidenceSentence: activeEvidenceParagraph.value === pIdx ? activeEvidenceSentence.value : undefined,
-      showHighlights: showHighlights.value
+      ...ctx,
+      evidenceSentence: activeEvidenceParagraph.value === pIdx ? activeEvidenceSentence.value : undefined
     })
   );
 });
@@ -1192,8 +1266,17 @@ const focusedQuestion = computed<ReadingQuestion | null>(() => {
 });
 
 function totalScoreOf(passage: ReadingPassageRecord): number {
+  if (passage.examType === 'cloze') return 10;
   const plugin = getExamPlugin(passage.examType || 'reading_part_a');
   return passage.questions.length * plugin.scorePerQuestion;
+}
+
+function questionScoreOf(passage: ReadingPassageRecord): number {
+  if (passage.examType === 'cloze') {
+    const n = passage.questions.length || 10;
+    return Math.round((10 / n) * 10) / 10;
+  }
+  return 2;
 }
 
 function questionTypeLabel(type: ReadingQuestionType): string {
@@ -1203,7 +1286,12 @@ function questionTypeLabel(type: ReadingQuestionType): string {
     case 'inference': return '推理判断';
     case 'attitude': return '观点态度';
     case 'main_idea': return '主旨大意';
-    default: return '阅读理解';
+    case 'cloze_vocab': return '词义辨析';
+    case 'cloze_logic': return '逻辑衔接';
+    case 'cloze_collocation': return '固定搭配';
+    case 'new_headings': return '小标题匹配';
+    case 'new_matching': return '多项对应';
+    default: return '英语二真题';
   }
 }
 
@@ -1308,6 +1396,12 @@ function selectPlugin(plugin: ExamTypePlugin) {
     return;
   }
   activePluginId.value = plugin.id;
+  const matched = exam.archive.find((item) => (item.examType || 'reading_part_a') === plugin.id) ?? null;
+  if (matched) {
+    exam.setActivePassage(matched.id);
+  }
+  resetPassageViewState(matched);
+  activeTab.value = 'practice';
 }
 
 function switchTab(tab: ExamViewTab) {
@@ -1391,6 +1485,27 @@ function buildPromptPreview(config: ExamCustomConfig): string {
       loreCards.push(hit);
     }
   }
+  const loreSummary = loreCards.map((c) => `${c.keyword}：${c.summary}`).join('；');
+  if (activePluginId.value === 'cloze') {
+    return buildClozePrompt({
+      config,
+      blankCount: config.clozeBlankCount === 20 ? 20 : 10,
+      structure,
+      recentTitles: blacklist?.titles ?? [],
+      targetWords: embeddedWords,
+      loreSummary
+    });
+  }
+  if (activePluginId.value === 'new_type') {
+    return buildNewTypePrompt({
+      config,
+      subtype: config.newTypeSubtype === 'matching' ? 'matching' : 'headings',
+      structure,
+      recentTitles: blacklist?.titles ?? [],
+      targetWords: embeddedWords,
+      loreSummary
+    });
+  }
   return buildReadingPartAPrompt({
     config,
     embeddedWords,
@@ -1401,16 +1516,15 @@ function buildPromptPreview(config: ExamCustomConfig): string {
 }
 
 function openImportModal() {
-  if (!currentPromptText.value) {
-    currentPromptText.value = buildPromptPreview(exam.lastCustomConfig || DEFAULT_EXAM_CUSTOM_CONFIG);
-  }
+  currentPromptText.value = buildPromptPreview(exam.lastCustomConfig || DEFAULT_EXAM_CUSTOM_CONFIG);
   importModalOpen.value = true;
 }
 
 function onImportedPassage(record: ReadingPassageRecord) {
   exam.addPassage(record);
+  activePluginId.value = record.examType || 'reading_part_a';
   activeTab.value = 'practice';
-  genError.value = '';
+  exam.dismissGeneratingError();
   resetPassageViewState(record);
 }
 
@@ -1531,247 +1645,43 @@ function onGenerateFromModal(config: ExamCustomConfig) {
 }
 
 function cancelGeneration() {
-  genRunToken += 1;
-  if (activeGenChannel.value === 'cloud') {
-    void cancelCloudStream();
-  }
-  generating.value = false;
-  activeGenChannel.value = '';
-  streamCharCount.value = 0;
+  exam.cancelBackgroundGenerate();
   uni.showToast({ title: '已取消本次生成', icon: 'none' });
 }
 
-async function resolveLoreCardsForConfig(
-  config: ExamCustomConfig
-): Promise<{ cards: LoreCard[]; fetched: LoreCard[] }> {
-  const result: LoreCard[] = [];
-  const fetched: LoreCard[] = [];
-  const pushCard = (card: LoreCard | null) => {
-    if (!card) return;
-    if (!result.some((c) => c.id === card.id)) result.push(card);
-  };
-
-  const keywords = [config.protagonist, config.worldview]
-    .map((s) => String(s ?? '').trim())
-    .filter((s) => s.length >= 2);
-  if (!keywords.length) return { cards: result, fetched };
-
-  const wsConfig = buildWebSearchConfig();
-  const allowWeb = settings.aiFeatures.webSearchLore === true && canUseWebSearch(wsConfig);
-
-  for (const keyword of keywords) {
-    const cached = findLoreCardByKeyword(exam.loreCards, keyword);
-    if (cached) {
-      pushCard(cached);
-      continue;
-    }
-    if (!allowWeb) continue;
-    try {
-      genStatusText.value = `正在联网查设「${keyword}」…`;
-      const resolved = await resolveLoreWithCache({
-        keyword,
-        cards: exam.loreCards,
-        config: wsConfig
-      });
-      if (resolved.created && resolved.card) {
-        const saved = exam.upsertLoreCard(resolved.card);
-        const finalCard = saved ?? resolved.card;
-        pushCard(finalCard);
-        if (!fetched.some((c) => c.id === finalCard.id)) {
-          fetched.push(finalCard);
-        }
-      } else if (resolved.card) {
-        pushCard(resolved.card);
-      }
-    } catch {
-      // 联网查设失败优雅降级，绝不阻断出题
-    }
-  }
-  return { cards: result, fetched };
-}
-
 async function runGenerate(rawConfig: ExamCustomConfig) {
-  if (generating.value) return;
-  const config: ExamCustomConfig = { ...rawConfig };
-  exam.setLastCustomConfig(config);
-
-  const token = ++genRunToken;
-  generating.value = true;
-  genError.value = '';
-  lastRawOutput.value = '';
-  lastTruncated.value = false;
-  lastPromptContext.value = null;
-  streamCharCount.value = 0;
-  activeGenChannel.value = '';
-  genStatusText.value = '正在准备命题上下文…';
-
-  try {
-    // 1. 角色/世界观 LoreCard（优先缓存；未命中且开启联网查设时补全并落库）
-    const { cards: loreCards, fetched: fetchedLoreCards } = await resolveLoreCardsForConfig(config);
-    if (token !== genRunToken) return;
-    if (fetchedLoreCards.length > 0) {
-      recentWebLoreCards.value = fetchedLoreCards;
-      const names = fetchedLoreCards.map((c) => c.keyword).join('、');
-      uni.showToast({
-        title: `🌐 已联网收录设定卡「${names}」`,
-        icon: 'none',
-        duration: 2800
-      });
-    }
-
-    // 2. 防重复黑名单与论证结构轮换
-    const blacklist = settings.aiFeatures.examAntiRepeat
-      ? extractRecentBlacklist(exam.archive, 10)
-      : undefined;
-    const structure = pickNextStructure(blacklist?.structures ?? []);
-
-    // 3. 埋入错词 / 宿敌词 / 熟词僻义（6–10 词）
-    const embeddedWords = collectTargetWords(config);
-
-    // 4. 构建 Prompt（同时缓存到导入弹窗供兜底复制）
-    const promptText = buildReadingPartAPrompt({
-      config,
-      embeddedWords,
-      blacklist,
-      structure,
-      loreCards
+  if (exam.generating) return;
+  const targetType = activePluginId.value;
+  const outcome = await exam.startBackgroundGenerate({
+    examType: targetType,
+    config: rawConfig
+  });
+  currentPromptText.value = exam.generatingPromptText || currentPromptText.value;
+  if (exam.lastAutoLoreCards.length > 0) {
+    recentWebLoreCards.value = [...exam.lastAutoLoreCards];
+  }
+  if (outcome.status === 'need_import') {
+    importModalOpen.value = true;
+    uni.showToast({
+      title: '暂无可用 AI 引擎，已打开 Prompt 供外部出题导入',
+      icon: 'none',
+      duration: 2800
     });
-    currentPromptText.value = promptText;
-
-    // 5. 选择可用引擎：云端严守 cloudReady && network；本地严守 runLocalExclusive
-    const cloudAvailable = lab.cloudReady && lab.ai.network === true;
-    const localAvailable = lab.localLoaded;
-
-    let selectedChannel: 'cloud' | 'local' | '' = '';
-    if (lab.ai.provider === 'local' && localAvailable) {
-      selectedChannel = 'local';
-    } else if (cloudAvailable) {
-      selectedChannel = 'cloud';
-    } else if (localAvailable) {
-      selectedChannel = 'local';
-    }
-
-    if (!selectedChannel) {
-      generating.value = false;
-      activeGenChannel.value = '';
-      importModalOpen.value = true;
-      uni.showToast({
-        title: '暂无可用 AI 引擎，已打开 Prompt 供外部出题导入',
-        icon: 'none',
-        duration: 2800
-      });
-      return;
-    }
-
-    activeGenChannel.value = selectedChannel;
-    genStatusText.value = selectedChannel === 'cloud'
-      ? '云端正在命制英语二阅读…'
-      : '本地模型正在离线命制阅读…';
-
-    let rawOutput = '';
-    let ok = false;
-    let errMsg = '';
-    let wasTruncated = false;
-
-    lastPromptContext.value = {
-      promptText,
-      config,
-      structureLabel: structure.label,
-      embeddedWords,
-      channel: selectedChannel
-    };
-
-    if (selectedChannel === 'cloud') {
-      const res = await streamChat(
-        lab.ai,
-        [{ role: 'user', content: promptText, at: Date.now() }],
-        EXAM_SYSTEM_PROMPT,
-        (_piece, full) => {
-          if (token !== genRunToken) return;
-          streamCharCount.value = full.length;
-        },
-        { maxTokens: settings.resolvedCloudMaxTokens('exam') }
-      );
-      ok = res.ok;
-      rawOutput = res.text;
-      wasTruncated = res.truncated === true;
-      errMsg = res.error || '';
-    } else {
-      const localPrompt = `${EXAM_SYSTEM_PROMPT}\n\n${promptText}`;
-      const res = await runLocalExclusive(() =>
-        localGenerateStream(
-          localPrompt,
-          (_piece, full) => {
-            if (token !== genRunToken) return;
-            streamCharCount.value = full.length;
-          },
-          { maxTokens: settings.resolvedLocalPredict }
-        )
-      );
-      ok = res.ok;
-      rawOutput = res.text;
-      wasTruncated = res.truncated === true;
-      errMsg = res.error || '';
-    }
-
-    if (token !== genRunToken) return;
-
-    if (!ok) {
-      if (rawOutput.trim()) {
-        lastRawOutput.value = rawOutput;
-        const truncatedGuess = wasTruncated || looksLikeTruncatedJson(rawOutput);
-        lastTruncated.value = truncatedGuess;
-        genError.value = truncatedGuess
-          ? '输出因长度上限被截断，可一键续写补全剩余内容（也可手动导入 JSON）。'
-          : (errMsg || '模型调用失败，你可点击下方「手动导入 JSON」兜底。');
-      } else {
-        genError.value = errMsg || '模型调用失败，你可点击下方「手动导入 JSON」兜底。';
-      }
-      return;
-    }
-
-    // 6. 校验并落盘
-    try {
-      const record = parseReadingJson(rawOutput, {
-        topic: config.topic,
-        structure: structure.label,
-        embeddedWords,
-        customConfig: config,
-        examType: 'reading_part_a'
-      });
-      lastRawOutput.value = '';
-      lastTruncated.value = false;
-      lastPromptContext.value = null;
-      exam.addPassage(record);
-      activeTab.value = 'practice';
-      resetPassageViewState(record);
-      uni.showToast({ title: '新阅读已生成', icon: 'success' });
-    } catch (parseErr) {
-      const isTruncated = wasTruncated || looksLikeTruncatedJson(rawOutput);
-      lastRawOutput.value = rawOutput;
-      lastTruncated.value = isTruncated;
-      if (isTruncated) {
-        genError.value = '输出因长度上限被截断，可一键续写补全剩余内容（已保留已生成部分，也可手动导入 JSON）。';
-      } else {
-        genError.value = `解析失败：${(parseErr as Error)?.message || 'JSON 格式不合规'}。可点击下方手动导入或复制 Prompt 重试。`;
-      }
-    }
-  } catch (err) {
-    if (token !== genRunToken) return;
-    genError.value = (err as Error)?.message || '生成过程中出现未知错误。';
-  } finally {
-    if (token === genRunToken) {
-      generating.value = false;
-      activeGenChannel.value = '';
-    }
+    return;
+  }
+  if (outcome.status === 'done' && outcome.record) {
+    exam.consumeLastGeneratedId();
+    activePluginId.value = outcome.record.examType || 'reading_part_a';
+    activeTab.value = 'practice';
+    resetPassageViewState(outcome.record);
+    uni.showToast({ title: `新${activePluginShortLabel.value}已生成`, icon: 'success' });
   }
 }
 
 async function continueGenerate() {
-  if (generating.value || !lastRawOutput.value.trim() || !lastPromptContext.value) return;
-
-  const ctx = lastPromptContext.value;
-  const baseRaw = lastRawOutput.value;
+  if (exam.generating || !exam.generatingRawOutput.trim() || !exam.lastGenMeta) return;
+  const ctx = exam.lastGenMeta;
+  const baseRaw = exam.generatingRawOutput;
   const cloudAvailable = lab.cloudReady && lab.ai.network === true;
   const localAvailable = lab.localLoaded;
 
@@ -1787,22 +1697,17 @@ async function continueGenerate() {
     return;
   }
 
-  const token = ++genRunToken;
   const continuePrompt = buildContinuePrompt(baseRaw);
-  generating.value = true;
-  genError.value = '';
-  activeGenChannel.value = selectedChannel;
-  streamCharCount.value = baseRaw.length;
-  genStatusText.value = selectedChannel === 'cloud'
-    ? '云端正在续写补全阅读 JSON…'
-    : '本地模型正在续写补全阅读 JSON…';
+  exam.generating = true;
+  exam.generatingError = '';
+  exam.generatingChannel = selectedChannel;
+  exam.generatingCharCount = baseRaw.length;
+  exam.generatingStatus = selectedChannel === 'cloud' ? '云端正在续写补全…' : '本地正在续写补全…';
 
   try {
     let appended = '';
     let ok = false;
-    let wasTruncated = false;
     let errMsg = '';
-
     if (selectedChannel === 'cloud') {
       const res = await streamChat(
         lab.ai,
@@ -1812,84 +1717,103 @@ async function continueGenerate() {
           { role: 'user', content: continuePrompt, at: Date.now() }
         ],
         EXAM_SYSTEM_PROMPT,
-        (_piece, full) => {
-          if (token !== genRunToken) return;
-          streamCharCount.value = baseRaw.length + full.length;
-        },
+        (_piece, full) => { exam.generatingCharCount = baseRaw.length + full.length; },
         { maxTokens: settings.resolvedCloudMaxTokens('exam') }
       );
       ok = res.ok;
       appended = res.text;
-      wasTruncated = res.truncated === true;
       errMsg = res.error || '';
     } else {
       const localPrompt = `${EXAM_SYSTEM_PROMPT}\n\n${ctx.promptText}\n\n已生成：\n${baseRaw}\n\n${continuePrompt}`;
       const res = await runLocalExclusive(() =>
         localGenerateStream(
           localPrompt,
-          (_piece, full) => {
-            if (token !== genRunToken) return;
-            streamCharCount.value = baseRaw.length + full.length;
-          },
+          (_piece, full) => { exam.generatingCharCount = baseRaw.length + full.length; },
           { maxTokens: settings.resolvedLocalPredict }
         )
       );
       ok = res.ok;
       appended = res.text;
-      wasTruncated = res.truncated === true;
       errMsg = res.error || '';
     }
-
-    if (token !== genRunToken) return;
-
     if (!ok && !appended.trim()) {
-      lastRawOutput.value = baseRaw;
-      lastTruncated.value = true;
-      genError.value = errMsg || '续写失败，可重试续写或手动导入 JSON。';
+      exam.generatingError = errMsg || '续写失败，可重试或手动导入 JSON。';
       return;
     }
-
     const merged = baseRaw + appended;
-    lastRawOutput.value = merged;
-
+    exam.generatingRawOutput = merged;
     try {
-      const record = parseReadingJson(merged, {
-        topic: ctx.config.topic,
-        structure: ctx.structureLabel,
-        embeddedWords: ctx.embeddedWords,
-        customConfig: ctx.config,
-        examType: 'reading_part_a'
-      });
-      lastRawOutput.value = '';
-      lastTruncated.value = false;
-      lastPromptContext.value = null;
+      const record = ctx.examType === 'cloze'
+        ? (await import('@/utils/examPlugins/cloze')).parseClozeJson(merged, { config: ctx.config, structure: ctx.structureLabel })
+        : ctx.examType === 'new_type'
+          ? parseNewTypeJson(merged, { config: ctx.config, structure: ctx.structureLabel, subtype: ctx.config.newTypeSubtype })
+          : parseReadingJson(merged, {
+            topic: ctx.config.topic,
+            structure: ctx.structureLabel,
+            embeddedWords: ctx.embeddedWords,
+            customConfig: ctx.config,
+            examType: 'reading_part_a'
+          });
+      exam.generatingRawOutput = '';
+      exam.generatingTruncated = false;
+      exam.lastGenMeta = null;
       exam.addPassage(record);
+      activePluginId.value = record.examType || 'reading_part_a';
       activeTab.value = 'practice';
       resetPassageViewState(record);
-      uni.showToast({ title: '续写补全成功，新阅读已入库', icon: 'success' });
+      uni.showToast({ title: '续写补全成功，新试卷已入库', icon: 'success' });
     } catch (parseErr) {
-      const stillTruncated = wasTruncated || looksLikeTruncatedJson(merged);
-      lastTruncated.value = stillTruncated;
-      if (stillTruncated) {
-        genError.value = '续写后输出仍因长度上限被截断，可继续点击「继续生成 / 续写」补全剩余内容。';
-      } else {
-        genError.value = `续写后解析仍失败：${(parseErr as Error)?.message || 'JSON 格式不合规'}。可点击「手动导入 JSON」兜底。`;
-      }
+      exam.generatingTruncated = true;
+      exam.generatingError = `续写后解析仍失败：${(parseErr as Error)?.message || 'JSON 格式不合规'}。可继续续写或手动导入 JSON。`;
     }
-  } catch (err) {
-    if (token !== genRunToken) return;
-    lastTruncated.value = true;
-    genError.value = (err as Error)?.message || '续写过程中出现未知错误。';
   } finally {
-    if (token === genRunToken) {
-      generating.value = false;
-      activeGenChannel.value = '';
-    }
+    exam.generating = false;
+    exam.generatingChannel = '';
+    exam.generatingStatus = '';
+  }
+}
+
+/* ── 完形内联空位交互 ── */
+function clozeBlankLabel(tok: ClozeToken): string {
+  const num = tok.blankNumber ?? 1;
+  const p = activePassage.value;
+  if (!p) return `[${num}]`;
+  const idx = tok.questionIndex ?? num - 1;
+  const q = p.questions[idx];
+  const picked = typeof p.userAnswers[idx] === 'number' ? p.userAnswers[idx] : null;
+  if (q && picked !== null && q.options[picked]) {
+    return `${num}. ${q.options[picked]}`;
+  }
+  return `[${num}]`;
+}
+
+function clozeBlankClasses(tok: ClozeToken): Record<string, boolean> {
+  const p = activePassage.value;
+  const idx = tok.questionIndex ?? ((tok.blankNumber ?? 1) - 1);
+  const q = p?.questions[idx];
+  const picked = p && typeof p.userAnswers[idx] === 'number' ? p.userAnswers[idx] : null;
+  return {
+    'is-filled': picked !== null,
+    'is-active': Boolean(q && focusedQuestionId.value === q.id),
+    'is-correct': Boolean(p?.submitted && q && picked === q.answer),
+    'is-wrong': Boolean(p?.submitted && q && picked !== q.answer)
+  };
+}
+
+function onClickClozeBlank(tok: ClozeToken) {
+  const p = activePassage.value;
+  if (!p) return;
+  const idx = tok.questionIndex ?? ((tok.blankNumber ?? 1) - 1);
+  const q = p.questions[idx];
+  if (!q) return;
+  focusedQuestionId.value = q.id;
+  if (typeof uni !== 'undefined' && typeof uni.pageScrollTo === 'function') {
+    uni.pageScrollTo({ selector: `#exam-q-${q.id}`, duration: 240 });
   }
 }
 
 /* ── 正文查词 ── */
-function onClickToken(tok: ReadingToken) {
+function onClickToken(tok: ClozeToken) {
   if (!tok.isWord) return;
   selectedSurfaceWord.value = tok.text;
   selectedWordItem.value = lookupCoreWord(tok.text);
@@ -2045,6 +1969,7 @@ function jumpToPassageQuestion(passageId: string, qid: string) {
 function openArchivePassage(passageId: string) {
   exam.setActivePassage(passageId);
   const target = exam.archive.find((item) => item.id === passageId);
+  if (target) activePluginId.value = target.examType || 'reading_part_a';
   activeTab.value = 'practice';
   resetPassageViewState(target ?? null);
 }
@@ -2144,16 +2069,27 @@ onLoad((query) => {
 
 onShow(() => {
   triggerChillBgm();
+  const readyId = exam.consumeLastGeneratedId();
+  if (readyId) {
+    const readyRecord = exam.archive.find((item) => item.id === readyId);
+    if (readyRecord) {
+      exam.setActivePassage(readyRecord.id);
+      activePluginId.value = readyRecord.examType || 'reading_part_a';
+      activeTab.value = 'practice';
+      resetPassageViewState(readyRecord);
+      uni.showToast({ title: '后台新题已就绪', icon: 'success' });
+    }
+  }
   syncAiContext();
 });
 
 onUnload(() => {
-  genRunToken += 1;
+  // 退出页面绝不中止 exam store 后台出题任务
   aiContext.clearContext('exam');
 });
 
 onBeforeUnmount(() => {
-  genRunToken += 1;
+  // 退出页面绝不中止 exam store 后台出题任务
   aiContext.clearContext('exam');
 });
 </script>
@@ -3821,5 +3757,155 @@ html.is-wide .exam-page .exam-list-wrap {
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
   padding-bottom: 80rpx;
+}
+
+/* ── 完形填空内联空位 & 新题型 Part B 选项池/7键速选 ── */
+.exam-cloze-blank {
+  display: inline-block;
+  margin: 0 6rpx;
+  padding: 2rpx 14rpx;
+  border-radius: 10rpx;
+  border: 1rpx dashed rgba(var(--accent-rgb), 0.55);
+  background: rgba(var(--accent-rgb), 0.08);
+  color: var(--accent-ink);
+  font-size: 24rpx;
+  font-weight: 720;
+  line-height: 1.4;
+  vertical-align: baseline;
+}
+.exam-cloze-blank.is-filled {
+  border-style: solid;
+  background: rgba(var(--accent-rgb), 0.16);
+}
+.exam-cloze-blank.is-active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3rpx rgba(var(--accent-rgb), 0.22);
+}
+.exam-cloze-blank.is-correct {
+  border-color: rgba(22, 136, 95, 0.72);
+  background: rgba(22, 136, 95, 0.14);
+  color: var(--success);
+}
+.exam-cloze-blank.is-wrong {
+  border-color: rgba(215, 76, 100, 0.72);
+  background: rgba(215, 76, 100, 0.14);
+  color: var(--danger);
+}
+.exam-bank-card {
+  margin-top: 18rpx;
+  padding: 20rpx 22rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+.exam-bank-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+.exam-bank-title {
+  font-size: 26rpx;
+  font-weight: 760;
+  color: var(--text);
+}
+.exam-bank-sub {
+  font-size: 20rpx;
+  color: var(--text-secondary);
+}
+.exam-bank-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+.exam-bank-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12rpx;
+  padding: 12rpx 14rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+}
+.exam-bank-item.is-used {
+  opacity: 0.74;
+  border-color: rgba(var(--accent-rgb), 0.34);
+}
+.exam-bank-key {
+  flex: 0 0 auto;
+  width: 38rpx;
+  height: 38rpx;
+  border-radius: 10rpx;
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-ink);
+  font-size: 22rpx;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.exam-bank-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+.exam-bank-text {
+  font-size: 23rpx;
+  line-height: 1.48;
+  color: var(--text);
+}
+.exam-bank-zh {
+  font-size: 20rpx;
+  line-height: 1.44;
+  color: var(--text-secondary);
+}
+.exam-bank-used-tag {
+  flex: 0 0 auto;
+  font-size: 18rpx;
+  font-weight: 720;
+  color: var(--accent-ink);
+}
+.exam-newtype-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  margin-top: 8rpx;
+}
+.exam-newtype-btn {
+  flex: 1 0 11%;
+  min-width: 68rpx;
+  height: 64rpx;
+  margin: 0;
+  padding: 0;
+  border-radius: 14rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 24rpx;
+  font-weight: 760;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.exam-newtype-btn::after { border: 0; }
+.exam-newtype-btn.is-selected {
+  border-color: var(--accent);
+  background: rgba(var(--accent-rgb), 0.18);
+  color: var(--accent-ink);
+}
+.exam-newtype-btn.is-correct-opt {
+  border-color: var(--success);
+  background: rgba(22, 136, 95, 0.18);
+  color: var(--success);
+}
+.exam-newtype-btn.is-wrong-opt {
+  border-color: var(--danger);
+  background: rgba(215, 76, 100, 0.18);
+  color: var(--danger);
+}
+.exam-newtype-btn.is-dimmed {
+  opacity: 0.45;
 }
 </style>

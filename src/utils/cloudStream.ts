@@ -8,10 +8,12 @@
  */
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import {
+  isUnsupportedReasoningParamError,
   isValidApiBase,
   isValidApiKey,
   normalizeApiKey,
   resolveModelsEndpoint,
+  stripReasoningEffortParams,
   type AiConfig
 } from '@/utils/ai';
 import { buildRequestBody, parseReply, resolveEndpoint } from '@/utils/chat';
@@ -123,7 +125,14 @@ export async function streamChat(
   if (!endpoint) {
     return { ok: false, text: '', error: '还没配置好：需要打开联网、填好接口地址和 Key。' };
   }
-  const body = buildRequestBody(messages, config.model, systemPrompt, true, options?.maxTokens);
+  const body = buildRequestBody(
+    messages,
+    config.model,
+    systemPrompt,
+    true,
+    options?.maxTokens,
+    { reasoningEffort: config.reasoningEffort, apiBase: config.apiBase }
+  );
   const timeoutMs = Number.isFinite(Number(options?.timeoutMs)) && Number(options?.timeoutMs) > 0
     ? Number(options?.timeoutMs)
     : DEFAULT_STREAM_TIMEOUT_MS;
@@ -171,14 +180,37 @@ export async function streamChat(
         });
       });
 
-      const res = await Promise.race([
-        CloudStream.stream({
-          url: endpoint.url,
-          headers: endpoint.headers,
-          body: body as unknown as Record<string, unknown>
-        }),
-        timeoutPromise
-      ]);
+      let res: { text?: string; finishReason?: string; truncated?: boolean };
+      try {
+        res = await Promise.race([
+          CloudStream.stream({
+            url: endpoint.url,
+            headers: endpoint.headers,
+            body: body as unknown as Record<string, unknown>
+          }),
+          timeoutPromise
+        ]);
+      } catch (firstErr) {
+        const firstMsg = (firstErr as Error)?.message || '';
+        const hasReasoningParam = 'reasoning_effort' in body || 'thinking' in body;
+        if (
+          !timedOut
+          && !full
+          && hasReasoningParam
+          && isUnsupportedReasoningParamError(400, firstMsg)
+        ) {
+          res = await Promise.race([
+            CloudStream.stream({
+              url: endpoint.url,
+              headers: endpoint.headers,
+              body: stripReasoningEffortParams(body)
+            }),
+            timeoutPromise
+          ]);
+        } else {
+          throw firstErr;
+        }
+      }
 
       const final = typeof res?.text === 'string' && res.text ? res.text : full;
       const finishReason = (typeof res?.finishReason === 'string' && res.finishReason.trim() && res.finishReason.trim().toLowerCase() !== 'null')
@@ -227,12 +259,23 @@ export async function streamChat(
   armH5Timer();
 
   try {
-    const response = await fetch(endpoint.url, {
+    let response = await fetch(endpoint.url, {
       method: 'POST',
       headers: { ...endpoint.headers, Accept: 'text/event-stream, application/json' },
       body: JSON.stringify(body),
       signal: controller?.signal
     });
+    if (!response.ok && ('reasoning_effort' in body || 'thinking' in body)) {
+      const errText = await response.clone().text().catch(() => '');
+      if (isUnsupportedReasoningParamError(response.status, errText)) {
+        response = await fetch(endpoint.url, {
+          method: 'POST',
+          headers: { ...endpoint.headers, Accept: 'text/event-stream, application/json' },
+          body: JSON.stringify(stripReasoningEffortParams(body)),
+          signal: controller?.signal
+        });
+      }
+    }
     if (!response.ok) {
       return { ok: false, text: '', error: `请求失败（${response.status}）` };
     }

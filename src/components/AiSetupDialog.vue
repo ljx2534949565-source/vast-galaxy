@@ -265,6 +265,21 @@
           </view>
         </view>
 
+        <!-- 思考强度切换 -->
+        <view class="field field-compact">
+          <text class="field-label">思考强度（兼容支持的推理模型）</text>
+          <view class="preset-row">
+            <button
+              v-for="opt in REASONING_EFFORT_OPTIONS"
+              :key="opt.value"
+              class="preset-chip"
+              :class="{ 'is-on': reasoningEffortDraft === opt.value }"
+              @click="reasoningEffortDraft = opt.value"
+            >{{ opt.label }}</button>
+          </view>
+          <text class="field-hint">「自动」不发送额外参数；DeepSeek 官方端点自动映射 thinking 开关，其他端点传 reasoning_effort（不支持时自动回退）。</text>
+        </view>
+
         <view v-if="keyError" class="field-error">{{ keyError }}</view>
         <template v-else>
           <view v-if="mismatch" class="field-warn is-alert">{{ mismatch }}</view>
@@ -287,6 +302,7 @@ import AppIcon from '@/components/AppIcon.vue';
 import { useLabStore } from '@/stores/lab';
 import {
   AI_PRESETS,
+  REASONING_EFFORT_OPTIONS,
   configMismatch,
   filterChatModels,
   isNonChatModel,
@@ -295,8 +311,10 @@ import {
   matchPreset,
   normalizeApiKey,
   normalizeModel,
+  normalizeReasoningEffort,
   type AiPreset,
-  type CloudAiProfile
+  type CloudAiProfile,
+  type ReasoningEffort
 } from '@/utils/ai';
 import { fetchCloudModels } from '@/utils/cloudStream';
 import { playTapFeedback } from '@/utils/feedback';
@@ -331,6 +349,7 @@ const nameDraft = ref('');
 const keyDraft = ref('');
 const baseDraft = ref('');
 const modelDraft = ref('');
+const reasoningEffortDraft = ref<ReasoningEffort>('auto');
 const keyError = ref('');
 const deleteConfirmId = ref('');
 
@@ -391,6 +410,7 @@ function loadDraftFromProfile(profile: CloudAiProfile | null) {
     keyDraft.value = profile.apiKey;
     baseDraft.value = profile.apiBase;
     modelDraft.value = profile.model;
+    reasoningEffortDraft.value = normalizeReasoningEffort(profile.reasoningEffort);
     modelsCacheDraft.value = Array.isArray(profile.modelsCache) ? [...profile.modelsCache] : [];
     modelPickerOpen.value = false;
     return;
@@ -401,6 +421,7 @@ function loadDraftFromProfile(profile: CloudAiProfile | null) {
   keyDraft.value = lab.ai.apiKey;
   baseDraft.value = lab.ai.apiKey ? lab.ai.apiBase : fallbackPreset.apiBase;
   modelDraft.value = lab.ai.apiKey ? lab.ai.model : fallbackPreset.model;
+  reasoningEffortDraft.value = normalizeReasoningEffort(lab.ai.reasoningEffort);
   modelsCacheDraft.value = [];
   modelPickerOpen.value = false;
 }
@@ -591,7 +612,8 @@ function submitKey() {
     apiKey: keyDraft.value,
     apiBase: baseDraft.value,
     model: normalizeModel(modelDraft.value),
-    modelsCache: modelsCacheDraft.value.length ? modelsCacheDraft.value : undefined
+    modelsCache: modelsCacheDraft.value.length ? modelsCacheDraft.value : undefined,
+    reasoningEffort: reasoningEffortDraft.value
   });
   if (!result.ok) {
     keyError.value = result.reason;

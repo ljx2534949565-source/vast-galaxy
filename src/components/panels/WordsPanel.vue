@@ -123,18 +123,23 @@
           </view>
           <text class="entry-arrow emergency-entry-arrow">›</text>
         </button>
-        <button class="exam-entry glass-card fade-up" aria-label="打开英语二真题工坊（AI 阅读）" @click="openExam">
+        <button class="exam-entry glass-card fade-up" aria-label="打开英语二真题工坊" @click="openExam">
           <view class="exam-entry-icon">
             <AppIcon name="book" :size="24" />
           </view>
           <view class="exam-entry-copy">
             <view class="exam-entry-head">
-              <text class="exam-entry-title">英语二真题工坊（AI 阅读）</text>
-              <text class="exam-entry-tag">真题</text>
+              <text class="exam-entry-title">英语二真题工坊</text>
+              <text class="exam-entry-tag">{{ exam.generating ? '出题中…' : (exam.unreadReadyCount > 0 ? '新题就绪' : '真题') }}</text>
             </view>
-            <view class="exam-entry-desc">已刷 {{ exam.totalSubmittedCount }} 篇 · 阅读错题 {{ exam.wrongQuestions.length }} 道 · 点词定位与错词埋入</view>
+            <view class="exam-entry-desc">
+              {{ exam.generating
+                ? (exam.generatingStatus || 'AI 正在后台命制真题，切页不中断…')
+                : `阅读 / 新题型 / 完形 · 已刷 ${exam.totalSubmittedCount} 篇 · 错题 ${exam.wrongQuestions.length} 道` }}
+            </view>
           </view>
-          <view v-if="exam.wrongQuestions.length > 0" class="exam-entry-badge">{{ exam.wrongQuestions.length }}</view>
+          <view v-if="exam.unreadReadyCount > 0" class="exam-entry-badge">NEW</view>
+          <view v-else-if="exam.wrongQuestions.length > 0" class="exam-entry-badge">{{ exam.wrongQuestions.length }}</view>
           <text class="entry-arrow exam-entry-arrow">›</text>
         </button>
         <button

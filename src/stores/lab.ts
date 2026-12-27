@@ -5,6 +5,7 @@ import {
   duplicateCloudProfile as duplicateCloudProfileInConfig,
   isValidApiBase,
   isValidApiKey,
+  normalizeReasoningEffort,
   providerLabel,
   readAiConfig,
   removeCloudProfile as removeCloudProfileInConfig,
@@ -15,7 +16,8 @@ import {
   type AiConfig,
   type AiProvider,
   type CheckResult,
-  type CloudAiProfile
+  type CloudAiProfile,
+  type ReasoningEffort
 } from '@/utils/ai';
 import {
   emptyHealth,
@@ -225,6 +227,7 @@ export const useLabStore = defineStore('lab', {
       apiBase: string;
       model: string;
       modelsCache?: string[];
+      reasoningEffort?: ReasoningEffort;
     }): CheckResult & { profileId?: string } {
       const keyCheck = isValidApiKey(input.apiKey);
       if (!keyCheck.ok) return keyCheck;
@@ -239,12 +242,31 @@ export const useLabStore = defineStore('lab', {
           apiKey: input.apiKey,
           apiBase: input.apiBase,
           model: input.model,
-          modelsCache: input.modelsCache
+          modelsCache: input.modelsCache,
+          reasoningEffort: input.reasoningEffort
         }
       );
       this.ai = config;
       saveAiConfig(this.ai);
       return { ok: true, reason: '', profileId: profile.id };
+    },
+    /** 实时切换当前激活配置的思考强度（同步镜像顶层与激活配置并落盘） */
+    setReasoningEffort(effort: ReasoningEffort): void {
+      const normalized = normalizeReasoningEffort(effort);
+      const activeId = this.ai.activeProfileId;
+      const profiles = Array.isArray(this.ai.profiles)
+        ? this.ai.profiles.map((item) => (
+          item.id === activeId
+            ? { ...item, reasoningEffort: normalized, updatedAt: Date.now() }
+            : item
+        ))
+        : [];
+      this.ai = {
+        ...this.ai,
+        reasoningEffort: normalized,
+        profiles
+      };
+      saveAiConfig(this.ai);
     },
     /** 一键切换当前激活的云端配置并同步顶层字段 */
     selectCloudProfile(profileId: string): boolean {

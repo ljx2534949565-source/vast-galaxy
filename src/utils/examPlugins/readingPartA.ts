@@ -595,7 +595,7 @@ export interface QuestionGradeResult {
   questionId: string;
   index: number;
   selected: number | null;
-  correctAnswer: 0 | 1 | 2 | 3;
+  correctAnswer: number;
   isCorrect: boolean;
   score: number;
 }

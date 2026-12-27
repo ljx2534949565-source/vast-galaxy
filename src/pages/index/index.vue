@@ -1,5 +1,5 @@
 <template>
-  <view class="page home-index-page" :class="{ 'has-nav': experimental, 'is-turning': turning, 'is-thaw': thaw, 'is-thawing': thawing }">
+  <view class="page home-index-page" :class="{ 'has-nav': experimental, 'is-turning': turning }">
     <view
       class="tab-track"
       :class="{ 'is-turning': turning }"
@@ -21,8 +21,6 @@
         <MusicPanel />
       </view>
     </view>
-
-    <view v-if="turning" class="tab-transition-veil" :style="veilStyle" aria-hidden="true" />
 
     <BottomNav v-if="experimental" :current="tab" :preview="previewTab" :sync="turning" @pick="go" />
   </view>
@@ -50,8 +48,7 @@ import {
   poseTransform,
   settleMs,
   shouldCommit,
-  spanMs,
-  transitionSurfaceOpacity
+  spanMs
 } from '@/utils/tabMotion';
 
 const TAB_KEY = 'ky_v1_tab';
@@ -74,85 +71,20 @@ const liveTabs = ref<number[]>([]);
 /** 已经确定要翻过去、但 tab 还没提交：底栏胶囊提前跟着走 */
 const previewTab = ref<number | null>(null);
 
-/* ── 纯 GPU 转场渐变衔接层 + 落地玻璃 opacity 渐变（v6.1.4）──
+/* ── 轻量纯色补偿转场（零额外 GPU 合成层）──
    转场期间面板里的 backdrop-filter 被整片关掉（3D 变换下每帧重采样，必闪）。
-   面板自身随 offset 做 panelOpacity() 平滑过渡，同时叠加极轻的 .tab-transition-veil。
-   落地时在 .home-index-page 上将卡片的静态毛玻璃放在 ::before 伪元素上：
-   首帧 (.is-thaw) 恢复静态 backdrop-filter 但保持 ::before opacity: 0，
-   下一帧 (.is-thawing) 仅以纯 GPU opacity 420ms 淡入至 1，
-   彻底消除「透明 → 半透明」的 1 帧硬跳变且严守零 backdrop-filter 补间红线。 */
-const veilOpacity = ref(0);
-const veilStyle = computed(() => ({
-  opacity: String(veilOpacity.value)
-}));
-
-const thaw = ref(false);
-const thawing = ref(false);
-const THAW_MS = 420;
-let thawFrame = 0;
-let thawTimer = 0;
-
-function isGlassOff(): boolean {
-  return typeof document !== 'undefined' && document.documentElement.classList.contains('glass-off');
-}
-
-function endThaw() {
-  if (thawFrame && typeof window !== 'undefined') window.cancelAnimationFrame(thawFrame);
-  thawFrame = 0;
-  if (thawTimer && typeof window !== 'undefined') window.clearTimeout(thawTimer);
-  thawTimer = 0;
-  thaw.value = false;
-  thawing.value = false;
-}
-
-function startThaw() {
-  if (thawFrame && typeof window !== 'undefined') window.cancelAnimationFrame(thawFrame);
-  thawFrame = 0;
-  if (thawTimer && typeof window !== 'undefined') window.clearTimeout(thawTimer);
-  thawTimer = 0;
-  if (isGlassOff() || reduceMotion() || typeof window === 'undefined') {
-    endThaw();
-    return;
-  }
-  thawFrame = window.requestAnimationFrame(() => {
-    if (typeof document !== 'undefined') void document.documentElement.offsetHeight;
-    thawFrame = window.requestAnimationFrame(() => {
-      thawFrame = 0;
-      thawing.value = true;
-      thaw.value = false;
-      thawTimer = window.setTimeout(() => {
-        thawTimer = 0;
-        thawing.value = false;
-      }, THAW_MS + 80);
-    });
-  });
-}
-
-function veilEl(): HTMLElement | null {
-  if (typeof document === 'undefined') return null;
-  return document.querySelector('.tab-transition-veil') as HTMLElement | null;
-}
-
-function setVeilOpacity(value: number) {
-  veilOpacity.value = value;
-  const veil = veilEl();
-  if (veil) veil.style.opacity = String(value);
-}
+   不创建任何额外的 ::before 毛玻璃伪元素或全屏遮罩合成层，避免撑爆移动端显存
+   导致滑屏瓦片撕裂；仅在 .is-turning 期间通过纯色变量微补偿卡片底色对比度。 */
 
 /**
- * 落地：面板回到文档流、页面解锁，并启动纯 GPU ::before opacity 玻璃渐入。
+ * 落地：面板回到文档流、页面解锁。
  */
 function land(after?: () => void) {
-  const shouldThaw = !isGlassOff() && !reduceMotion();
-  thaw.value = shouldThaw;
-  thawing.value = false;
   turning.value = false;
   liveTabs.value = [];
-  veilOpacity.value = 0;
   turn = null;
   nextTick(() => {
     after?.();
-    if (shouldThaw) startThaw();
   });
 }
 
@@ -254,10 +186,6 @@ function paint(progress: number) {
     }
     placePanel(el, visual(value) - base, width);
   }
-  const norm = turn.blocked || turn.span <= 0
-    ? 0
-    : Math.min(1, Math.max(0, progress / turn.span));
-  setVeilOpacity(transitionSurfaceOpacity(norm));
 }
 
 function flush() {
@@ -323,12 +251,6 @@ function clearPanels() {
     el.style.zIndex = '';
     el.style.removeProperty('--tab-shift');
   }
-  const veil = veilEl();
-  if (veil) {
-    veil.style.transition = '';
-    veil.style.opacity = '';
-  }
-  veilOpacity.value = 0;
 }
 
 /**
@@ -339,7 +261,6 @@ function beginTurn(to: number, dir: 1 | -1, span: number, blocked: boolean) {
   /* 兜底：实验性功能关着时只有一屏，不存在「翻到哪」这回事。
      正常路径已经在 onTouchStart 拦住了，这里防的是以后新加的调用点。 */
   if (!experimental.value) return;
-  endThaw();
   turn = {
     from: tab.value,
     to,
@@ -357,14 +278,11 @@ function beginTurn(to: number, dir: 1 | -1, span: number, blocked: boolean) {
   for (let i = 1; i < span; i++) live.push(TAB_ORDER[visual(tab.value) + dir * i]);
   if (!blocked) live.push(to);
   liveTabs.value = live.filter((v) => typeof v === 'number');
-  veilOpacity.value = 0;
   turning.value = true;
   nextTick(() => {
     if (!turn) return;
     // 首帧先不带过渡：起手就是要跟手，不能从上一处位置滑过来
     for (const el of panels()) el.style.transition = 'none';
-    const veil = veilEl();
-    if (veil) veil.style.transition = 'none';
     paint(0);
   });
 }
@@ -385,11 +303,6 @@ function finish(commit: boolean) {
     el.style.transition = transitionCss;
     // 读一次布局，让浏览器先把「起点」记下来，否则同一帧里改两端不会补间
     void el.offsetWidth;
-  }
-  const veil = veilEl();
-  if (veil) {
-    veil.style.transition = `opacity ${ms}ms ${TAB_SETTLE_EASING}`;
-    void veil.offsetWidth;
   }
   paint(target);
 
@@ -447,11 +360,6 @@ function go(next: number) {
         el.style.transition = transitionCss;
         void el.offsetWidth;
       }
-      const veil = veilEl();
-      if (veil) {
-        veil.style.transition = `opacity ${ms}ms ${TAB_SETTLE_EASING}`;
-        void veil.offsetWidth;
-      }
       state.progress = span;
       paint(span);
       whenSettled(animate, ms, () => {
@@ -479,8 +387,6 @@ watch(experimental, (on) => {
     liveTabs.value = [];
     previewTab.value = null;
   }
-  endThaw();
-  veilOpacity.value = 0;
   go(0);
 });
 
@@ -513,9 +419,7 @@ function flushRequestedTab() {
     turning.value = false;
     liveTabs.value = [];
     previewTab.value = null;
-    veilOpacity.value = 0;
   }
-  endThaw();
   go(requested);
 }
 
@@ -745,8 +649,6 @@ onBeforeUnmount(() => {
   aiRuntime.setFullScreenAiActive(false);
   cancelFrame();
   stopSettle();
-  endThaw();
-  veilOpacity.value = 0;
   previewTab.value = null;
   if (turn) {
     clearPanels();
@@ -800,19 +702,14 @@ onBeforeUnmount(() => {
   overflow: hidden;
   backface-visibility: hidden;
   transform-origin: 50% 50%;
-  will-change: transform, opacity;
+  will-change: transform;
 }
-/* 纯 GPU 转场渐变衔接层：仅在 turning 期间挂载、不拦截触控。
-   opacity 由 transitionSurfaceOpacity() 驱动，随进度柔和升起再在落地瞬间归 0，
-   消除旋转切换的明暗与透明度硬跳变；严禁添加 backdrop-filter / filter。 */
-.tab-transition-veil {
-  position: absolute;
-  inset: 0;
-  z-index: 22;
-  pointer-events: none;
-  opacity: 0;
-  background: linear-gradient(145deg, var(--bg), var(--bg-deep));
-  will-change: opacity;
+/* 转场期间无条件关掉面板里的毛玻璃：perspective + rotateY 下 backdrop-filter
+   每帧都要在 3D 空间重采样背景，还会把另一块正在转的面板采进去 —— 这是采样
+   逻辑问题，不是算力问题。底栏不在面板里，不受这条影响。 */
+.page.is-turning :deep(.tab-panel *) {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 /* 起手时页面滚到哪，转场层就从哪开始铺：内容整体上移同样的距离 */
 .tab-panel.is-live > :first-child {
@@ -824,50 +721,17 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
-/* ── 首页 4 Tab 纯 GPU 玻璃渐变落地（v6.1.4）──────────────────────
-   将首页面板内 .glass-card 的静态 backdrop-filter 迁至未占用的 ::before 伪元素：
-   - 卡片本体仅设 position: relative; z-index: 0（建立普通 Stacking Context 而非
-     Backdrop Root，绝不加 isolation: isolate），保证 ::before 正常采样底层壁纸；
-   - 转场期间关闭面板内毛玻璃并将 ::before 置为 opacity: 0，避免 3D 旋转重采样闪烁；
-   - 落地首帧 (.is-thaw) 恢复静态 backdrop-filter 并保持 ::before opacity: 0，
-     下一帧 (.is-thawing) 仅以纯 GPU opacity 420ms 过渡至 1，
-     彻底消除控件从透明到半透明的 1 帧硬跳变（零 backdrop-filter / blur 补间动画）。 */
-.home-index-page .tab-panel .glass-card:not(.theme-epic):not(.theme-astra) {
-  position: relative;
-  z-index: 0;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+/* 转场期间仅做零成本纯色变量补偿（不新建任何 ::before / backdrop-filter 合成层），
+   缓解 3D 滑屏暂时关闭实时毛玻璃时的透明落差，同时杜绝显存爆裂导致的瓦片撕裂。 */
+.home-index-page.is-turning {
+  --surface: rgba(255, 255, 255, 0.78);
+  --surface-strong: rgba(255, 255, 255, 0.92);
+  --glass-tint: rgba(255, 255, 255, 0.72);
 }
-.home-index-page .tab-panel .glass-card:not(.theme-epic):not(.theme-astra)::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  z-index: -1;
-  pointer-events: none;
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
-  opacity: 1;
-}
-html.glass-off .home-index-page .tab-panel .glass-card::before {
-  display: none;
-}
-.home-index-page.is-turning .tab-panel *,
-.home-index-page.is-turning .tab-panel *::before {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-}
-.home-index-page.is-turning .tab-panel .glass-card:not(.theme-epic):not(.theme-astra)::before {
-  opacity: 0;
-}
-.home-index-page.is-thaw .tab-panel.is-on .glass-card:not(.theme-epic):not(.theme-astra)::before {
-  opacity: 0;
-  will-change: opacity;
-  transition: none;
-}
-.home-index-page.is-thawing .tab-panel.is-on .glass-card:not(.theme-epic):not(.theme-astra)::before {
-  opacity: 1;
-  will-change: opacity;
-  transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1);
+html[data-theme="dark"] .home-index-page.is-turning,
+html.has-photo.photo-dark .home-index-page.is-turning {
+  --surface: rgba(26, 38, 56, 0.80);
+  --surface-strong: rgba(32, 46, 66, 0.92);
+  --glass-tint: rgba(32, 46, 66, 0.74);
 }
 </style>

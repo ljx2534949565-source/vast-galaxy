@@ -6,7 +6,7 @@
  * - 执行层强门控与写入工具撤销回执。
  */
 
-import { normalizeModel } from '@/utils/ai';
+import { applyReasoningEffort, normalizeModel, type ReasoningEffort } from '@/utils/ai';
 import {
   AI_ALL_TOOL_IDS,
   AI_TOOL_META,
@@ -253,6 +253,8 @@ export interface BuildAgentRequestBodyParams {
   temperature?: number;
   protocol?: 'openai' | 'text';
   webSearchReady?: boolean;
+  reasoningEffort?: ReasoningEffort;
+  apiBase?: string;
 }
 
 /**
@@ -296,6 +298,11 @@ export function buildAgentRequestBody(params: BuildAgentRequestBodyParams): Reco
     body.tools = tools;
     body.tool_choice = 'auto';
   }
+  applyReasoningEffort(body, {
+    reasoningEffort: params.reasoningEffort,
+    apiBase: params.apiBase,
+    model: params.model
+  });
 
   return body;
 }
@@ -307,7 +314,7 @@ export interface ParsedToolCall {
   name: string;
   arguments: Record<string, unknown>;
   rawArguments?: string;
-  source: 'openai' | 'fence' | 'tag' | 'bare';
+  source: 'openai' | 'fence' | 'tag' | 'dsml' | 'bare';
 }
 
 export interface ParsedAgentResponse {
@@ -500,13 +507,129 @@ function stripAndExtractBareToolJson(
   return { cleaned: out.join(''), calls };
 }
 
-const CONTROL_TOKEN_RE = /<\|(?:eot_id|endoftext|im_end|im_start|end|assistant|user|system|tool_call|\/tool_call|tool_calls_section_begin|tool_calls_section_end|tool_call_begin|tool_call_end|tool_call_argument_begin|tool_call_argument_end|call|\/call|plugin|\/plugin)\|>|<\/?tool_call>|<\/s>/gi;
-const STRAY_DIAMOND_RE = /[◇◆]+\s*\}?/g;
+/* ── DeepSeek DSML / Anthropic-style <function_calls> 解析与剥离 ── */
+
+const DSML_TAG_PREFIX = '<\\s*(?:[｜|]\\s*){1,2}DSML\\s*(?:[｜|]\\s*){1,2}';
+const DSML_CLOSE_PREFIX = '<\\s*\\/\\s*(?:[｜|]\\s*){1,2}DSML\\s*(?:[｜|]\\s*){1,2}';
+const DSML_CALLS_BLOCK_RE = new RegExp(
+  `${DSML_TAG_PREFIX}(?:calls|function_calls)\\b[^>]*>([\\s\\S]*?)${DSML_CLOSE_PREFIX}(?:calls|function_calls)\\s*>`,
+  'gi'
+);
+const DSML_INVOKE_BLOCK_RE = new RegExp(
+  `${DSML_TAG_PREFIX}invoke\\s+name\\s*=\\s*["']([^"']+)["'][^>]*>([\\s\\S]*?)${DSML_CLOSE_PREFIX}invoke\\s*>`,
+  'gi'
+);
+const DSML_PARAM_BLOCK_RE = new RegExp(
+  `${DSML_TAG_PREFIX}parameter\\s+name\\s*=\\s*["']([^"']+)["']([^>]*)>([\\s\\S]*?)${DSML_CLOSE_PREFIX}parameter\\s*>`,
+  'gi'
+);
+const DSML_PARTIAL_TAIL_RE = /<\s*\/?\s*(?:[｜|]\s*){1,2}DSML\b[\s\S]*$/i;
+const DSML_STRAY_TAG_RE = /<\s*\/?\s*(?:[｜|]\s*){1,2}DSML\s*(?:[｜|]\s*){1,2}[^>]*>/gi;
+const FUNCTION_CALLS_BLOCK_RE = /<function_calls\b[^>]*>([\s\S]*?)<\/function_calls>/gi;
+const STD_INVOKE_BLOCK_RE = /<invoke\s+name\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/invoke>/gi;
+const STD_PARAM_BLOCK_RE = /<parameter\s+name\s*=\s*["']([^"']+)["']([^>]*)>([\s\S]*?)<\/parameter>/gi;
+const FULLWIDTH_SPECIAL_TOKEN_RE = /<[｜|]{1,2}[^｜|>]{1,40}[｜|]{1,2}>/g;
+
+function parseInvokeParams(body: string, paramRe: RegExp): Record<string, unknown> {
+  const args: Record<string, unknown> = {};
+  paramRe.lastIndex = 0;
+  let pm: RegExpExecArray | null = paramRe.exec(body);
+  while (pm !== null) {
+    const paramName = pm[1].trim();
+    const attrs = pm[2] || '';
+    const rawVal = pm[3].trim();
+    const isNonString = /string\s*=\s*["']false["']/i.test(attrs);
+    if (isNonString) {
+      try {
+        args[paramName] = JSON.parse(rawVal);
+      } catch {
+        args[paramName] = rawVal;
+      }
+    } else {
+      args[paramName] = rawVal;
+    }
+    pm = paramRe.exec(body);
+  }
+  return args;
+}
 
 /**
- * 强力清洗助手输出，彻底断绝原始工具调用 JSON、标签与模型控制符泄漏到气泡中：
+ * 解析 DeepSeek `<｜DSML｜calls>...</｜DSML｜calls>`（兼容全角｜、半角|、多空格变体）
+ * 以及标准 `<function_calls><invoke>...</invoke></function_calls>` 文本工具调用。
+ */
+export function parseDsmlToolCalls(
+  text: string,
+  startIndex = 0
+): { cleaned: string; calls: ParsedToolCall[] } {
+  const calls: ParsedToolCall[] = [];
+  let cleaned = String(text ?? '');
+  if (!cleaned) return { cleaned: '', calls };
+
+  const extractInvokes = (block: string, invokeRe: RegExp, paramRe: RegExp) => {
+    invokeRe.lastIndex = 0;
+    let im: RegExpExecArray | null = invokeRe.exec(block);
+    while (im !== null) {
+      const name = im[1].trim();
+      const body = im[2] || '';
+      if (name) {
+        calls.push({
+          id: `dsml_${startIndex + calls.length}`,
+          name,
+          arguments: parseInvokeParams(body, paramRe),
+          source: 'dsml'
+        });
+      }
+      im = invokeRe.exec(block);
+    }
+  };
+
+  cleaned = cleaned.replace(DSML_CALLS_BLOCK_RE, (_, inner: string) => {
+    extractInvokes(inner, DSML_INVOKE_BLOCK_RE, DSML_PARAM_BLOCK_RE);
+    return '';
+  });
+  cleaned = cleaned.replace(DSML_INVOKE_BLOCK_RE, (_, name: string, body: string) => {
+    const cleanName = String(name || '').trim();
+    if (cleanName) {
+      calls.push({
+        id: `dsml_${startIndex + calls.length}`,
+        name: cleanName,
+        arguments: parseInvokeParams(body || '', DSML_PARAM_BLOCK_RE),
+        source: 'dsml'
+      });
+    }
+    return '';
+  });
+  cleaned = cleaned.replace(FUNCTION_CALLS_BLOCK_RE, (_, inner: string) => {
+    extractInvokes(inner, STD_INVOKE_BLOCK_RE, STD_PARAM_BLOCK_RE);
+    return '';
+  });
+  cleaned = cleaned.replace(STD_INVOKE_BLOCK_RE, (_, name: string, body: string) => {
+    const cleanName = String(name || '').trim();
+    if (cleanName && KNOWN_TOOL_NAME_SET.has(cleanName)) {
+      calls.push({
+        id: `dsml_${startIndex + calls.length}`,
+        name: cleanName,
+        arguments: parseInvokeParams(body || '', STD_PARAM_BLOCK_RE),
+        source: 'dsml'
+      });
+      return '';
+    }
+    return _;
+  });
+
+  return { cleaned, calls };
+}
+
+const CONTROL_TOKEN_RE = /<\|(?:eot_id|endoftext|im_end|im_start|end|assistant|user|system|tool_call|\/tool_call|tool_calls_section_begin|tool_calls_section_end|tool_call_begin|tool_call_end|tool_call_argument_begin|tool_call_argument_end|call|\/call|plugin|\/plugin)\|>|<\/?tool_call>|<\/s>/gi;
+const STRAY_DIAMOND_RE = /[◇◆]+\s*\}?/g;
+const STREAM_PARTIAL_TAIL_RE = /(?:<tool_call\b[\s\S]*$|<function_calls\b[\s\S]*$|\[\[TOOL_CALL\b[\s\S]*$|```(?:tool_call|tool-call|toolcall)\b[\s\S]*$)/i;
+
+/**
+ * 强力清洗助手输出，彻底断绝原始工具调用 JSON、DeepSeek DSML 标签与模型控制符泄漏到气泡中：
  * - ```tool_call ... ``` / ```tool-call ... ``` / ```toolcall ... ```
  * - 含工具调用对象的 ```json ... ``` 围栏块
+ * - DeepSeek `<｜DSML｜calls>...</｜DSML｜calls>`（全角｜/半角|/空格变体）与 `<function_calls>`
+ * - 流式尚未闭合的半截 DSML / `<tool_call` / `<function_calls` / `[[TOOL_CALL` 尾巴
  * - [[TOOL_CALL:...]] / <tool_call>...</tool_call> / <|tool_call|>...<|/tool_call|>
  * - 裸露的 JSON 工具调用对象（含嵌套参数）及尾随 `◇}` / `◇` / `<|eot_id|>` / `<|endoftext|>` 等控制符
  */
@@ -514,10 +637,13 @@ export function sanitizeAssistantOutput(raw: string): string {
   let text = String(raw ?? '');
   if (!text) return '';
 
-  // 1. 剥离显式 tool_call 代码块
+  // 1. 剥离 DeepSeek DSML 与 <function_calls> 完整块
+  text = parseDsmlToolCalls(text, 0).cleaned;
+
+  // 2. 剥离显式 tool_call 代码块
   text = text.replace(/```(?:tool_call|tool-call|toolcall)\s*[\s\S]*?```/gi, '');
 
-  // 2. 剥离普通 ```json ... ``` 代码块中实际为工具调用对象的块（保留正常示例代码块）
+  // 3. 剥离普通 ```json ... ``` 代码块中实际为工具调用对象的块（保留正常示例代码块）
   text = text.replace(/```(?:json)?\s*([\s\S]*?)\s*```/gi, (full, body: string) => {
     try {
       const parsed = JSON.parse(body.trim());
@@ -528,20 +654,26 @@ export function sanitizeAssistantOutput(raw: string): string {
     return full;
   });
 
-  // 3. 剥离标签包裹的工具调用
+  // 4. 剥离标签包裹的工具调用
   text = text.replace(/\[\[TOOL_CALL\s*:\s*[\s\S]*?\]\]/gi, '');
   text = text.replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '');
   text = text.replace(/<\|tool_call\|>[\s\S]*?<\|\/tool_call\|>/gi, '');
   text = text.replace(/<\|tool_calls_section_begin\|>[\s\S]*?<\|tool_calls_section_end\|>/gi, '');
 
-  // 4. 剥离正文中裸露的 JSON 工具调用对象及紧随的 `◇}`
+  // 5. 剥离正文中裸露的 JSON 工具调用对象及紧随的 `◇}`
   text = stripAndExtractBareToolJson(text, 0).cleaned;
 
-  // 5. 剥离残留的模型控制符与孤立 `◇}` / `◇`
+  // 6. 剥离流式未闭合的半截 DSML / tool_call / function_calls 尾块
+  text = text.replace(DSML_PARTIAL_TAIL_RE, '');
+  text = text.replace(STREAM_PARTIAL_TAIL_RE, '');
+
+  // 7. 剥离残留的 DSML 孤立标签、全角特殊 token、控制符与孤立 `◇}` / `◇`
+  text = text.replace(DSML_STRAY_TAG_RE, '');
   text = text.replace(CONTROL_TOKEN_RE, '');
+  text = text.replace(FULLWIDTH_SPECIAL_TOKEN_RE, '');
   text = text.replace(STRAY_DIAMOND_RE, '');
 
-  // 6. 收敛多余空行与首尾空白
+  // 8. 收敛多余空行与首尾空白
   return text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
@@ -595,8 +727,12 @@ export function parseToolCallsFromResponse(payloadOrText: unknown): ParsedAgentR
     });
   }
 
+  // 优先解析 DeepSeek DSML / <function_calls> 文本块调用
+  const dsmlScan = parseDsmlToolCalls(text, toolCalls.length);
+  appendUniqueCalls(toolCalls, dsmlScan.calls);
+
   // 解析 ```tool_call ... ``` 围栏块并从正文剔除
-  let cleanedText = text.replace(/```(?:tool_call|tool-call|toolcall)\s*([\s\S]*?)\s*```/gi, (_, jsonBody: string) => {
+  let cleanedText = dsmlScan.cleaned.replace(/```(?:tool_call|tool-call|toolcall)\s*([\s\S]*?)\s*```/gi, (_, jsonBody: string) => {
     const extracted = normalizeParsedBlock(jsonBody, 'fence', toolCalls.length);
     appendUniqueCalls(toolCalls, extracted);
     return '';
@@ -945,6 +1081,8 @@ export interface ToolFollowUpRequest {
   systemPrompt: string;
   contextText?: string;
   maxTokens?: number;
+  reasoningEffort?: ReasoningEffort;
+  apiBase?: string;
 }
 
 export interface ToolFollowUpOutcome {
@@ -1041,7 +1179,9 @@ export async function runToolFollowUp(
     features: req.features,
     systemPrompt: req.systemPrompt,
     contextText: req.contextText,
-    stream: false
+    stream: false,
+    reasoningEffort: req.reasoningEffort,
+    apiBase: req.apiBase
   });
   if (Number.isFinite(req.maxTokens)) {
     followUpBody.max_tokens = req.maxTokens;

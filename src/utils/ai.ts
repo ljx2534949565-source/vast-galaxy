@@ -9,6 +9,62 @@
 
 export type AiProvider = 'local' | 'cloud';
 
+export type ReasoningEffort = 'auto' | 'none' | 'low' | 'medium' | 'high';
+
+export const REASONING_EFFORT_OPTIONS: ReadonlyArray<{
+  value: ReasoningEffort;
+  label: string;
+  shortLabel: string;
+}> = [
+  { value: 'auto', label: '自动', shortLabel: '自动' },
+  { value: 'none', label: '关闭', shortLabel: '关' },
+  { value: 'low', label: '轻度', shortLabel: '低' },
+  { value: 'medium', label: '标准', shortLabel: '中' },
+  { value: 'high', label: '深度', shortLabel: '高' }
+];
+
+export function normalizeReasoningEffort(value: unknown): ReasoningEffort {
+  return value === 'none' || value === 'low' || value === 'medium' || value === 'high'
+    ? value
+    : 'auto';
+}
+
+/**
+ * 将用户选定的思考强度安全写入 OpenAI 兼容请求体：
+ * - `'auto'` 时绝不注入任何额外字段，保持默认行为。
+ * - DeepSeek 官方端点（api.deepseek.com）：使用 `thinking: { type: 'disabled' | 'enabled' }`。
+ * - 其他端点（OpenAI / Gemini / Kimi / GLM / 自定义中转）：写入标准 `reasoning_effort`。
+ */
+export function applyReasoningEffort(
+  body: Record<string, unknown>,
+  config?: { reasoningEffort?: ReasoningEffort; apiBase?: string; model?: string }
+): void {
+  const effort = normalizeReasoningEffort(config?.reasoningEffort);
+  if (effort === 'auto') return;
+  const base = String(config?.apiBase ?? '').toLowerCase();
+  if (/api\.deepseek\.com/i.test(base)) {
+    body.thinking = { type: effort === 'none' ? 'disabled' : 'enabled' };
+    return;
+  }
+  body.reasoning_effort = effort;
+}
+
+/** 判断 400 错误是否因目标端点不支持 reasoning_effort / thinking 参数 */
+export function isUnsupportedReasoningParamError(status: number, errorText: string): boolean {
+  if (status !== 400 && status !== 422) return false;
+  const msg = String(errorText ?? '').toLowerCase();
+  if (!/(reasoning_effort|reasoning|thinking)/.test(msg)) return false;
+  return /(unknown|unrecognized|unsupported|not supported|invalid|extra|unexpected|additional|forbidden|cannot)/.test(msg);
+}
+
+/** 剥离请求体里的思考强度字段（用于旧接口不支持时的自动重试兜底） */
+export function stripReasoningEffortParams(body: Record<string, unknown>): Record<string, unknown> {
+  const next = { ...body };
+  delete next.reasoning_effort;
+  delete next.thinking;
+  return next;
+}
+
 export const AI_STORAGE_KEY = 'ky_v1_ai';
 export const DEFAULT_API_BASE = 'https://api.openai.com/v1';
 /** 默认模型：便宜、够用，写错也能在设置里改 */
@@ -83,6 +139,8 @@ export interface CloudAiProfile {
   model: string;
   /** 缓存已拉取的可用模型 ID 列表 */
   modelsCache?: string[];
+  /** 思考强度：auto 不传参 / none 关闭 / low / medium / high */
+  reasoningEffort?: ReasoningEffort;
   updatedAt: number;
 }
 
@@ -95,6 +153,8 @@ export interface AiConfig {
   apiBase: string;
   /** 模型名，默认 gpt-4o-mini；第三方兼容接口填它自己的名字 */
   model: string;
+  /** 激活配置的思考强度镜像（默认 auto） */
+  reasoningEffort?: ReasoningEffort;
   /** 多套云端配置列表（仅存本机 ky_v1_ai，绝不进入备份包） */
   profiles: CloudAiProfile[];
   /** 当前激活的云端配置 ID；顶层 apiKey/apiBase/model 始终与它镜像同步 */
@@ -112,6 +172,7 @@ export function defaultAiConfig(): AiConfig {
     apiKey: '',
     apiBase: DEFAULT_API_BASE,
     model: DEFAULT_MODEL,
+    reasoningEffort: 'auto',
     profiles: [],
     activeProfileId: '',
     guideAt: 0,
@@ -238,6 +299,7 @@ function normalizeProfile(raw: unknown, index: number, usedIds: Set<string>): Cl
   }
   usedIds.add(id);
   const modelsCache = sanitizeModelsCache(item.modelsCache);
+  const reasoningEffort = normalizeReasoningEffort(item.reasoningEffort);
   const profile: CloudAiProfile = {
     id,
     name: normalizeProfileName(item.name, providerId, index),
@@ -245,6 +307,7 @@ function normalizeProfile(raw: unknown, index: number, usedIds: Set<string>): Cl
     apiBase,
     apiKey,
     model,
+    reasoningEffort,
     updatedAt: Number.isFinite(Number(item.updatedAt)) ? Number(item.updatedAt) : 0
   };
   if (modelsCache !== undefined) profile.modelsCache = modelsCache;
@@ -264,6 +327,7 @@ export function migrateAiConfig(raw: unknown): AiConfig {
   const apiKey = normalizeApiKey(value.apiKey);
   const apiBase = normalizeApiBase(value.apiBase);
   const model = normalizeModel(value.model);
+  const reasoningEffort = normalizeReasoningEffort(value.reasoningEffort);
   const guideAt = Number.isFinite(Number(value.guideAt)) ? Number(value.guideAt) : 0;
   const decidedAt = Number.isFinite(Number(value.decidedAt)) ? Number(value.decidedAt) : 0;
 
@@ -287,6 +351,7 @@ export function migrateAiConfig(raw: unknown): AiConfig {
       apiBase,
       apiKey,
       model,
+      reasoningEffort,
       updatedAt: decidedAt || 0
     });
   }
@@ -301,6 +366,7 @@ export function migrateAiConfig(raw: unknown): AiConfig {
       apiKey: provider === 'local' ? '' : active.apiKey,
       apiBase: active.apiBase,
       model: active.model,
+      reasoningEffort: normalizeReasoningEffort(active.reasoningEffort),
       profiles,
       activeProfileId: active.id,
       guideAt,
@@ -314,6 +380,7 @@ export function migrateAiConfig(raw: unknown): AiConfig {
     apiKey,
     apiBase,
     model,
+    reasoningEffort,
     profiles: [],
     activeProfileId: '',
     guideAt,
@@ -346,9 +413,10 @@ export interface CloudProfileInput {
   apiKey: string;
   model: string;
   modelsCache?: string[];
+  reasoningEffort?: ReasoningEffort;
 }
 
-/** 新增或更新一套云端配置，并设为激活项（顶层 apiKey/apiBase/model 同步镜像） */
+/** 新增或更新一套云端配置，并设为激活项（顶层 apiKey/apiBase/model/reasoningEffort 同步镜像） */
 export function upsertCloudProfile(
   config: AiConfig,
   input: CloudProfileInput,
@@ -367,6 +435,11 @@ export function upsertCloudProfile(
     : existingIdx >= 0
       ? profiles[existingIdx].modelsCache
       : undefined;
+  const reasoningEffort = input.reasoningEffort !== undefined
+    ? normalizeReasoningEffort(input.reasoningEffort)
+    : existingIdx >= 0
+      ? normalizeReasoningEffort(profiles[existingIdx].reasoningEffort)
+      : normalizeReasoningEffort(config.reasoningEffort);
 
   let profile: CloudAiProfile;
   if (existingIdx >= 0) {
@@ -381,6 +454,7 @@ export function upsertCloudProfile(
       apiBase,
       apiKey,
       model,
+      reasoningEffort,
       updatedAt: at,
       ...(modelsCache !== undefined ? { modelsCache } : {})
     };
@@ -394,6 +468,7 @@ export function upsertCloudProfile(
       apiBase,
       apiKey,
       model,
+      reasoningEffort,
       updatedAt: at,
       ...(modelsCache !== undefined ? { modelsCache } : {})
     };
@@ -406,6 +481,7 @@ export function upsertCloudProfile(
       apiBase: profile.apiBase,
       apiKey: profile.apiKey,
       model: profile.model,
+      reasoningEffort: normalizeReasoningEffort(profile.reasoningEffort),
       profiles,
       activeProfileId: profile.id
     },
@@ -423,6 +499,7 @@ export function selectCloudProfile(config: AiConfig, profileId: string): AiConfi
     apiBase: target.apiBase,
     apiKey: target.apiKey,
     model: target.model,
+    reasoningEffort: normalizeReasoningEffort(target.reasoningEffort),
     profiles,
     activeProfileId: target.id
   };
@@ -453,6 +530,7 @@ export function duplicateCloudProfile(
     apiBase: source.apiBase,
     apiKey: source.apiKey,
     model: source.model,
+    reasoningEffort: normalizeReasoningEffort(source.reasoningEffort),
     updatedAt: at,
     ...(source.modelsCache ? { modelsCache: [...source.modelsCache] } : {})
   };
@@ -483,6 +561,7 @@ export function removeCloudProfile(config: AiConfig, profileId: string): AiConfi
       apiBase: next.apiBase,
       apiKey: config.provider === 'local' ? '' : next.apiKey,
       model: next.model,
+      reasoningEffort: normalizeReasoningEffort(next.reasoningEffort),
       profiles,
       activeProfileId: next.id
     };
@@ -492,6 +571,7 @@ export function removeCloudProfile(config: AiConfig, profileId: string): AiConfi
     apiBase: DEFAULT_API_BASE,
     apiKey: '',
     model: DEFAULT_MODEL,
+    reasoningEffort: 'auto',
     profiles: [],
     activeProfileId: ''
   };

@@ -33,7 +33,11 @@ const {
   removeCloudProfile,
   resolveModelsEndpoint,
   isNonChatModel,
-  filterChatModels
+  filterChatModels,
+  normalizeReasoningEffort,
+  applyReasoningEffort,
+  isUnsupportedReasoningParamError,
+  stripReasoningEffortParams
 } = await import('@/utils/ai');
 
 const {
@@ -437,5 +441,38 @@ describe('输出长度档位与本地模型换代瘦身', () => {
       expect(item.url).toMatch(/^https:\/\/www\.modelscope\.cn\//);
       expect(item.url).toContain(item.file);
     }
+  });
+});
+
+describe('reasoningEffort 思考强度参数映射与兼容', () => {
+  it('auto 不注入任何额外字段；DeepSeek 映射 thinking；其他端点映射 reasoning_effort', () => {
+    expect(normalizeReasoningEffort('unknown')).toBe('auto');
+    expect(normalizeReasoningEffort('high')).toBe('high');
+
+    const autoBody: Record<string, unknown> = { model: 'gpt-4o-mini' };
+    applyReasoningEffort(autoBody, { reasoningEffort: 'auto', apiBase: 'https://api.openai.com/v1' });
+    expect('reasoning_effort' in autoBody).toBe(false);
+    expect('thinking' in autoBody).toBe(false);
+
+    const dsOff: Record<string, unknown> = { model: 'deepseek-flash' };
+    applyReasoningEffort(dsOff, { reasoningEffort: 'none', apiBase: 'https://api.deepseek.com' });
+    expect(dsOff.thinking).toEqual({ type: 'disabled' });
+    expect('reasoning_effort' in dsOff).toBe(false);
+
+    const dsOn: Record<string, unknown> = { model: 'deepseek-flash' };
+    applyReasoningEffort(dsOn, { reasoningEffort: 'high', apiBase: 'https://api.deepseek.com' });
+    expect(dsOn.thinking).toEqual({ type: 'enabled' });
+
+    const geminiBody: Record<string, unknown> = { model: 'gemini-3.5-flash-lite' };
+    applyReasoningEffort(geminiBody, {
+      reasoningEffort: 'low',
+      apiBase: 'https://generativelanguage.googleapis.com/v1beta/openai'
+    });
+    expect(geminiBody.reasoning_effort).toBe('low');
+
+    expect(isUnsupportedReasoningParamError(400, 'Unknown parameter: reasoning_effort')).toBe(true);
+    expect(isUnsupportedReasoningParamError(401, 'Invalid API key')).toBe(false);
+    expect(stripReasoningEffortParams({ model: 'x', reasoning_effort: 'high', thinking: { type: 'enabled' } }))
+      .toEqual({ model: 'x' });
   });
 });
