@@ -22,7 +22,7 @@
         v-for="(item, i) in ITEMS"
         :key="item.index"
         class="nav-item"
-        :class="{ 'is-active': current === item.index }"
+        :class="{ 'is-active': highlightedTab === item.index }"
         role="tab"
         :aria-selected="current === item.index"
         :aria-label="item.label"
@@ -57,9 +57,10 @@ const pillScaleY = ref(1);
 /** 每个标签中心相对底栏左边的位置（px），横竖屏/平板变了就重新量 */
 const centers = ref<number[]>([]);
 
+const highlightedTab = computed(() => props.preview ?? props.current);
+
 const activeIndex = computed(() => {
-  const wanted = props.preview ?? props.current;
-  const at = ITEMS.findIndex((item) => item.index === wanted);
+  const at = ITEMS.findIndex((item) => item.index === highlightedTab.value);
   return at < 0 ? 0 : at;
 });
 
@@ -304,8 +305,8 @@ function onItemClick(index: number) {
     0 2rpx 8rpx -2rpx rgba(80, 90, 150, .22);
   opacity: 0;
   transform-origin: center center;
-  transition: transform 460ms cubic-bezier(.2, 1.45, .35, 1), opacity 180ms ease, box-shadow 200ms ease;
-  will-change: transform;
+  transition: transform 460ms cubic-bezier(.2, 1.45, .35, 1), opacity 220ms ease;
+  will-change: transform, opacity;
   pointer-events: none;
 }
 /* 斜着划过玻璃片的一道折射高光 */
@@ -313,7 +314,7 @@ function onItemClick(index: number) {
    曲线也换成和页面同一条，不然页面已经落位、胶囊还在弹，看着是两段动画。
    松手回弹仍用上面的 460ms 弹性曲线，那段是「液态玻璃」的手感来源。 */
 .nav-pill.is-sync {
-  transition: transform 300ms cubic-bezier(.22, .9, .3, 1), opacity 180ms ease, box-shadow 200ms ease;
+  transition: transform 300ms cubic-bezier(.22, .9, .3, 1), opacity 220ms ease;
 }
 
 .nav-pill::after {
@@ -345,17 +346,17 @@ function onItemClick(index: number) {
   background: transparent;
   color: var(--text-secondary);
   line-height: 1.1;
-  transition: color 180ms ease, transform 120ms ease;
+  transition: transform 140ms ease, opacity 180ms ease;
 }
 .nav-item::after { border: 0; }
 .nav-item:active { transform: scale(.96); }
-.nav-icon { display: flex; align-items: center; justify-content: center; opacity: .82; transition: opacity 180ms ease, transform 180ms ease; }
-.nav-label { font-size: 20rpx; font-weight: 700; letter-spacing: 1rpx; }
+.nav-icon { display: flex; align-items: center; justify-content: center; opacity: .72; transition: opacity 220ms cubic-bezier(.22, .9, .3, 1), transform 220ms cubic-bezier(.22, .9, .3, 1); will-change: transform, opacity; }
+.nav-label { font-size: 20rpx; font-weight: 700; letter-spacing: 1rpx; opacity: .78; transition: opacity 220ms cubic-bezier(.22, .9, .3, 1); }
 
-/* 选中态交给胶囊，标签本身只提亮文字，不再叠一层浅紫实底 */
+/* 选中态交给胶囊，标签本身只靠纯 GPU opacity/transform 提亮，消除切换瞬间闪烁 */
 .nav-item.is-active { color: var(--text); }
-.nav-item.is-active .nav-icon { color: var(--accent-ink); opacity: 1; transform: translateY(-1rpx); }
-.nav-item.is-active .nav-label { color: var(--text); }
+.nav-item.is-active .nav-icon { color: var(--accent-ink); opacity: 1; transform: translate3d(0, -1rpx, 0); }
+.nav-item.is-active .nav-label { color: var(--text); opacity: 1; }
 
 /* 胶囊顶上那一小段渐变：玻璃片里的一根发光条 */
 .nav-glint {
@@ -368,10 +369,11 @@ function onItemClick(index: number) {
   border-radius: 999rpx;
   background: linear-gradient(90deg, var(--accent), var(--accent-2));
   opacity: 0;
-  transform: scaleX(.4);
-  transition: opacity 200ms ease, transform 200ms ease;
+  transform: translate3d(0, 0, 0) scaleX(.4);
+  transition: opacity 220ms cubic-bezier(.22, .9, .3, 1), transform 220ms cubic-bezier(.22, .9, .3, 1);
+  will-change: transform, opacity;
 }
-.nav-item.is-active .nav-glint { opacity: 1; transform: scaleX(1); }
+.nav-item.is-active .nav-glint { opacity: 1; transform: translate3d(0, 0, 0) scaleX(1); }
 
 @media (min-width: 768px) {
   .nav-layer { padding-bottom: calc(22rpx + max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px))); }

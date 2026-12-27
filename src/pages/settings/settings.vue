@@ -570,6 +570,47 @@
           <text>已彻底卸载全部工具定义，零额外 Token 消耗</text>
         </view>
 
+        <!-- 2.5 AI 输出长度上限 -->
+        <view class="aic-len-section">
+          <view class="aic-len-head">
+            <text class="aic-row-name">AI 输出长度上限</text>
+            <text class="aic-status-badge aic-len-badge" :class="{ 'is-custom': settings.aiOutputLength === 'custom' }">
+              {{ aiOutputLengthBadgeLabel }}
+            </text>
+          </view>
+
+          <view class="aic-len-row">
+            <button
+              v-for="spec in AI_OUTPUT_LENGTH_PRESETS"
+              :key="spec.id"
+              class="aic-len-chip"
+              :class="{ active: settings.aiOutputLength === spec.id }"
+              :aria-pressed="settings.aiOutputLength === spec.id"
+              @click="pickAiOutputLength(spec.id)"
+            >
+              <text class="aic-len-label">{{ spec.label }}</text>
+              <text class="aic-len-tokens">{{ spec.cloudMaxTokens }}</text>
+            </button>
+          </view>
+          <view class="aic-len-note">标准 / 长文档兼容 Gemini 3/4 等思考链模型，防止正文半路截断</view>
+
+          <view class="aic-len-custom-row">
+            <text class="aic-len-custom-label">自定义上限</text>
+            <input
+              v-model="aiMaxTokensDraft"
+              class="aic-len-input"
+              type="number"
+              :placeholder="`${AI_OUTPUT_LENGTH_MIN}–${AI_OUTPUT_LENGTH_MAX}`"
+              @blur="commitAiMaxTokens"
+              @confirm="commitAiMaxTokens"
+            />
+            <button class="aic-len-apply" @click="commitAiMaxTokens">应用</button>
+          </view>
+          <view class="aic-len-summary">
+            云端 {{ settings.resolvedCloudMaxTokens('chat') }} tokens · 本地 {{ settings.resolvedLocalPredict }} tokens（范围 {{ AI_OUTPUT_LENGTH_MIN }}–{{ AI_OUTPUT_LENGTH_MAX }}）
+          </view>
+        </view>
+
         <!-- 3. 可折叠展开的「深度自定义各项能力」区域 -->
         <button
           class="aic-fold-btn"
@@ -894,7 +935,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { onShow } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
 import SystemPromptDialog from '@/components/SystemPromptDialog.vue';
@@ -905,11 +946,15 @@ import { useSettingsStore } from '@/stores/settings';
 import { useLabStore } from '@/stores/lab';
 import {
   AI_COMPLEXITY_PRESETS,
+  AI_OUTPUT_LENGTH_MAX,
+  AI_OUTPUT_LENGTH_MIN,
+  AI_OUTPUT_LENGTH_PRESETS,
   AI_READ_TOOL_IDS,
   AI_TOOL_META,
   AI_WRITE_TOOL_IDS,
   countActiveAiTools,
   type AiFeatureFlags,
+  type AiOutputLengthPreset,
   type AiToolId,
   type WebSearchProvider
 } from '@/utils/aiComplexity';
@@ -1025,6 +1070,38 @@ const wsEndpointDraft = ref(settings.webSearchEndpoint || '');
 const wsKeyDraft = ref(settings.webSearchKey || '');
 const wsTesting = ref(false);
 const wsTestResult = ref<{ ok: boolean; text: string } | null>(null);
+const aiMaxTokensDraft = ref(String(settings.aiMaxTokens));
+
+const aiOutputLengthBadgeLabel = computed(() => {
+  const cur = settings.aiOutputLength;
+  if (cur === 'custom') return '自定义';
+  const hit = AI_OUTPUT_LENGTH_PRESETS.find((item) => item.id === cur);
+  return hit ? `${hit.label} (${hit.cloudMaxTokens})` : '标准';
+});
+
+watch(
+  () => settings.aiMaxTokens,
+  (val) => {
+    aiMaxTokensDraft.value = String(val);
+  }
+);
+
+function pickAiOutputLength(id: Exclude<AiOutputLengthPreset, 'custom'>) {
+  settings.setAiOutputLength(id);
+  aiMaxTokensDraft.value = String(settings.aiMaxTokens);
+  void playTapFeedback();
+}
+
+function commitAiMaxTokens() {
+  const raw = Number(String(aiMaxTokensDraft.value).trim());
+  if (!Number.isFinite(raw) || raw <= 0) {
+    aiMaxTokensDraft.value = String(settings.aiMaxTokens);
+    return;
+  }
+  settings.setAiMaxTokens(raw);
+  aiMaxTokensDraft.value = String(settings.aiMaxTokens);
+  void playTapFeedback();
+}
 
 const aiPresetBadgeLabel = computed(() => {
   const p = settings.aiComplexityPreset;
@@ -1161,6 +1238,7 @@ onShow(() => {
   cheerDraft.value = { ...settings.cheerCustom };
   wsEndpointDraft.value = settings.webSearchEndpoint || '';
   wsKeyDraft.value = settings.webSearchKey || '';
+  aiMaxTokensDraft.value = String(settings.aiMaxTokens);
 });
 
 /** 三档主题：自动跟随系统 / 固定浅色 / 固定深色 */
@@ -1877,6 +1955,78 @@ html[data-theme="dark"] :deep(.uni-slider-thumb) { box-shadow: 0 0 0 6rpx rgba(2
   font-weight: 680;
   line-height: 1.4;
 }
+.aic-len-section {
+  margin-top: 18rpx;
+  padding: 18rpx;
+  border-radius: 18rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+.aic-len-head { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; }
+.aic-len-badge { font-size: 18rpx; padding: 4rpx 14rpx; }
+.aic-len-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10rpx; }
+.aic-len-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3rpx;
+  min-height: 76rpx;
+  margin: 0;
+  padding: 10rpx 8rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  color: var(--text-secondary);
+  line-height: 1.25;
+  transition: transform 120ms ease, opacity 140ms ease;
+}
+.aic-len-chip::after { border: 0; }
+.aic-len-chip:active { transform: scale(.96); }
+.aic-len-chip.active {
+  border-color: var(--accent-ink);
+  background: var(--accent-gradient-soft);
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 3rpx var(--glow);
+}
+.aic-len-label { font-size: 22rpx; font-weight: 740; white-space: nowrap; }
+.aic-len-tokens { font-size: 17rpx; opacity: .82; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.aic-len-note { color: var(--text-secondary); font-size: 19rpx; line-height: 1.45; }
+.aic-len-custom-row { display: flex; align-items: center; gap: 10rpx; }
+.aic-len-custom-label { flex: none; color: var(--text); font-size: 21rpx; font-weight: 700; white-space: nowrap; }
+.aic-len-input {
+  flex: 1;
+  min-width: 0;
+  height: 66rpx;
+  padding: 0 16rpx;
+  box-sizing: border-box;
+  border-radius: 12rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 22rpx;
+  font-variant-numeric: tabular-nums;
+}
+.aic-len-apply {
+  flex: none;
+  height: 66rpx;
+  line-height: 66rpx;
+  margin: 0;
+  padding: 0 20rpx;
+  border-radius: 12rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), .42);
+  background: var(--surface);
+  color: var(--accent-ink);
+  font-size: 20rpx;
+  font-weight: 720;
+  transition: transform 120ms ease, opacity 140ms ease;
+}
+.aic-len-apply::after { border: 0; }
+.aic-len-apply:active { transform: scale(.96); }
+.aic-len-summary { color: var(--accent-ink); font-size: 19rpx; font-weight: 680; font-variant-numeric: tabular-nums; }
 .aic-fold-btn {
   display: flex;
   align-items: center;
@@ -2061,5 +2211,13 @@ html.glass-off .settings-page .ai-complexity-card {
 }
 html.is-wide .settings-page .aic-ws-providers {
   grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+html[data-theme="dark"] .settings-page .aic-len-section,
+html.has-photo.photo-dark .settings-page .aic-len-section {
+  background: rgba(var(--accent-rgb), .08);
+}
+html[data-theme="dark"] .settings-page .aic-len-summary,
+html.has-photo.photo-dark .settings-page .aic-len-summary {
+  color: var(--accent-ink);
 }
 </style>

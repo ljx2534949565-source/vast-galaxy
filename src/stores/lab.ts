@@ -2,18 +2,20 @@ import { defineStore } from 'pinia';
 import {
   canUseCloud,
   defaultAiConfig,
+  duplicateCloudProfile as duplicateCloudProfileInConfig,
   isValidApiBase,
   isValidApiKey,
-  normalizeApiBase,
-  normalizeApiKey,
-  normalizeModel,
   providerLabel,
   readAiConfig,
+  removeCloudProfile as removeCloudProfileInConfig,
   saveAiConfig,
+  selectCloudProfile as selectCloudProfileInConfig,
   switchProvider,
+  upsertCloudProfile,
   type AiConfig,
   type AiProvider,
-  type CheckResult
+  type CheckResult,
+  type CloudAiProfile
 } from '@/utils/ai';
 import {
   emptyHealth,
@@ -101,6 +103,12 @@ export const useLabStore = defineStore('lab', {
     aiReady: (state) => state.ai.provider !== null,
     aiLabel: (state) => providerLabel(state.ai.provider),
     cloudReady: (state) => canUseCloud(state.ai),
+    cloudProfiles: (state): CloudAiProfile[] => (Array.isArray(state.ai.profiles) ? state.ai.profiles : []),
+    activeCloudProfile: (state): CloudAiProfile | null => {
+      const profiles = Array.isArray(state.ai.profiles) ? state.ai.profiles : [];
+      if (!profiles.length) return null;
+      return profiles.find((item) => item.id === state.ai.activeProfileId) ?? null;
+    },
     hasLibrary: (state) => state.music.tracks.length > 0,
     /** 当前参数的连通结论：unknown / ok / failed */
     aiHealthState: (state) => healthState(state.health, state.ai),
@@ -199,15 +207,91 @@ export const useLabStore = defineStore('lab', {
       if (!keyCheck.ok) return keyCheck;
       const baseCheck = isValidApiBase(base);
       if (!baseCheck.ok) return baseCheck;
-      this.ai = {
-        ...switchProvider(this.ai, 'cloud'),
-        network: this.ai.network,
-        apiKey: normalizeApiKey(key),
-        apiBase: normalizeApiBase(base),
-        model: normalizeModel(model)
-      };
+      const targetId = this.ai.activeProfileId || this.ai.profiles?.[0]?.id;
+      const switched = switchProvider(this.ai, 'cloud');
+      const { config } = upsertCloudProfile(
+        { ...switched, network: this.ai.network },
+        { id: targetId, apiKey: key, apiBase: base, model }
+      );
+      this.ai = config;
       saveAiConfig(this.ai);
       return { ok: true, reason: '' };
+    },
+    /** 新增或更新云端配置并设为当前激活项，自动落盘 ky_v1_ai */
+    saveCloudProfile(input: {
+      id?: string;
+      name: string;
+      apiKey: string;
+      apiBase: string;
+      model: string;
+      modelsCache?: string[];
+    }): CheckResult & { profileId?: string } {
+      const keyCheck = isValidApiKey(input.apiKey);
+      if (!keyCheck.ok) return keyCheck;
+      const baseCheck = isValidApiBase(input.apiBase);
+      if (!baseCheck.ok) return baseCheck;
+      const switched = switchProvider(this.ai, 'cloud');
+      const { config, profile } = upsertCloudProfile(
+        { ...switched, network: this.ai.network },
+        {
+          id: input.id,
+          name: input.name,
+          apiKey: input.apiKey,
+          apiBase: input.apiBase,
+          model: input.model,
+          modelsCache: input.modelsCache
+        }
+      );
+      this.ai = config;
+      saveAiConfig(this.ai);
+      return { ok: true, reason: '', profileId: profile.id };
+    },
+    /** 一键切换当前激活的云端配置并同步顶层字段 */
+    selectCloudProfile(profileId: string): boolean {
+      const profiles = Array.isArray(this.ai.profiles) ? this.ai.profiles : [];
+      if (!profiles.some((item) => item.id === profileId)) return false;
+      this.ai = selectCloudProfileInConfig(this.ai, profileId);
+      saveAiConfig(this.ai);
+      return true;
+    },
+    /** 复制一套云端配置，自动生成不重名副本名称 */
+    duplicateCloudProfile(profileId: string): CloudAiProfile | null {
+      const { config, profile } = duplicateCloudProfileInConfig(this.ai, profileId);
+      if (!profile) return null;
+      this.ai = config;
+      saveAiConfig(this.ai);
+      return profile;
+    },
+    /** 删除指定云端配置；若删的是当前激活项则自动切至剩余第一条，删空则清空顶层敏感参数 */
+    deleteCloudProfile(profileId: string): void {
+      const before = Array.isArray(this.ai.profiles) ? this.ai.profiles.length : 0;
+      const next = removeCloudProfileInConfig(this.ai, profileId);
+      if (next.profiles.length === before) return;
+      this.ai = next;
+      saveAiConfig(this.ai);
+    },
+    /** 缓存指定配置拉取到的可用模型 ID 列表并落盘 */
+    updateProfileModelsCache(profileId: string, models: string[]): void {
+      const profiles = Array.isArray(this.ai.profiles) ? this.ai.profiles : [];
+      if (!profiles.some((item) => item.id === profileId)) return;
+      const seen = new Set<string>();
+      const cleanModels: string[] = [];
+      for (const item of models) {
+        if (typeof item !== 'string') continue;
+        const text = item.trim();
+        if (!text || /\s/.test(text) || text.length > 128 || seen.has(text)) continue;
+        seen.add(text);
+        cleanModels.push(text);
+      }
+      this.ai = {
+        ...this.ai,
+        profiles: profiles.map((item) => (
+          item.id === profileId
+            ? { ...item, modelsCache: cleanModels, updatedAt: Date.now() }
+            : item
+        ))
+      };
+      saveAiConfig(this.ai);
     },
     markGuideRead(at = Date.now()) {
       this.ai = { ...this.ai, guideAt: at };

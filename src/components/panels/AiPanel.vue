@@ -94,10 +94,30 @@
         <view class="provider-title">{{ cloudStatus.title }}</view>
         <view class="provider-copy">{{ cloudStatus.hint }}</view>
 
+        <!-- 多套云端配置快捷秒切胶囊 -->
+        <view v-if="lab.ai.provider === 'cloud' && lab.cloudProfiles.length > 0" class="profile-quick-bar">
+          <view class="profile-quick-head">
+            <text class="profile-quick-label">快捷切换配置</text>
+            <button class="profile-quick-manage" @click="openKey">管理配置</button>
+          </view>
+          <view class="profile-quick-list">
+            <button
+              v-for="profile in lab.cloudProfiles"
+              :key="profile.id"
+              class="profile-quick-chip"
+              :class="{ 'is-active': lab.ai.activeProfileId === profile.id }"
+              @click="quickSwitchProfile(profile.id, profile.name)"
+            >
+              <text class="profile-quick-name">{{ profile.name }}</text>
+              <text class="profile-quick-model">{{ profile.model }}</text>
+            </button>
+          </view>
+        </view>
+
         <!-- 云端配置入口：没连通时给一个明确的设置入口，随时可点 -->
         <button class="provider-config" @click="openKey">
           <AppIcon name="gear" :size="16" />
-          <text>{{ cloudConfigured ? '修改云端配置' : '填写 API Key / 联网' }}</text>
+          <text>{{ cloudConfigured ? (lab.cloudProfiles.length > 0 ? `管理配置（${lab.cloudProfiles.length} 套）` : '修改云端配置') : '填写 API Key / 联网' }}</text>
         </button>
 
         <button class="primary-button enter-chat-btn" :disabled="!cloudStatus.ready" @click="startChat('cloud')">
@@ -137,6 +157,23 @@
           >
             <view class="engine-knob" />
           </button>
+        </view>
+
+        <!-- 离线应急推荐速览（需求 3） -->
+        <view class="local-rec-box">
+          <view class="local-rec-head">
+            <text class="local-rec-title">离线 / 断网应急备胎</text>
+            <text class="local-rec-sub">仅精选 3 款 Qwen Q4_K_M 稳定轻量模型</text>
+          </view>
+          <view class="local-rec-list">
+            <view v-for="rec in LOCAL_MODEL_RECOMMENDATIONS" :key="rec.id" class="local-rec-item">
+              <view class="local-rec-row">
+                <text class="local-rec-name">{{ rec.title }}</text>
+                <text class="local-rec-tier" :class="rec.recommendedComplexity === 'lite' ? 'is-lite' : 'is-std'">{{ rec.complexityLabel }}</text>
+              </view>
+              <text class="local-rec-meta">{{ rec.sizeLabel }} · {{ rec.ramRequirement }}</text>
+            </view>
+          </view>
         </view>
 
         <!-- 本地还没加载时的动作区：选文件 / 看教程 -->
@@ -193,6 +230,24 @@
 
     <!-- ═══ 二级：对话页（只聊天，不放模型开关） ═══ -->
     <view v-else class="page-content chat-view">
+      <!-- 对话顶栏多配置秒切胶囊 -->
+      <view v-if="activeProvider === 'cloud' && lab.ai.provider === 'cloud' && lab.cloudProfiles.length > 0" class="chat-profile-bar glass-card">
+        <scroll-view scroll-x class="chat-profile-scroll" :show-scrollbar="false">
+          <view class="chat-profile-track">
+            <button
+              v-for="profile in lab.cloudProfiles"
+              :key="profile.id"
+              class="chat-profile-chip"
+              :class="{ 'is-active': lab.ai.activeProfileId === profile.id }"
+              @click="quickSwitchProfile(profile.id, profile.name)"
+            >
+              <text class="chat-profile-name">{{ profile.name }}</text>
+            </button>
+          </view>
+        </scroll-view>
+        <button class="chat-profile-manage" @click="openKey">管理配置</button>
+      </view>
+
       <view v-if="!lab.chat.length" class="suggest fade-up">
         <view class="suggest-title">可以这样问</view>
         <button v-for="item in suggestions" :key="item" class="suggest-item" @click="ask(item)">
@@ -222,18 +277,34 @@
               <button class="retry is-ghost" @click="openKey">改接入参数</button>
             </view>
           </view>
-          <!-- 回答朗读：非失败的助教回答下面挂一个小喇叭，点了用本地 TTS 读，再点停 -->
-          <button
-            v-if="turn.role === 'assistant' && !turn.failed && turn.content"
-            class="speak-btn"
-            :class="{ 'is-speaking': speakingIndex === index }"
-            :aria-label="speakingIndex === index ? '停止朗读' : '朗读这条回答'"
-            @click.stop="toggleSpeak(index)"
-            @touchstart.stop
+          <!-- 回答朗读与截断续写 -->
+          <view v-if="turn.role === 'assistant' && !turn.failed && turn.content" class="assistant-actions">
+            <button
+              class="speak-btn"
+              :class="{ 'is-speaking': speakingIndex === index }"
+              :aria-label="speakingIndex === index ? '停止朗读' : '朗读这条回答'"
+              @click.stop="toggleSpeak(index)"
+              @touchstart.stop
+            >
+              <AppIcon name="volume" :size="15" />
+              <text>{{ speakingIndex === index ? '停止' : '朗读' }}</text>
+            </button>
+            <button
+              v-if="turn.truncated && !waiting && !streaming && index === lab.chat.length - 1"
+              class="continue-btn"
+              @click.stop="continueReply(index)"
+              @touchstart.stop
+            >
+              <AppIcon name="sparkles" :size="14" />
+              <text>继续生成 / 续写</text>
+            </button>
+          </view>
+          <view
+            v-if="turn.role === 'assistant' && !turn.failed && turn.truncated && (waiting || streaming || index !== lab.chat.length - 1)"
+            class="truncated-tip"
           >
-            <AppIcon name="volume" :size="15" />
-            <text>{{ speakingIndex === index ? '停止' : '朗读' }}</text>
-          </button>
+            内容达到当前输出长度上限，已截断
+          </view>
           <!-- 模型生成的「你可能还想问」：只在最新一条 AI 回复下显示；
                用户一发下一句（出现更新的消息），旧回答的追问就自动收起 -->
           <view
@@ -340,6 +411,7 @@ import StoryTheaterModal from '@/components/StoryTheaterModal.vue';
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { useExamStore } from '@/stores/exam';
+import { useSettingsStore } from '@/stores/settings';
 import { getWordById } from '@/utils/wordLookup';
 import { useTTS } from '@/composables/useTTS';
 import { isValidApiKey, maskApiKey } from '@/utils/ai';
@@ -348,6 +420,7 @@ import {
   CHAT_CONTEXT,
   FOLLOWUP_PROMPT,
   MAX_INPUT,
+  buildContinuePrompt,
   parseFollowUps,
   readSystemPrompt,
   requestFollowUps,
@@ -358,11 +431,25 @@ import { playTapFeedback } from '@/utils/feedback';
 import { localDateKey } from '@/utils/heatmap';
 import { renderMarkdown } from '@/utils/markdown';
 import { cancelCloudStream, streamChat } from '@/utils/cloudStream';
-import { deleteStoredModel, formatModelSize, generate, generateStream as localGenerateStream, listStoredModels, loadModel, pickModel as pickModelFile, modelStatus, runLocalExclusive, unloadModel, type StoredModel } from '@/utils/localModel';
+import {
+  LOCAL_MODEL_RECOMMENDATIONS,
+  deleteStoredModel,
+  formatModelSize,
+  generate,
+  generateStream as localGenerateStream,
+  listStoredModels,
+  loadModel,
+  pickModel as pickModelFile,
+  modelStatus,
+  runLocalExclusive,
+  unloadModel,
+  type StoredModel
+} from '@/utils/localModel';
 
 const lab = useLabStore();
 const progress = useProgressStore();
 const exam = useExamStore();
+const settings = useSettingsStore();
 
 /** 两级界面：models=一级（云端/本地两张卡片各自进入对话），chat=二级（只对话） */
 const view = ref<'models' | 'chat'>('models');
@@ -609,17 +696,24 @@ async function streamCloudReply(): Promise<boolean> {
   let index = -1;
   let gotAny = false;
   streaming.value = true;
-  const res = await streamChat(lab.ai, lab.chat, lab.systemPrompt || readSystemPrompt(), (piece, full) => {
-    if (!gotAny) {
-      gotAny = true;
-      firstToken.value = true;
-      lab.appendChat({ role: 'assistant', content: full, at: Date.now() });
-      index = lab.chat.length - 1;
-    } else if (index >= 0) {
-      lab.chat[index].content = full;
-    }
-    void scrollToEnd();
-  });
+  const maxTokens = settings.resolvedCloudMaxTokens('chat');
+  const res = await streamChat(
+    lab.ai,
+    lab.chat,
+    lab.systemPrompt || readSystemPrompt(),
+    (piece, full) => {
+      if (!gotAny) {
+        gotAny = true;
+        firstToken.value = true;
+        lab.appendChat({ role: 'assistant', content: full, at: Date.now() });
+        index = lab.chat.length - 1;
+      } else if (index >= 0) {
+        lab.chat[index].content = full;
+      }
+      void scrollToEnd();
+    },
+    { maxTokens }
+  );
   streaming.value = false;
 
   if (!res.ok || (!gotAny && !res.text)) {
@@ -628,23 +722,20 @@ async function streamCloudReply(): Promise<boolean> {
       firstToken.value = true;
       lab.appendChat({ role: 'assistant', content: message, at: Date.now(), failed: true });
     } else {
-      lab.chat[index].content = message;
-      lab.chat[index].failed = true;
+      lab.patchLastChat({ content: message, failed: true, truncated: false });
     }
-    saveChat(lab.chat);
     await scrollToEnd();
     return false;
   }
-  // 兜底：增量事件没收到（老接口），至少把最终全文填进去
+  const finalContent = res.text || (index >= 0 ? lab.chat[index].content : '') || '（无内容）';
   if (!gotAny) {
     firstToken.value = true;
-    lab.appendChat({ role: 'assistant', content: res.text || '（无内容）', at: Date.now() });
-  } else if (res.text && index >= 0) {
-    lab.chat[index].content = res.text;
+    lab.appendChat({ role: 'assistant', content: finalContent, at: Date.now(), truncated: res.truncated === true });
+  } else {
+    lab.patchLastChat({ content: finalContent, truncated: res.truncated === true });
   }
   // 真的收到回答才算连通
   lab.markAiOk();
-  saveChat(lab.chat);
   await scrollToEnd();
   return true;
 }
@@ -666,44 +757,136 @@ async function streamLocalReply(): Promise<boolean> {
   streaming.value = true;
 
   let gotAny = false;
-  const res = await runLocalExclusive(() => localGenerateStream(prompt, (_piece, full) => {
-    if (!gotAny) {
-      // 第一个字到达：收起「正在思考」，此刻才落下真正的回答气泡
-      gotAny = true;
-      firstToken.value = true;
-      lab.appendChat({ role: 'assistant', content: full, at: Date.now() });
-      index = lab.chat.length - 1;
-    } else {
-      lab.chat[index].content = full;
-    }
-    // 每块进来都轻轻滚一下，让新字始终露出来；streaming 时 scrollToEnd 不拦截
-    void scrollToEnd();
-  }));
+  const maxTokens = settings.resolvedLocalPredict;
+  const res = await runLocalExclusive(() => localGenerateStream(
+    prompt,
+    (_piece, full) => {
+      if (!gotAny) {
+        // 第一个字到达：收起「正在思考」，此刻才落下真正的回答气泡
+        gotAny = true;
+        firstToken.value = true;
+        lab.appendChat({ role: 'assistant', content: full, at: Date.now() });
+        index = lab.chat.length - 1;
+      } else {
+        lab.chat[index].content = full;
+      }
+      // 每块进来都轻轻滚一下，让新字始终露出来；streaming 时 scrollToEnd 不拦截
+      void scrollToEnd();
+    },
+    { maxTokens }
+  ));
   streaming.value = false;
 
   if (!res.ok || (!gotAny && !res.text)) {
-    // 首字都没等到：没有回答气泡，就补一条错误气泡
+    const errText = res.error || '模型没返回内容，换个问法再试。';
     if (index < 0) {
-      lab.appendChat({ role: 'assistant', content: res.error || '模型没返回内容，换个问法再试。', at: Date.now(), failed: true });
+      lab.appendChat({ role: 'assistant', content: errText, at: Date.now(), failed: true });
     } else {
-      lab.chat[index].content = res.error || '模型没返回内容，换个问法再试。';
-      lab.chat[index].failed = true;
+      lab.patchLastChat({ content: errText, failed: true, truncated: false });
     }
     firstToken.value = true;
-    saveChat(lab.chat);
     await scrollToEnd();
     return false;
   }
-  // 兜底：万一增量事件没收到（老引擎/异常），至少把最终全文填进去
+  const finalContent = res.text || (index >= 0 ? lab.chat[index].content : '') || '（无内容）';
   if (!gotAny) {
     firstToken.value = true;
-    lab.appendChat({ role: 'assistant', content: res.text || '（无内容）', at: Date.now() });
-  } else if (res.text) {
-    lab.chat[index].content = res.text;
+    lab.appendChat({ role: 'assistant', content: finalContent, at: Date.now(), truncated: res.truncated === true });
+  } else {
+    lab.patchLastChat({ content: finalContent, truncated: res.truncated === true });
   }
-  saveChat(lab.chat);
   await scrollToEnd();
   return true;
+}
+
+/** 截断续写：将续写指令连同前文上下文发给当前模型，增量追加到当前回答气泡末尾 */
+async function continueReply(index: number) {
+  if (waiting.value || streaming.value) return;
+  const turn = lab.chat[index];
+  if (!turn || turn.role !== 'assistant' || turn.failed || !turn.truncated) return;
+  if (index !== lab.chat.length - 1) return;
+
+  stopSpeaking();
+  void playTapFeedback();
+
+  const baseText = turn.content;
+  const continueUserTurn: ChatTurn = {
+    role: 'user',
+    content: buildContinuePrompt(baseText),
+    at: Date.now()
+  };
+  const contextTurns = [...lab.chat.slice(0, index + 1), continueUserTurn];
+
+  waiting.value = true;
+  streaming.value = true;
+  firstToken.value = true;
+  lab.patchLastChat({ truncated: false });
+
+  try {
+    if (activeProvider.value === 'local') {
+      if (!lab.localLoaded) {
+        lab.patchLastChat({ truncated: true });
+        uni.showToast({ title: '本地模型未加载，无法续写', icon: 'none' });
+        return;
+      }
+      const prompt = buildLocalPrompt(contextTurns);
+      const res = await runLocalExclusive(() => localGenerateStream(
+        prompt,
+        (_piece, full) => {
+          lab.chat[index].content = baseText + full;
+          void scrollToEnd();
+        },
+        { maxTokens: settings.resolvedLocalPredict }
+      ));
+      if (!res.ok) {
+        lab.patchLastChat({ content: baseText + (res.text || ''), truncated: true });
+        uni.showToast({ title: res.error || '续写失败，可再点重试', icon: 'none' });
+        return;
+      }
+      const appended = res.text || '';
+      const merged = appended ? baseText + appended : lab.chat[index].content;
+      lab.patchLastChat({ content: merged, truncated: res.truncated === true });
+      if (!res.truncated) void generateFollowUpsFor(index);
+      return;
+    }
+
+    const res = await streamChat(
+      lab.ai,
+      contextTurns,
+      lab.systemPrompt || readSystemPrompt(),
+      (_piece, full) => {
+        lab.chat[index].content = baseText + full;
+        void scrollToEnd();
+      },
+      { maxTokens: settings.resolvedCloudMaxTokens('chat') }
+    );
+    if (!res.ok) {
+      lab.patchLastChat({ content: baseText + (res.text || ''), truncated: true });
+      lab.markAiFail('');
+      uni.showToast({ title: res.error || '续写失败，可再点重试', icon: 'none' });
+      return;
+    }
+    const appended = res.text || '';
+    const merged = appended ? baseText + appended : lab.chat[index].content;
+    lab.patchLastChat({ content: merged, truncated: res.truncated === true });
+    lab.markAiOk();
+    if (!res.truncated) void generateFollowUpsFor(index);
+  } finally {
+    streaming.value = false;
+    waiting.value = false;
+    await scrollToEnd();
+  }
+}
+
+function quickSwitchProfile(profileId: string, name: string) {
+  if (waiting.value || streaming.value) {
+    uni.showToast({ title: '回答生成中，请稍候再切换配置', icon: 'none', duration: 1200 });
+    return;
+  }
+  if (lab.ai.activeProfileId === profileId) return;
+  if (!lab.selectCloudProfile(profileId)) return;
+  void playTapFeedback();
+  uni.showToast({ title: `已切换至 ${name}`, icon: 'none', duration: 1200 });
 }
 
 const canSend = computed(() => !waiting.value && draft.value.trim().length > 0);
@@ -1394,14 +1577,22 @@ onUnmounted(() => {
 .thread { display: flex; flex-direction: column; gap: 18rpx; margin-top: 10rpx; }
 .turn { display: flex; gap: 12rpx; align-items: flex-start; }
 .turn.user { flex-direction: row-reverse; }
-/* 助教消息允许换行，好把「朗读」小按钮放到气泡下面（对齐气泡左边缘：48rpx 头像 + 12rpx 间距） */
+/* 助教消息允许换行，好把「朗读 / 续写」按钮放到气泡下面（对齐气泡左边缘：48rpx 头像 + 12rpx 间距） */
 .turn.assistant { flex-wrap: wrap; }
+.assistant-actions {
+  width: calc(100% - 60rpx);
+  margin: 2rpx 0 0 60rpx;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10rpx;
+}
 .speak-btn {
   flex: none;
   display: flex;
   align-items: center;
   gap: 6rpx;
-  margin: 2rpx 0 0 60rpx;
+  margin: 0;
   padding: 8rpx 16rpx;
   border: 1rpx solid var(--line);
   border-radius: 999rpx;
@@ -1414,6 +1605,144 @@ onUnmounted(() => {
 .speak-btn::after { border: 0; }
 .speak-btn:active { opacity: .7; }
 .speak-btn.is-speaking { color: #d9556d; border-color: rgba(217, 85, 109, .4); }
+.continue-btn {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6rpx;
+  margin: 0;
+  padding: 8rpx 18rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), .52);
+  border-radius: 999rpx;
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), .18), rgba(56, 178, 172, .14));
+  color: var(--accent-ink);
+  font-size: 19rpx;
+  font-weight: 740;
+  line-height: 1.3;
+  transition: transform 120ms ease, opacity 140ms ease;
+}
+.continue-btn::after { border: 0; }
+.continue-btn:active { transform: scale(.96); opacity: .82; }
+.truncated-tip {
+  width: calc(100% - 60rpx);
+  margin: 4rpx 0 0 60rpx;
+  color: #c97a2c;
+  font-size: 18rpx;
+  font-weight: 650;
+}
+
+/* 云端卡片多配置秒切胶囊 */
+.profile-quick-bar {
+  margin-top: 18rpx;
+  padding: 14rpx 16rpx;
+  border-radius: 16rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+}
+.profile-quick-head { display: flex; align-items: center; justify-content: space-between; gap: 10rpx; margin-bottom: 10rpx; }
+.profile-quick-label { color: var(--text-secondary); font-size: 19rpx; font-weight: 700; }
+.profile-quick-manage {
+  margin: 0;
+  padding: 2rpx 12rpx;
+  border: 0;
+  background: transparent;
+  color: var(--accent-ink);
+  font-size: 19rpx;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.profile-quick-manage::after { border: 0; }
+.profile-quick-list { display: flex; flex-wrap: wrap; gap: 8rpx; }
+.profile-quick-chip {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin: 0;
+  padding: 8rpx 16rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  line-height: 1.3;
+  transition: transform 120ms ease, opacity 140ms ease;
+}
+.profile-quick-chip::after { border: 0; }
+.profile-quick-chip:active { transform: scale(.96); }
+.profile-quick-chip.is-active {
+  border-color: var(--accent-ink);
+  background: rgba(var(--accent-rgb), .14);
+  color: var(--accent-ink);
+}
+.profile-quick-name { font-size: 20rpx; font-weight: 720; }
+.profile-quick-model { font-size: 16rpx; color: var(--text-secondary); opacity: .9; max-width: 240rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 对话页顶部多配置秒切条 */
+.chat-profile-bar {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  margin-bottom: 14rpx;
+  padding: 10rpx 14rpx;
+  border-radius: 18rpx;
+}
+.chat-profile-scroll { flex: 1; min-width: 0; white-space: nowrap; }
+.chat-profile-track { display: inline-flex; align-items: center; gap: 8rpx; }
+.chat-profile-chip {
+  flex: none;
+  margin: 0;
+  padding: 7rpx 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  font-size: 19rpx;
+  font-weight: 680;
+  line-height: 1.3;
+  transition: transform 120ms ease, opacity 140ms ease;
+}
+.chat-profile-chip::after { border: 0; }
+.chat-profile-chip:active { transform: scale(.96); }
+.chat-profile-chip.is-active {
+  border-color: var(--accent-ink);
+  background: rgba(var(--accent-rgb), .16);
+  color: var(--accent-ink);
+  font-weight: 740;
+}
+.chat-profile-name { white-space: nowrap; }
+.chat-profile-manage {
+  flex: none;
+  margin: 0;
+  padding: 7rpx 14rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--accent-ink);
+  font-size: 18rpx;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.chat-profile-manage::after { border: 0; }
+
+/* 本地模型卡片离线应急推荐速览 */
+.local-rec-box {
+  margin-top: 18rpx;
+  padding: 16rpx;
+  border-radius: 16rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+}
+.local-rec-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6rpx; }
+.local-rec-title { color: var(--text); font-size: 21rpx; font-weight: 740; }
+.local-rec-sub { color: var(--text-secondary); font-size: 17rpx; }
+.local-rec-list { display: flex; flex-direction: column; gap: 8rpx; margin-top: 12rpx; }
+.local-rec-item { padding: 10rpx 12rpx; border-radius: 12rpx; border: 1rpx solid var(--line); background: var(--surface); }
+.local-rec-row { display: flex; align-items: center; justify-content: space-between; gap: 8rpx; flex-wrap: wrap; }
+.local-rec-name { color: var(--text); font-size: 19rpx; font-weight: 700; }
+.local-rec-tier { padding: 2rpx 10rpx; border-radius: 999rpx; font-size: 16rpx; font-weight: 700; white-space: nowrap; }
+.local-rec-tier.is-lite { background: rgba(58, 166, 117, .14); color: #248462; }
+.local-rec-tier.is-std { background: rgba(var(--accent-rgb), .14); color: var(--accent-ink); }
+.local-rec-meta { display: block; margin-top: 4rpx; color: var(--text-secondary); font-size: 17rpx; }
 
 /* 模型生成的「你可能还想问」：跟喇叭一样对齐气泡左边缘，占满整行 */
 .followups {
@@ -1837,5 +2166,23 @@ html.glass-off .ai-page .ai-exam-card {
 }
 html.is-wide .ai-page .ai-exam-card {
   padding: 28rpx 32rpx;
+}
+html[data-theme="dark"] .ai-page .continue-btn,
+html.has-photo.photo-dark .ai-page .continue-btn {
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), .26), rgba(56, 178, 172, .22));
+  border-color: rgba(var(--accent-rgb), .56);
+}
+html[data-theme="dark"] .ai-page .truncated-tip,
+html.has-photo.photo-dark .ai-page .truncated-tip {
+  color: #ffc57c;
+}
+html[data-theme="dark"] .ai-page .local-rec-tier.is-lite,
+html.has-photo.photo-dark .ai-page .local-rec-tier.is-lite {
+  background: rgba(67, 182, 141, .22);
+  color: #8ee8c6;
+}
+html.glass-off .ai-page .chat-profile-bar {
+  background: var(--surface-strong);
+  border-color: var(--line);
 }
 </style>

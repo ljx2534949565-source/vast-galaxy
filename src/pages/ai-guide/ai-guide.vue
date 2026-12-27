@@ -1,5 +1,5 @@
 <template>
-  <view class="page">
+  <view class="page ai-guide-page">
     <view class="page-content">
       <view class="top-bar">
         <button class="icon-button" aria-label="返回" @click="goBack">
@@ -7,19 +7,19 @@
         </button>
         <view class="guide-heading">
           <view class="top-title">本地模型部署</view>
-          <view class="top-subtitle">三步配好本地模型</view>
+          <view class="top-subtitle">离线 / 断网应急备胎 · 三步配好</view>
         </view>
         <view class="top-spacer" />
       </view>
 
       <view class="status card glass-card fade-up">
         <view class="status-chips">
-          <view class="status-chip"><AppIcon name="cpu" :size="14" /><text>已选方案：本地模型</text></view>
-          <view class="status-chip is-ready">模型文件：App 内选中</view>
+          <view class="status-chip"><AppIcon name="cpu" :size="14" /><text>定位：离线 / 断网应急备胎</text></view>
+          <view class="status-chip is-ready">稳字当头 · Qwen Q4_K_M</view>
         </view>
         <view class="status-copy">
-          照着下面三步做：先确认机型扛得住，再下载模型文件，最后在 App 里选中它。
-          不用建文件夹、不用记路径——配好之后断网也能问单词。
+          日常背词与阅读出题建议优先使用云端模型；本地模型专用于「离线 / 断网应急备胎（稳字当头，主推通用稳定轻量模型）」。
+          已淘汰过重或易踩坑的实验架构模型，仅保留 3 款经验证的 Qwen Q4_K_M 轻量单文件模型。
         </view>
       </view>
 
@@ -35,16 +35,16 @@
           </view>
           <view class="step-body">
             打开「设置 → 关于手机」，确认三件事：处理器是 <text class="em">arm64</text>（2018 年以后的机型基本都是）、
-            系统在 <text class="em">Android 8.0</text> 以上、可用运行内存不小于 <text class="em">3GB</text>。
-            4GB 内存的老机器也能跑起来，但开着背单词再叫模型，很容易被系统直接杀掉。
+            系统在 <text class="em">Android 8.0</text> 以上、可用运行内存不小于 <text class="em">4GB</text>。
+            4GB 内存机型建议选 1.5B 轻量应急档；6GB 优先 3B 稳妥首选；8GB 以上可试 4B 进阶清晰档。
           </view>
 
           <view class="fig fig-device">
             <view class="dev">
               <view class="dev-bar" />
               <view class="dev-screen">
-                <text class="dev-num">3.2</text>
-                <text class="dev-unit">GB 可用</text>
+                <text class="dev-num">6.0</text>
+                <text class="dev-unit">GB 推荐</text>
                 <view class="dev-bars">
                   <view class="dev-pill is-on" />
                   <view class="dev-pill is-on" />
@@ -56,7 +56,7 @@
             <view class="dev-notes">
               <view class="note"><text class="note-k">架构</text><text class="note-v">arm64-v8a</text><text class="note-ok">✓</text></view>
               <view class="note"><text class="note-k">系统</text><text class="note-v">Android 8.0+</text><text class="note-ok">✓</text></view>
-              <view class="note"><text class="note-k">内存</text><text class="note-v">≥ 3 GB 可用</text><text class="note-ok">✓</text></view>
+              <view class="note"><text class="note-k">内存</text><text class="note-v">4GB / 6GB / 8GB+</text><text class="note-ok">✓</text></view>
             </view>
           </view>
         </view>
@@ -66,21 +66,19 @@
           <view class="step-head">
             <view class="step-no">2</view>
             <view class="step-title-wrap">
-              <view class="step-title">下载量化模型</view>
-              <view class="step-sub">只认 .gguf，只下 Q4 量化</view>
+              <view class="step-title">下载精选轻量模型（共 {{ models.length }} 款）</view>
+              <view class="step-sub">只认 .gguf，只下 Q4_K_M 量化</view>
             </view>
           </view>
           <view class="step-body">
-            下面这些都是 <text class="em">Q4_K_M</text> 量化的单文件模型（.gguf），从 ModelScope 国内镜像直接下，
-            复制直链用浏览器打开即可。模型越大越聪明，但占内存更多、生成更慢——按你手机的内存选一档，
-            下好一个就行，不用全下。手机内存不大就选「稳」「3B」这类小档；7B/8B 会明显更慢，别硬上。
-            标注「新架构」的几款（Gemma 3n、LFM2.5）如果加载失败，换回 Qwen 系列即可。
+            下方全部来自 ModelScope 国内镜像，均为通用稳定的 <text class="em">Qwen Q4_K_M</text> 单文件模型（.gguf），
+            复制直链或直接点「打开下载」即可。挑一款适合自己手机内存的就好，不用全下。
           </view>
 
           <view class="model-picker">
             <view
               v-for="(m, i) in models"
-              :key="m.file"
+              :key="m.id"
               class="model-opt"
               :class="{ 'is-active': picked === i }"
               @click="picked = i"
@@ -89,21 +87,33 @@
                 <view class="opt-radio"><view v-if="picked === i" class="opt-dot" /></view>
                 <view class="opt-title-wrap">
                   <text class="opt-title">{{ m.title }}</text>
-                  <text class="opt-size">{{ m.size }} · {{ m.memory }}</text>
+                  <text class="opt-size">{{ m.sizeLabel }} · {{ m.ramRequirement }}</text>
                 </view>
-                <view class="opt-badge" :class="m.badgeType">{{ m.badge }}</view>
+                <view class="opt-badges">
+                  <text class="opt-badge" :class="m.recommendedComplexity === 'lite' ? 'is-stable' : 'is-mid'">{{ m.badge }}</text>
+                  <text class="opt-tier" :class="m.recommendedComplexity === 'lite' ? 'is-lite' : 'is-std'">{{ m.complexityLabel }}</text>
+                </view>
               </view>
+              <view class="opt-scenario">{{ m.scenario }}</view>
               <view class="opt-note">{{ m.note }}</view>
+              <view class="opt-file">文件名：<text class="opt-file-code">{{ m.file }}</text></view>
             </view>
           </view>
 
           <view class="download-link">
-            <text class="dl-label">当前选中：{{ models[picked].title }} 直链</text>
+            <text class="dl-label">当前选中：{{ models[picked].title }}</text>
+            <text class="dl-file" user-select="true">{{ models[picked].file }}</text>
             <text class="dl-url" user-select="true">{{ models[picked].url }}</text>
             <view class="dl-actions">
-              <button class="dl-copy" @click="copyLink"><AppIcon name="download" :size="16" /><text>{{ copied ? '已复制 ✓' : '复制链接' }}</text></button>
-              <text class="dl-tip">复制后粘贴到浏览器下载</text>
+              <button class="dl-copy" @click="copyLink">
+                <AppIcon name="download" :size="16" />
+                <text>{{ copied ? '已复制 ✓' : '复制直链' }}</text>
+              </button>
+              <button class="dl-open" @click="openExternalLink">
+                <text>打开下载</text>
+              </button>
             </view>
+            <text class="dl-tip">若内置打开受限，点「复制直链」后粘贴到系统浏览器下载</text>
           </view>
         </view>
 
@@ -113,13 +123,13 @@
             <view class="step-no">3</view>
             <view class="step-title-wrap">
               <view class="step-title">在 App 里选中它</view>
-              <view class="step-sub">选中后即可开启本地问答</view>
+              <view class="step-sub">选中后即可开启离线应急问答</view>
             </view>
           </view>
           <view class="step-body">
-            下载好之后不用挪位置、也不用建文件夹。回到 AI 页，点「选择本地模型文件」，
+            下载好之后不用挪位置、也不用建文件夹。回到 AI 页，点「选择本地模型文件 .gguf」，
             在文件管理里找到刚下载的 gguf 选中它。App 会把文件复制进内部自己管理，
-            加载成功后就能断网问答，以后打开开关直接复用，不用每次都选。
+            加载成功后就能断网应急问答，以后打开开关直接复用，不用每次都选。
           </view>
 
           <view class="fig fig-pick">
@@ -135,29 +145,18 @@
       <view class="section-label">性能预期</view>
       <view class="card glass-card fade-up perf-card">
         <view class="perf-row is-head">
-          <text class="perf-c1">机型（跑推荐档 4B）</text>
-          <text class="perf-c2">首字延迟</text>
-          <text class="perf-c3">生成速度</text>
+          <text class="perf-c1">档位（Q4_K_M）</text>
+          <text class="perf-c2">内存建议</text>
+          <text class="perf-c3">适用复杂度</text>
         </view>
-        <view class="perf-row">
-          <text class="perf-c1">旗舰（8 Gen 3 / 9300）</text>
-          <text class="perf-c2">1.5–3 s</text>
-          <text class="perf-c3">8–14 tok/s</text>
-        </view>
-        <view class="perf-row">
-          <text class="perf-c1">中端（778G / 8100）</text>
-          <text class="perf-c2">3–6 s</text>
-          <text class="perf-c3">4–8 tok/s</text>
-        </view>
-        <view class="perf-row">
-          <text class="perf-c1">4GB 内存机型</text>
-          <text class="perf-c2">建议选 3B 档</text>
-          <text class="perf-c3">跑 4B 易被杀</text>
+        <view v-for="m in models" :key="m.id + '-perf'" class="perf-row">
+          <text class="perf-c1">{{ m.title }}</text>
+          <text class="perf-c2">{{ m.sizeLabel }} / {{ m.ramRequirement }}</text>
+          <text class="perf-c3">{{ m.complexityLabel }}</text>
         </view>
         <view class="hint">
-          按推荐的 4B 档估算，实际看机型和散热。内存小就选 3B（约快一倍）；8GB 内存想要更聪明选 7B 均衡档；
-          追求效果且是旗舰机可上 8B（会更慢）。现在改成边生成边显示，首字一出来就能看到字在往外冒，
-          不用再干等整段生成完。一句话解释清楚一个词大约要生成 40–80 个 token，中端机等 6–12 秒属正常。
+          离线推理采用流式逐字输出，首字一出来就能看到内容。
+          配合「设置 → AI 私教」里的复杂度档位（极简轻量 / 标准刷题）使用，可明显降低端侧负担并提升响应速度。
         </view>
       </view>
 
@@ -165,7 +164,7 @@
       <view class="card glass-card fade-up">
         <view class="pit"><text class="pit-k">发热</text><text class="pit-v">连续问十几轮，机身会明显烫手并降频，越答越慢。放到凉快的桌面上，别捂在被子里。</text></view>
         <view class="pit"><text class="pit-k">边充边跑</text><text class="pit-v">充电本身就在发热，再叠上推理，多数机型会直接限频到一半速度。</text></view>
-        <view class="pit"><text class="pit-k">答错</text><text class="pit-v">本地模型再强也代替不了词典：可能把形近词、词根混在一起。它适合「换个说法讲一遍」，关键释义仍要核对单词书。</text></view>
+        <view class="pit"><text class="pit-k">答错</text><text class="pit-v">本地模型定位断网应急，代替不了词典：可能把形近词、词根混在一起。关键释义仍要核对单词书。</text></view>
         <view class="pit"><text class="pit-k">换机</text><text class="pit-v">模型文件不跟着 App 走。换手机后重新下载一次，再到 AI 页选中它就行。</text></view>
       </view>
 
@@ -179,131 +178,17 @@
 import { onMounted, ref } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import { useLabStore } from '@/stores/lab';
+import { LOCAL_MODEL_RECOMMENDATIONS } from '@/utils/localModel';
 
 const lab = useLabStore();
-
-/** ModelScope 国内镜像直链：四档比 1.5B 强的单文件 Q4_K_M 模型，均验证可下载 */
-interface ModelOption {
-  title: string;
-  file: string;
-  size: string;
-  memory: string;
-  badge: string;
-  badgeType: string;
-  note: string;
-  url: string;
-}
-const models: ModelOption[] = [
-  {
-    title: 'Qwen3-4B-Instruct-2507',
-    file: 'Qwen3-4B-Instruct-2507-Q4_K_M.gguf',
-    size: '2.3 GB',
-    memory: '需 6GB+ 内存',
-    badge: '推荐',
-    badgeType: 'is-best',
-    note: '2025 年新模型，中文和逻辑明显更聪明，体积适中、单文件。大多数近几年的手机都能跑，首选这个。',
-    url: 'https://www.modelscope.cn/models/voconly/Qwen3-4B-Instruct-2507-Q4_K_M-GGUF/resolve/master/Qwen3-4B-Instruct-2507-Q4_K_M.gguf',
-  },
-  {
-    title: 'Qwen2.5-3B-Instruct',
-    file: 'qwen2.5-3b-instruct-q4_k_m.gguf',
-    size: '1.96 GB',
-    memory: '需 4GB+ 内存',
-    badge: '稳',
-    badgeType: 'is-stable',
-    note: '阿里官方仓库，兼容性最稳、速度更快，内存小的手机选它。比老的 1.5B 强一档。',
-    url: 'https://www.modelscope.cn/models/qwen/Qwen2.5-3B-Instruct-GGUF/resolve/master/qwen2.5-3b-instruct-q4_k_m.gguf',
-  },
-  {
-    title: 'Qwen2.5-7B-Instruct',
-    file: 'Qwen2.5-7B-Instruct-Q4_K_M.gguf',
-    size: '4.7 GB',
-    memory: '需 8GB+ 内存',
-    badge: '均衡',
-    badgeType: 'is-mid',
-    note: '卡在 4B 和 8B 中间最合适的甜点档：比 4B 明显聪明，又比 8B 省内存、更快。8GB 内存的中高端机选它最稳，是大多数人的首选升级。',
-    url: 'https://www.modelscope.cn/models/bullerwins/Qwen2.5-7B-Instruct-GGUF/resolve/master/Qwen2.5-7B-Instruct-Q4_K_M.gguf',
-  },
-  {
-    title: 'Qwen3-8B',
-    file: 'Qwen3-8B-Q4_K_M.gguf',
-    size: '4.68 GB',
-    memory: '需 10GB+ 内存',
-    badge: '旗舰',
-    badgeType: 'is-pro',
-    note: 'Qwen 系列里最强，接近云端小模型的效果，但要 10GB 以上内存 + 旗舰芯片，普通手机会卡或被杀后台。',
-    url: 'https://www.modelscope.cn/models/qwen/Qwen3-8B-GGUF/resolve/master/Qwen3-8B-Q4_K_M.gguf',
-  },
-  // ── 下面这些是后来追加的其它厂商/架构的 6~8B 单文件模型，直链均已验证可下载 ──
-  {
-    title: 'Yi-6B（零一万物）',
-    file: 'yi-6b.Q4_K_M.gguf',
-    size: '3.67 GB',
-    memory: '需 7GB+ 内存',
-    badge: '6B',
-    badgeType: 'is-mid',
-    note: '零一万物的 6B 双语模型，中英文都不错，体积比 7B 小、比 4B 聪明。想要折中的可以试它。是基础模型，对话语气没那么"助手腔"。',
-    url: 'https://www.modelscope.cn/models/TheBloke/Yi-6B-GGUF/resolve/master/yi-6b.Q4_K_M.gguf',
-  },
-  {
-    title: 'OLMo-2-7B-Instruct',
-    file: 'olmo-2-1124-7B-instruct-Q4_K_M.gguf',
-    size: '4.47 GB',
-    memory: '需 8GB+ 内存',
-    badge: '7B',
-    badgeType: 'is-stable',
-    note: '艾伦研究所的开源模型，完全开放可商用，架构标准、兼容性好。想要一个干净的 7B 指令模型可以选它。',
-    url: 'https://www.modelscope.cn/models/allenai/OLMo-2-1124-7B-Instruct-GGUF/resolve/master/olmo-2-1124-7B-instruct-Q4_K_M.gguf',
-  },
-  {
-    title: 'DeepSeek-R1-Distill-7B',
-    file: 'DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf',
-    size: '4.68 GB',
-    memory: '需 8GB+ 内存',
-    badge: '推理',
-    badgeType: 'is-pro',
-    note: '深度求索的推理模型，擅长逻辑和数学题，回答会"想得更久"。题目类问题表现好，但生成更慢、话更多。',
-    url: 'https://www.modelscope.cn/models/bartowski/DeepSeek-R1-Distill-Qwen-7B-GGUF/resolve/master/DeepSeek-R1-Distill-Qwen-7B-Q4_K_M.gguf',
-  },
-  {
-    title: 'Gemma 3n E4B',
-    file: 'gemma-3n-E4B-it-Q4_K_M.gguf',
-    size: '4.54 GB',
-    memory: '需 8GB+ 内存',
-    badge: '谷歌',
-    badgeType: 'is-mid',
-    note: '谷歌 Gemma 3n 系列，主打"小身材大能力"，多语言不错。架构较新，个别旧版引擎可能加载失败，失败就换回 Qwen 档。',
-    url: 'https://www.modelscope.cn/models/unsloth/gemma-3n-E4B-it-GGUF/resolve/master/gemma-3n-E4B-it-Q4_K_M.gguf',
-  },
-  {
-    title: 'MiniCPM4-8B（面壁）',
-    file: 'MiniCPM4-8B-Q4_K_M.gguf',
-    size: '4.97 GB',
-    memory: '需 9GB+ 内存',
-    badge: '8B',
-    badgeType: 'is-pro',
-    note: '面壁智能的新一代 MiniCPM4 纯文本 8B，中文扎实、端侧优化好。内存够的旗舰机可以试，速度会偏慢。',
-    url: 'https://www.modelscope.cn/models/openbmb/MiniCPM4-8B-GGUF/resolve/master/MiniCPM4-8B-Q4_K_M.gguf',
-  },
-  {
-    title: 'LFM2.5-8B-A1B',
-    file: 'LFM2.5-8B-A1B-Q4_K_M.gguf',
-    size: '5.16 GB',
-    memory: '需 10GB+ 内存',
-    badge: '混合',
-    badgeType: 'is-pro',
-    note: 'Liquid AI 的快慢混合架构模型（A1B 指激活参数少），理论响应快。架构很新，旧版引擎可能加载失败，失败就换回 Qwen 档。',
-    url: 'https://www.modelscope.cn/models/LiquidAI/LFM2.5-8B-A1B-GGUF/resolve/master/LFM2.5-8B-A1B-Q4_K_M.gguf',
-  },
-];
-/** 默认选中推荐档 */
-const picked = ref(0);
+/** 单一事实源：直接从 @/utils/localModel 导入 3 款稳健通用 Qwen Q4_K_M 模型 */
+const models = LOCAL_MODEL_RECOMMENDATIONS;
+/** 默认选中「Qwen2.5-3B-Instruct（稳妥首选）」 */
+const picked = ref(1);
 const copied = ref(false);
 
-function copyLink() {
-  const url = models[picked.value].url;
-  // 先尝试系统剪贴板；H5 调试或失败时用隐藏 textarea + execCommand 兜底
-  const write = (text: string) => {
+function copyText(text: string, onDone: () => void) {
+  const writeFallback = () => {
     try {
       if (typeof document !== 'undefined') {
         const ta = document.createElement('textarea');
@@ -316,16 +201,44 @@ function copyLink() {
         document.body.removeChild(ta);
       }
     } catch {
-      // 兜底失败也不影响主路径
+      // 忽略兜底失败
     }
+    onDone();
   };
   // #ifdef APP-PLUS
-  uni.setClipboardData({ data: url, success: () => showCopied() });
+  uni.setClipboardData({ data: text, success: onDone, fail: writeFallback });
   // #endif
   // #ifndef APP-PLUS
-  write(url);
-  showCopied();
+  writeFallback();
   // #endif
+}
+
+function copyLink() {
+  const url = models[picked.value].url;
+  copyText(url, showCopied);
+}
+
+function openExternalLink() {
+  const url = models[picked.value].url;
+  // #ifdef APP-PLUS
+  try {
+    const plusApi = (globalThis as unknown as { plus?: { runtime?: { openURL?: (u: string) => void } } }).plus;
+    if (plusApi?.runtime?.openURL) {
+      plusApi.runtime.openURL(url);
+      return;
+    }
+  } catch {
+    // 回退剪贴板提示
+  }
+  // #endif
+  if (typeof window !== 'undefined' && typeof window.open === 'function') {
+    const win = window.open(url, '_blank', 'noopener,noreferrer');
+    if (win) return;
+  }
+  copyText(url, () => {
+    showCopied();
+    uni.showToast({ title: '已复制直链，请粘贴到浏览器打开', icon: 'none', duration: 1600 });
+  });
 }
 
 function showCopied() {
@@ -335,7 +248,6 @@ function showCopied() {
 
 onMounted(() => {
   lab.init();
-  // 进过一次教程就算读过，设置页据此把「先看教程」的提示收起来
   lab.markGuideRead();
 });
 
@@ -343,7 +255,6 @@ function goBack() {
   uni.navigateBack({ delta: 1, fail: () => uni.reLaunch({ url: '/pages/settings/settings' }) });
 }
 
-/** 第 4 步：直接回到首页的 AI 面板，用户在那里的模型列表里选刚放好的 gguf */
 function goAI() {
   try { uni.setStorageSync('ky_v1_tab', 1); } catch { /* 忽略 */ }
   uni.reLaunch({ url: '/pages/index/index' });
@@ -359,8 +270,7 @@ function goAI() {
 .status { padding: 22rpx 24rpx; }
 .status-chips { display: flex; flex-wrap: wrap; gap: 10rpx; }
 .status-chip { display: inline-flex; align-items: center; gap: 8rpx; padding: 7rpx 16rpx; border-radius: 999rpx; background: rgba(var(--accent-rgb), .14); color: var(--accent-ink); font-size: 20rpx; font-weight: 700; }
-.status-chip.is-pending { background: rgba(126, 143, 167, .18); color: var(--text-secondary); }
-.status-chip.is-ready { background: rgba(58, 166, 117, .16); color: #3aa675; }
+.status-chip.is-ready { background: rgba(58, 166, 117, .16); color: #248462; }
 .status-copy { margin-top: 14rpx; color: var(--text-secondary); font-size: 21rpx; line-height: 1.65; }
 
 .steps { display: flex; flex-direction: column; gap: 18rpx; margin-top: 18rpx; }
@@ -373,7 +283,6 @@ function goAI() {
 .step-body { margin-top: 16rpx; color: var(--text-secondary); font-size: 22rpx; line-height: 1.72; }
 .em { color: var(--text); font-weight: 700; }
 
-/* 每步一张示意图：纯 CSS 画，不依赖图片资源，深色浅色都跟着主题走 */
 .fig { margin-top: 20rpx; padding: 20rpx; border-radius: 20rpx; border: 1rpx solid var(--line); background: var(--surface-soft); }
 .fig-device { display: flex; align-items: center; gap: 22rpx; }
 .dev { flex: none; width: 118rpx; padding: 10rpx 10rpx 12rpx; border-radius: 16rpx; border: 2rpx solid var(--line); background: var(--surface); }
@@ -390,45 +299,54 @@ function goAI() {
 .note-v { flex: 1; color: var(--text); font-size: 20rpx; font-weight: 650; }
 .note-ok { color: #3aa675; font-size: 20rpx; font-weight: 800; }
 
-/* 第二步：三档模型单选 */
-.model-picker { display: flex; flex-direction: column; gap: 12rpx; }
-.model-opt { padding: 18rpx 18rpx 16rpx; border-radius: 18rpx; border: 2rpx solid var(--line); background: var(--surface); transition: border-color 160ms ease, background 160ms ease; }
+/* 第二步：3 款精选模型卡片 */
+.model-picker { display: flex; flex-direction: column; gap: 12rpx; margin-top: 16rpx; }
+.model-opt { padding: 18rpx 18rpx 16rpx; border-radius: 18rpx; border: 2rpx solid var(--line); background: var(--surface); transition: transform 120ms ease, opacity 140ms ease; }
 .model-opt.is-active { border-color: var(--accent-ink); background: rgba(var(--accent-rgb), .08); }
-.opt-head { display: flex; align-items: center; gap: 14rpx; }
-.opt-radio { flex: none; width: 34rpx; height: 34rpx; border-radius: 50%; border: 3rpx solid var(--line); display: flex; align-items: center; justify-content: center; }
+.opt-head { display: flex; align-items: flex-start; gap: 14rpx; }
+.opt-radio { flex: none; width: 34rpx; height: 34rpx; margin-top: 2rpx; border-radius: 50%; border: 3rpx solid var(--line); display: flex; align-items: center; justify-content: center; }
 .model-opt.is-active .opt-radio { border-color: var(--accent-ink); }
 .opt-dot { width: 16rpx; height: 16rpx; border-radius: 50%; background: var(--accent); }
-.opt-title-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3rpx; }
-.opt-title { color: var(--text); font-size: 22rpx; font-weight: 750; word-break: break-all; }
-.opt-size { color: var(--text-secondary); font-size: 18rpx; }
-.opt-badge { flex: none; padding: 4rpx 12rpx; border-radius: 999rpx; font-size: 17rpx; font-weight: 750; }
-.opt-badge.is-best { background: rgba(58, 166, 117, .16); color: #3aa675; }
+.opt-title-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }
+.opt-title { color: var(--text); font-size: 22rpx; font-weight: 760; word-break: break-word; }
+.opt-size { color: var(--text-secondary); font-size: 19rpx; font-weight: 650; }
+.opt-badges { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 6rpx; }
+.opt-badge { padding: 3rpx 12rpx; border-radius: 999rpx; font-size: 17rpx; font-weight: 750; white-space: nowrap; }
 .opt-badge.is-mid { background: rgba(var(--accent-rgb), .16); color: var(--accent-ink); }
 .opt-badge.is-stable { background: rgba(126, 143, 167, .18); color: var(--text-secondary); }
-.opt-badge.is-pro { background: rgba(224, 135, 60, .16); color: #d98332; }
-.opt-note { margin-top: 12rpx; color: var(--text-secondary); font-size: 19rpx; line-height: 1.6; }
+.opt-tier { padding: 3rpx 10rpx; border-radius: 999rpx; font-size: 16rpx; font-weight: 720; white-space: nowrap; }
+.opt-tier.is-lite { background: rgba(58, 166, 117, .15); color: #248462; }
+.opt-tier.is-std { background: rgba(var(--accent-rgb), .14); color: var(--accent-ink); }
+.opt-scenario { margin-top: 10rpx; color: var(--text); font-size: 19rpx; font-weight: 650; line-height: 1.5; }
+.opt-note { margin-top: 6rpx; color: var(--text-secondary); font-size: 19rpx; line-height: 1.55; }
+.opt-file { margin-top: 8rpx; color: var(--text-secondary); font-size: 17rpx; line-height: 1.45; }
+.opt-file-code { font-family: ui-monospace, Menlo, monospace; color: var(--accent-ink); word-break: break-all; }
 
-/* 第二步：可复制的下载直链 */
-.download-link { margin-top: 14rpx; padding: 16rpx 18rpx; border-radius: 16rpx; border: 1rpx solid var(--line); background: var(--surface); display: flex; flex-direction: column; gap: 12rpx; }
-.dl-label { color: var(--text-secondary); font-size: 19rpx; font-weight: 650; }
-.dl-url { padding: 14rpx 16rpx; border-radius: 12rpx; background: var(--surface-soft); color: var(--accent-ink); font-size: 17rpx; line-height: 1.55; font-family: ui-monospace, Menlo, monospace; word-break: break-all; }
-.dl-actions { display: flex; align-items: center; gap: 16rpx; flex-wrap: wrap; }
-.dl-copy { display: inline-flex; align-items: center; gap: 8rpx; margin: 0; padding: 14rpx 26rpx; border-radius: 12rpx; background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--accent-contrast); font-size: 20rpx; font-weight: 750; line-height: 1.4; border: 0; }
+/* 第二步：下载直链与打开/复制 */
+.download-link { margin-top: 14rpx; padding: 16rpx 18rpx; border-radius: 16rpx; border: 1rpx solid var(--line); background: var(--surface); display: flex; flex-direction: column; gap: 10rpx; }
+.dl-label { color: var(--text); font-size: 20rpx; font-weight: 720; }
+.dl-file { color: var(--text-secondary); font-size: 17rpx; font-family: ui-monospace, Menlo, monospace; word-break: break-all; }
+.dl-url { padding: 12rpx 14rpx; border-radius: 12rpx; background: var(--surface-soft); color: var(--accent-ink); font-size: 17rpx; line-height: 1.55; font-family: ui-monospace, Menlo, monospace; word-break: break-all; }
+.dl-actions { display: flex; align-items: center; gap: 12rpx; flex-wrap: wrap; }
+.dl-copy { display: inline-flex; align-items: center; gap: 8rpx; margin: 0; padding: 14rpx 24rpx; border-radius: 12rpx; background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--accent-contrast); font-size: 20rpx; font-weight: 750; line-height: 1.4; border: 0; }
 .dl-copy::after { border: 0; }
-.dl-tip { color: var(--text-secondary); font-size: 18rpx; }
+.dl-open { display: inline-flex; align-items: center; gap: 6rpx; margin: 0; padding: 13rpx 22rpx; border-radius: 12rpx; border: 1rpx solid rgba(var(--accent-rgb), .45); background: var(--surface-soft); color: var(--accent-ink); font-size: 20rpx; font-weight: 720; line-height: 1.4; }
+.dl-open::after { border: 0; }
+.dl-tip { color: var(--text-secondary); font-size: 18rpx; line-height: 1.45; }
 
-/* 第三步：去 AI 页选文件 */
+/* 第三步 */
 .fig-pick { display: flex; align-items: center; gap: 16rpx; }
 .pick-btn { display: flex; align-items: center; justify-content: center; gap: 10rpx; margin: 0; padding: 16rpx 24rpx; border-radius: 16rpx; border: 1rpx dashed var(--accent); background: var(--surface); color: var(--accent-ink); font-size: 21rpx; font-weight: 700; line-height: 1.4; }
 .pick-btn::after { border: 0; }
-.pick-ready { padding: 5rpx 14rpx; border-radius: 999rpx; background: rgba(58, 166, 117, .14); color: #3aa675; font-size: 17rpx; font-weight: 750; letter-spacing: .5rpx; }
+.pick-ready { padding: 5rpx 14rpx; border-radius: 999rpx; background: rgba(58, 166, 117, .14); color: #248462; font-size: 17rpx; font-weight: 750; letter-spacing: .5rpx; }
 
 .perf-card { padding: 20rpx 22rpx 24rpx; }
-.perf-row { display: flex; align-items: center; gap: 12rpx; padding: 11rpx 0; border-bottom: 1rpx solid var(--line); font-size: 21rpx; }
+.perf-row { display: flex; align-items: center; gap: 12rpx; padding: 11rpx 0; border-bottom: 1rpx solid var(--line); font-size: 19rpx; }
 .perf-row:last-of-type { border-bottom: 0; }
 .perf-row.is-head { color: var(--text-secondary); font-size: 18rpx; font-weight: 700; letter-spacing: 1rpx; }
-.perf-c1 { flex: 1.35; min-width: 0; color: var(--text); }
-.perf-c2, .perf-c3 { flex: 1; text-align: right; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.perf-c1 { flex: 1.4; min-width: 0; color: var(--text); }
+.perf-c2 { flex: 1.1; text-align: right; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.perf-c3 { flex: 1; text-align: right; color: var(--text-secondary); }
 .perf-row.is-head .perf-c1, .perf-row.is-head .perf-c2, .perf-row.is-head .perf-c3 { color: var(--text-secondary); }
 .hint { margin-top: 14rpx; color: var(--text-secondary); font-size: 19rpx; line-height: 1.65; opacity: .88; }
 
@@ -439,11 +357,20 @@ function goAI() {
 
 .done-button { width: 100%; margin-top: 30rpx; }
 .footnote { margin: 26rpx 0 12rpx; text-align: center; color: var(--text-secondary); font-size: 19rpx; opacity: .7; }
+</style>
 
-/* 教程是顺序阅读，平板上也不分栏：分栏会把 1、2 排左边、3、4 排右边，顺序就乱了 */
-html.is-tablet .page-content { max-width: 980px; }
-html.is-wide .fig { padding: 22rpx; }
-/* 模型选项不是顺序步骤，平板上两列并排，少滚一屏 */
-html.is-wide .model-picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14rpx; }
-html.is-wide .model-picker > * { min-width: 0; }
+<style>
+html[data-theme="dark"] .ai-guide-page .status-chip.is-ready,
+html.has-photo.photo-dark .ai-guide-page .status-chip.is-ready,
+html[data-theme="dark"] .ai-guide-page .opt-tier.is-lite,
+html.has-photo.photo-dark .ai-guide-page .opt-tier.is-lite,
+html[data-theme="dark"] .ai-guide-page .pick-ready,
+html.has-photo.photo-dark .ai-guide-page .pick-ready {
+  background: rgba(67, 182, 141, .22);
+  color: #8ee8c6;
+}
+html.is-tablet .ai-guide-page .page-content { max-width: 980px; }
+html.is-wide .ai-guide-page .fig { padding: 22rpx; }
+html.is-wide .ai-guide-page .model-picker { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14rpx; }
+html.is-wide .ai-guide-page .model-picker > * { min-width: 0; }
 </style>

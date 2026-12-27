@@ -217,28 +217,61 @@ describe('useTTS H5 & Native race protection', () => {
   });
 });
 
-describe('useContentBounce cleanup', () => {
-  it('registers zero touch/scroll listeners and clears legacy inline styles', async () => {
+describe('useContentBounce lightweight container bounce', () => {
+  it('clears legacy inline styles, installs passive-safe touch listeners idempotently, and sets idle debug state', async () => {
     const originalWindow = (globalThis as any).window;
     const originalDoc = (globalThis as any).document;
     const addListener = vi.fn();
+    const removeListener = vi.fn();
     const removeProperty = vi.fn();
 
     (globalThis as any).window = {};
     (globalThis as any).document = {
+      documentElement: { classList: { contains: () => false }, scrollTop: 0, scrollHeight: 0, clientHeight: 800 },
+      body: { scrollTop: 0, scrollHeight: 0 },
       addEventListener: addListener,
-      querySelectorAll: () => [{ style: { removeProperty } }]
+      removeEventListener: removeListener,
+      querySelector: () => null,
+      querySelectorAll: () => [{ style: { removeProperty } }],
+      elementFromPoint: () => null
     };
 
     try {
       const { useContentBounce } = await import('@/composables/useContentBounce');
       useContentBounce();
 
-      expect(addListener).not.toHaveBeenCalled();
       expect(removeProperty).toHaveBeenCalledWith('transition');
       expect(removeProperty).toHaveBeenCalledWith('will-change');
       expect(removeProperty).toHaveBeenCalledWith('transform');
-      expect((globalThis as any).window.__bounce?.mode).toBe('disabled');
+
+      const registeredEvents = addListener.mock.calls.map((call) => call[0]);
+      expect(registeredEvents).toEqual(['touchstart', 'touchmove', 'touchend', 'touchcancel']);
+      expect(registeredEvents).not.toContain('scroll');
+      expect(addListener.mock.calls[0][2]).toEqual({ passive: true });
+      expect(addListener.mock.calls[1][2]).toEqual({ passive: false });
+      expect((globalThis as any).window.__bounce?.mode).toBe('idle');
+
+      // Re-invoking cleans up previous listeners before re-attaching (idempotent)
+      useContentBounce();
+      const removedEvents = removeListener.mock.calls.map((call) => call[0]);
+      expect(removedEvents).toEqual(['touchstart', 'touchmove', 'touchend', 'touchcancel']);
+
+      // Exempted targets (e.g. starmap viewport / floating orbs) never trigger pull styles
+      const touchStartHandler = addListener.mock.calls[4][1];
+      const touchMoveHandler = addListener.mock.calls[5][1];
+      const exemptTarget = {
+        nodeType: 1,
+        closest: (sel: string) => (sel.includes('.starmap-viewport') ? exemptTarget : null)
+      };
+      const preventDefault = vi.fn();
+      touchStartHandler({ touches: [{ clientX: 120, clientY: 200 }], target: exemptTarget });
+      touchMoveHandler({
+        touches: [{ clientX: 120, clientY: 260 }],
+        cancelable: true,
+        preventDefault
+      });
+      expect(preventDefault).not.toHaveBeenCalled();
+      expect((globalThis as any).window.__bounce?.mode).toBe('idle');
     } finally {
       (globalThis as any).window = originalWindow;
       (globalThis as any).document = originalDoc;

@@ -14,6 +14,7 @@ import {
   normalizeModel,
   type AiConfig
 } from '@/utils/ai';
+import { DEFAULT_AI_MAX_TOKENS, normalizeAiMaxTokens } from '@/utils/aiComplexity';
 
 export type ChatRole = 'system' | 'user' | 'assistant';
 
@@ -24,6 +25,8 @@ export interface ChatTurn {
   at: number;
   /** 请求失败时留在气泡上，重试时据此找回上一条用户消息 */
   failed?: boolean;
+  /** 这条回答是否因达到输出长度上限而被截断 */
+  truncated?: boolean;
   /** 这条回答下方由模型生成的「用户可能追问」，点击即填进输入框 */
   followUps?: string[];
 }
@@ -84,15 +87,42 @@ export function trimChat(turns: ChatTurn[], keep = CHAT_KEEP): ChatTurn[] {
 /** 拼请求体：系统提示只放一条，历史里已有的同角色消息不再重复塞。
  *  systemPrompt 不传时读用户配置（设置页可改），保证云端和本地用同一份人设。
  *  stream=true 时打开流式——原生 SSE 插件会按流的方式读增量。 */
-export function buildRequestBody(messages: ChatTurn[], model: string, systemPrompt?: string, stream = false) {
+export function buildRequestBody(
+  messages: ChatTurn[],
+  model: string,
+  systemPrompt?: string,
+  stream = false,
+  maxTokens = DEFAULT_AI_MAX_TOKENS
+) {
   const context = messages.slice(-CHAT_CONTEXT).map((turn) => ({ role: turn.role, content: turn.content }));
   const prompt = systemPrompt ?? readSystemPrompt();
   return {
     model: normalizeModel(model),
     stream,
     temperature: 0.6,
+    max_tokens: normalizeAiMaxTokens(maxTokens),
     messages: [{ role: 'system', content: prompt }, ...context]
   };
+}
+
+/** 构造续写提示词：简洁明确让模型从断点无缝续写、不重复前文 */
+export function buildContinuePrompt(previousText: string): string {
+  const cleaned = typeof previousText === 'string' ? previousText.trim() : '';
+  if (!cleaned) return '请继续刚才未完成的回答，直接给出后续内容。';
+  const tail = cleaned.slice(-240);
+  return `请从以下断点无缝续写，不要重复前面已经输出的内容，直接输出后续正文：\n「${tail}」`;
+}
+
+/** 提取 choices[0].finish_reason（忽略空串与 "null"） */
+function parseFinishReason(payload: unknown): string | undefined {
+  if (!payload || typeof payload !== 'object') return undefined;
+  const choices = (payload as Record<string, unknown>).choices;
+  if (!Array.isArray(choices) || !choices.length) return undefined;
+  const raw = (choices[0] as Record<string, unknown>)?.finish_reason;
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'null') return undefined;
+  return trimmed;
 }
 
 export interface ChatEndpoint {
@@ -170,13 +200,15 @@ function extractApiError(body: string): string {
 export interface ChatReply {
   ok: boolean;
   content: string;
+  finishReason?: string;
+  truncated?: boolean;
   error?: string;
 }
 
-/** 连不上要快点说，别让用户对着空白等一分钟；生成回答仍然给足时间 */
+/** 连不上要快点说，别让用户对着空白等一分钟；思考链模型首字给足 90 秒 */
 const CONNECT_TIMEOUT_MS = 12000;
-const READ_TIMEOUT_MS = 45000;
-const TOTAL_TIMEOUT_MS = 50000;
+const READ_TIMEOUT_MS = 90000;
+const TOTAL_TIMEOUT_MS = 95000;
 
 /** 从 URL 里抠出域名，报错时告诉用户到底卡在哪台服务器 */
 function hostOf(url: string): string {
@@ -218,12 +250,17 @@ export function translateNetworkError(message: string, url: string): string {
  * 原生壳优先走 CapacitorHttp：它由原生代码发请求，不受 WebView 的 CORS 限制。
  * 浏览器（含本地调试）走 fetch，开发时用代理或 mock 都行。
  */
-export async function requestChat(config: AiConfig, messages: ChatTurn[], systemPrompt?: string): Promise<ChatReply> {
+export async function requestChat(
+  config: AiConfig,
+  messages: ChatTurn[],
+  systemPrompt?: string,
+  maxTokens?: number
+): Promise<ChatReply> {
   const endpoint = resolveEndpoint(config);
   if (!endpoint) {
     return { ok: false, content: '', error: '还没配置好：需要选云端方案、打开联网、填好接口地址和 Key。' };
   }
-  const body = JSON.stringify(buildRequestBody(messages, config.model, systemPrompt));
+  const body = JSON.stringify(buildRequestBody(messages, config.model, systemPrompt, false, maxTokens));
 
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), TOTAL_TIMEOUT_MS) : null;
@@ -265,11 +302,18 @@ export async function requestChat(config: AiConfig, messages: ChatTurn[], system
     }
     const content = parseReply(payload);
     if (!content) return { ok: false, content: '', error: '接口返回了空内容，换个模型名或接口地址再试。' };
-    return { ok: true, content };
+    const finishReason = parseFinishReason(payload);
+    const truncated = finishReason?.toLowerCase() === 'length';
+    return {
+      ok: true,
+      content,
+      ...(finishReason ? { finishReason } : {}),
+      truncated
+    };
   } catch (error) {
     const name = (error as Error)?.name;
     const message = String((error as Error)?.message ?? error);
-    if (name === 'AbortError') return { ok: false, content: '', error: '等了 50 秒还没回应，可能是网络太慢或接口没响应。' };
+    if (name === 'AbortError') return { ok: false, content: '', error: '等了 95 秒还没回应，可能是网络太慢或接口没响应。' };
     return { ok: false, content: '', error: translateNetworkError(message, endpoint.url) };
   } finally {
     if (timer) clearTimeout(timer);
@@ -385,6 +429,7 @@ export function readChat(): ChatTurn[] {
           role,
           content: typeof turn.content === 'string' ? turn.content : '',
           at: Number.isFinite(Number(turn.at)) ? Number(turn.at) : 0,
+          ...(turn.truncated === true ? { truncated: true } : {}),
           ...(followUps && followUps.length ? { followUps } : {})
         };
       })

@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { POSE, dampBeyond, poseTransform, settleMs, shouldCommit, spanMs, TURN_RULE } from '@/utils/tabMotion';
+import {
+  POSE,
+  dampBeyond,
+  panelOpacity,
+  pillBlendProgress,
+  poseTransform,
+  settleMs,
+  shouldCommit,
+  spanMs,
+  transitionSurfaceOpacity,
+  TURN_RULE
+} from '@/utils/tabMotion';
 
 const W = 393;
 
@@ -116,5 +127,88 @@ describe('收尾时长', () => {
   it('跨格多给一点时间', () => {
     expect(spanMs(1)).toBe(280);
     expect(spanMs(2)).toBeGreaterThan(spanMs(1));
+  });
+});
+
+describe('panelOpacity：切页透明度平滑衰减', () => {
+  it('正对镜头为 1，侧退到 |offset|>=1 平滑落在 0.72', () => {
+    expect(panelOpacity(0)).toBe(1);
+    expect(panelOpacity(1)).toBeCloseTo(0.72, 4);
+    expect(panelOpacity(-1)).toBeCloseTo(0.72, 4);
+    expect(panelOpacity(2)).toBeCloseTo(0.72, 4);
+    expect(panelOpacity(-2)).toBeCloseTo(0.72, 4);
+  });
+
+  it('左右严格对称且在 [0, 1] 单调递减', () => {
+    const samples = [0, 0.15, 0.35, 0.5, 0.75, 0.9, 1];
+    for (let i = 0; i < samples.length; i += 1) {
+      const s = samples[i];
+      expect(panelOpacity(s)).toBe(panelOpacity(-s));
+      if (i > 0) {
+        expect(panelOpacity(s)).toBeLessThan(panelOpacity(samples[i - 1]));
+      }
+    }
+    expect(panelOpacity(0.5)).toBeCloseTo(0.86, 4);
+  });
+
+  it('相邻微步连续无跳变', () => {
+    for (let i = 0; i < 50; i += 1) {
+      const a = i / 50;
+      const b = (i + 1) / 50;
+      expect(Math.abs(panelOpacity(b) - panelOpacity(a))).toBeLessThan(0.02);
+    }
+  });
+});
+
+describe('transitionSurfaceOpacity：滑动渐变遮罩系数', () => {
+  it('起点与终点均为 0，中点 0.5 达到平滑峰值且对称', () => {
+    expect(transitionSurfaceOpacity(0)).toBe(0);
+    expect(transitionSurfaceOpacity(1)).toBe(0);
+    expect(transitionSurfaceOpacity(-0.3)).toBe(0);
+    expect(transitionSurfaceOpacity(1.4)).toBe(0);
+    expect(transitionSurfaceOpacity(0.5)).toBeCloseTo(0.18, 4);
+    expect(transitionSurfaceOpacity(0.25)).toBeCloseTo(transitionSurfaceOpacity(0.75), 4);
+  });
+
+  it('前半段单调上升，后半段单调下降且全程连续', () => {
+    for (let i = 0; i < 20; i += 1) {
+      const a = i / 40;
+      const b = (i + 1) / 40;
+      expect(transitionSurfaceOpacity(b)).toBeGreaterThanOrEqual(transitionSurfaceOpacity(a));
+      expect(transitionSurfaceOpacity(b) - transitionSurfaceOpacity(a)).toBeLessThan(0.025);
+    }
+    for (let i = 20; i < 40; i += 1) {
+      const a = i / 40;
+      const b = (i + 1) / 40;
+      expect(transitionSurfaceOpacity(b)).toBeLessThanOrEqual(transitionSurfaceOpacity(a));
+    }
+  });
+});
+
+describe('pillBlendProgress：底栏胶囊平滑插值', () => {
+  it('起点严格等于 fromIndex，终点严格等于 toIndex，中点精确居中', () => {
+    expect(pillBlendProgress(0, 0, 1)).toBe(0);
+    expect(pillBlendProgress(1, 0, 1)).toBe(1);
+    expect(pillBlendProgress(0.5, 0, 1)).toBeCloseTo(0.5, 4);
+    expect(pillBlendProgress(0, 2, 0)).toBe(2);
+    expect(pillBlendProgress(1, 2, 0)).toBe(0);
+    expect(pillBlendProgress(0.5, 2, 0)).toBeCloseTo(1, 4);
+  });
+
+  it('越界 progress 被钳制在端点，且正向单调递增、反向单调递减', () => {
+    expect(pillBlendProgress(-0.5, 1, 2)).toBe(1);
+    expect(pillBlendProgress(1.5, 1, 2)).toBe(2);
+
+    let prevFwd = pillBlendProgress(0, 0, 2);
+    let prevRev = pillBlendProgress(0, 2, 0);
+    for (let i = 1; i <= 10; i += 1) {
+      const p = i / 10;
+      const fwd = pillBlendProgress(p, 0, 2);
+      const rev = pillBlendProgress(p, 2, 0);
+      expect(fwd).toBeGreaterThan(prevFwd);
+      expect(rev).toBeLessThan(prevRev);
+      prevFwd = fwd;
+      prevRev = rev;
+    }
   });
 });

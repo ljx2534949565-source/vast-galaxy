@@ -891,3 +891,262 @@ describe('已学会闭环（knownWords）与 AI 助记（wordAiNotes）持久化
     expect(getWordAiNotes()['1'].content).toBe('云端助记');
   });
 });
+
+describe('AI 输出长度档位、自定义 token 与场景解析', () => {
+  beforeEach(() => {
+    bucket.clear();
+    const classList = { toggle: () => {}, add: () => {}, remove: () => {} };
+    const style = { colorScheme: '', setProperty: () => {}, removeProperty: () => {} };
+    vi.stubGlobal('window', {
+      matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+      addEventListener: () => {}
+    });
+    vi.stubGlobal('document', {
+      documentElement: { dataset: {}, style, classList },
+      querySelector: () => null
+    });
+  });
+
+  it('默认 standard / 4096，三档切换同步 aiMaxTokens 并正确解析各场景', async () => {
+    const { createPinia, setActivePinia } = await import('pinia');
+    const { useSettingsStore } = await import('@/stores/settings');
+    setActivePinia(createPinia());
+    const store = useSettingsStore();
+    store.init();
+
+    expect(store.aiOutputLength).toBe('standard');
+    expect(store.aiMaxTokens).toBe(4096);
+    expect(store.resolvedCloudMaxTokens('chat')).toBe(4096);
+    expect(store.resolvedCloudMaxTokens('exam')).toBe(6144);
+    expect(store.resolvedLocalPredict).toBe(1024);
+
+    store.setAiOutputLength('concise');
+    expect(store.aiOutputLength).toBe('concise');
+    expect(store.aiMaxTokens).toBe(1536);
+    expect(store.resolvedCloudMaxTokens('chat')).toBe(1536);
+    expect(store.resolvedCloudMaxTokens('helper')).toBe(1536);
+    expect(store.resolvedCloudMaxTokens('exam')).toBe(4096);
+    expect(store.resolvedLocalPredict).toBe(512);
+    expect(getSettings().aiOutputLength).toBe('concise');
+    expect(getSettings().aiMaxTokens).toBe(1536);
+
+    store.setAiOutputLength('long');
+    expect(store.aiOutputLength).toBe('long');
+    expect(store.aiMaxTokens).toBe(8192);
+    expect(store.resolvedCloudMaxTokens('orb')).toBe(8192);
+    expect(store.resolvedCloudMaxTokens('exam')).toBe(8192);
+    expect(store.resolvedLocalPredict).toBe(2048);
+  });
+
+  it('自定义 aiMaxTokens 自动切换 custom、钳制越界值并可回对齐预设', async () => {
+    const { createPinia, setActivePinia } = await import('pinia');
+    const { useSettingsStore } = await import('@/stores/settings');
+    setActivePinia(createPinia());
+    const store = useSettingsStore();
+    store.init();
+
+    store.setAiMaxTokens(6000);
+    expect(store.aiOutputLength).toBe('custom');
+    expect(store.aiMaxTokens).toBe(6000);
+    expect(store.resolvedCloudMaxTokens('chat')).toBe(6000);
+    expect(store.resolvedCloudMaxTokens('exam')).toBe(6000);
+    expect(store.resolvedLocalPredict).toBe(2048);
+
+    store.setAiMaxTokens(100);
+    expect(store.aiMaxTokens).toBe(512);
+    expect(store.aiOutputLength).toBe('custom');
+    expect(store.resolvedCloudMaxTokens('exam')).toBe(4096);
+    expect(store.resolvedLocalPredict).toBe(512);
+
+    store.setAiMaxTokens(99999);
+    expect(store.aiMaxTokens).toBe(16384);
+    expect(store.aiOutputLength).toBe('custom');
+
+    store.setAiMaxTokens(4096);
+    expect(store.aiOutputLength).toBe('standard');
+    expect(store.aiMaxTokens).toBe(4096);
+
+    store.setAiMaxTokens(10240);
+    bucket.set('ky_v1_settings', { ...getSettings() });
+    store.restore();
+    expect(store.aiOutputLength).toBe('custom');
+    expect(store.aiMaxTokens).toBe(10240);
+  });
+
+  it('旧存档与旧备份安全回落默认值，新字段完整往返备份', () => {
+    bucket.set('ky_v1_settings', { theme: 'light', bgDim: 50 });
+    expect(getSettings().aiOutputLength).toBe('standard');
+    expect(getSettings().aiMaxTokens).toBe(4096);
+
+    bucket.set('ky_v1_settings', { aiOutputLength: 'invalid', aiMaxTokens: -10 });
+    expect(getSettings().aiOutputLength).toBe('standard');
+    expect(getSettings().aiMaxTokens).toBe(4096);
+
+    bucket.set('ky_v1_settings', { aiOutputLength: 'concise' });
+    expect(getSettings().aiOutputLength).toBe('concise');
+    expect(getSettings().aiMaxTokens).toBe(1536);
+
+    saveSettings({ ...getSettings(), aiOutputLength: 'custom', aiMaxTokens: 7000 });
+    const exported = exportBackup();
+    bucket.clear();
+    importBackup(exported);
+    expect(getSettings().aiOutputLength).toBe('custom');
+    expect(getSettings().aiMaxTokens).toBe(7000);
+
+    // 备份不含输出长度字段时保留本机值
+    const legacy = JSON.parse(exported);
+    delete legacy.data.settings.aiOutputLength;
+    delete legacy.data.settings.aiMaxTokens;
+    importBackup(JSON.stringify(legacy));
+    expect(getSettings().aiOutputLength).toBe('custom');
+    expect(getSettings().aiMaxTokens).toBe(7000);
+
+    // 备份仅带预设档位时自动对齐对应 token 上限
+    const presetOnly = JSON.parse(exported);
+    presetOnly.data.settings.aiOutputLength = 'long';
+    delete presetOnly.data.settings.aiMaxTokens;
+    importBackup(JSON.stringify(presetOnly));
+    expect(getSettings().aiOutputLength).toBe('long');
+    expect(getSettings().aiMaxTokens).toBe(8192);
+  });
+});
+
+describe('多套云端配置管理与备份零 API Key 泄漏审计', () => {
+  beforeEach(() => {
+    bucket.clear();
+  });
+
+  it('exportBackup 严格零泄漏：不导出 ky_v1_ai / profiles / 任何云端或联网密钥', async () => {
+    const { createPinia, setActivePinia } = await import('pinia');
+    const { useLabStore } = await import('@/stores/lab');
+    setActivePinia(createPinia());
+    const lab = useLabStore();
+    lab.init();
+
+    const secretA = 'sk-secret-gemini-987654321';
+    const secretB = 'sk-secret-deepseek-123456789';
+    const secretSearch = 'tvly-secret-search-555555';
+
+    lab.saveCloudProfile({
+      name: 'Gemini 主力',
+      apiKey: secretA,
+      apiBase: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      model: 'gemini-3.5-flash-lite',
+      modelsCache: ['gemini-3.5-flash-lite', 'gemini-2.5-pro']
+    });
+    lab.saveCloudProfile({
+      name: 'DeepSeek 备胎',
+      apiKey: secretB,
+      apiBase: 'https://api.deepseek.com',
+      model: 'deepseek-flash'
+    });
+    saveSettings({
+      ...getSettings(),
+      webSearchEnabled: true,
+      webSearchKey: secretSearch
+    });
+
+    const exported = exportBackup();
+    const parsed = JSON.parse(exported);
+    expect(exported).not.toContain(secretA);
+    expect(exported).not.toContain(secretB);
+    expect(exported).not.toContain(secretSearch);
+    expect(exported).not.toContain('ky_v1_ai');
+    expect(exported).not.toContain('activeProfileId');
+    expect(parsed.data.settings.webSearchKey).toBe('');
+    expect(parsed.data.profiles).toBeUndefined();
+    expect(parsed.data.ai).toBeUndefined();
+
+    // 导入备份不会覆盖本机多配置
+    importBackup(exported);
+    const storedAi = bucket.get('ky_v1_ai') as { profiles?: Array<{ apiKey: string }> };
+    expect(storedAi.profiles?.map((p) => p.apiKey)).toEqual([secretA, secretB]);
+  });
+
+  it('旧单配置无损迁移、saveCloud 兼容及多配置增删切复制缓存闭环', async () => {
+    const { createPinia, setActivePinia } = await import('pinia');
+    const { useLabStore } = await import('@/stores/lab');
+
+    // 模拟老版本单配置存档（无 profiles 与 activeProfileId）
+    bucket.set('ky_v1_ai', {
+      provider: 'cloud',
+      network: true,
+      apiKey: 'sk-legacy-deepseek-key',
+      apiBase: 'https://api.deepseek.com',
+      model: 'deepseek-flash',
+      guideAt: 0,
+      decidedAt: 1000
+    });
+
+    setActivePinia(createPinia());
+    const lab = useLabStore();
+    lab.init();
+
+    // 自动迁移为第一条配置且保持顶层镜像
+    expect(lab.cloudProfiles).toHaveLength(1);
+    expect(lab.activeCloudProfile?.apiKey).toBe('sk-legacy-deepseek-key');
+    expect(lab.ai.apiKey).toBe('sk-legacy-deepseek-key');
+    expect(lab.ai.activeProfileId).toBe(lab.cloudProfiles[0].id);
+
+    // saveCloud 向后兼容：更新当前激活配置并保持其 ID
+    const migratedId = lab.cloudProfiles[0].id;
+    const compatRes = lab.saveCloud('sk-legacy-updated', 'https://api.deepseek.com', 'deepseek-reasoner');
+    expect(compatRes.ok).toBe(true);
+    expect(lab.cloudProfiles).toHaveLength(1);
+    expect(lab.cloudProfiles[0].id).toBe(migratedId);
+    expect(lab.ai.apiKey).toBe('sk-legacy-updated');
+    expect(lab.ai.model).toBe('deepseek-reasoner');
+
+    // 校验拦截非法参数
+    expect(lab.saveCloudProfile({ name: '空Key', apiKey: '', apiBase: 'https://api.openai.com/v1', model: 'gpt-4o-mini' }).ok).toBe(false);
+    expect(lab.saveCloudProfile({ name: '错URL', apiKey: 'sk-ok', apiBase: 'not-a-url', model: 'gpt-4o-mini' }).ok).toBe(false);
+
+    // 新增第二套配置并自动激活
+    const created = lab.saveCloudProfile({
+      name: 'Gemini 主力',
+      apiKey: 'AIza-test-gemini-key',
+      apiBase: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      model: 'gemini-3.5-flash-lite'
+    });
+    expect(created.ok).toBe(true);
+    expect(created.profileId).toBeTruthy();
+    expect(lab.cloudProfiles).toHaveLength(2);
+    expect(lab.activeCloudProfile?.id).toBe(created.profileId);
+    expect(lab.ai.provider).toBe('cloud');
+    expect(lab.ai.apiKey).toBe('AIza-test-gemini-key');
+
+    // 缓存模型列表（去重清洗）并落盘
+    lab.updateProfileModelsCache(created.profileId!, ['gemini-3.5-flash-lite', ' gemini-3.5-flash-lite ', 'gemini-2.5-pro', 'bad model']);
+    expect(lab.activeCloudProfile?.modelsCache).toEqual(['gemini-3.5-flash-lite', 'gemini-2.5-pro']);
+
+    // 切换配置
+    expect(lab.selectCloudProfile('missing')).toBe(false);
+    expect(lab.selectCloudProfile(migratedId)).toBe(true);
+    expect(lab.activeCloudProfile?.id).toBe(migratedId);
+    expect(lab.ai.apiKey).toBe('sk-legacy-updated');
+
+    // 复制配置（自动命名副本 + 克隆 modelsCache）
+    expect(lab.duplicateCloudProfile('missing')).toBeNull();
+    const copy1 = lab.duplicateCloudProfile(created.profileId!);
+    const copy2 = lab.duplicateCloudProfile(created.profileId!);
+    expect(copy1?.name).toBe('Gemini 主力 (副本)');
+    expect(copy1?.modelsCache).toEqual(['gemini-3.5-flash-lite', 'gemini-2.5-pro']);
+    expect(copy2?.name).toBe('Gemini 主力 (副本 2)');
+    expect(lab.cloudProfiles).toHaveLength(4);
+
+    // 删除当前激活项 -> 自动切回剩余第一条
+    lab.deleteCloudProfile(migratedId);
+    expect(lab.cloudProfiles).toHaveLength(3);
+    expect(lab.activeCloudProfile?.id).toBe(created.profileId);
+    expect(lab.ai.apiKey).toBe('AIza-test-gemini-key');
+
+    // 全部删空 -> 安全清空顶层 apiKey/model/activeProfileId
+    const remainingIds = lab.cloudProfiles.map((p) => p.id);
+    for (const id of remainingIds) lab.deleteCloudProfile(id);
+    expect(lab.cloudProfiles).toEqual([]);
+    expect(lab.activeCloudProfile).toBeNull();
+    expect(lab.ai.activeProfileId).toBe('');
+    expect(lab.ai.apiKey).toBe('');
+    expect(lab.ai.model).toBe('gpt-4o-mini');
+  });
+});

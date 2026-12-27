@@ -28,6 +28,7 @@ export interface AiPreset {
 }
 
 export const AI_PRESETS: AiPreset[] = [
+  { id: 'gemini', label: 'Google Gemini', apiBase: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-3.5-flash-lite', note: '官方 OpenAI 兼容端点；需自备可用网络线路（并避开不可用地区节点）' },
   { id: 'deepseek', label: 'DeepSeek', apiBase: 'https://api.deepseek.com', model: 'deepseek-flash', note: '国内可直连；模型名以开放平台文档为准（deepseek-chat 已停用）' },
   { id: 'moonshot', label: 'Kimi', apiBase: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k', note: '月之暗面，地址结尾是 /v1' },
   { id: 'zhipu', label: '智谱 GLM', apiBase: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash', note: '路径是 /api/paas/v4，不是 /v1' },
@@ -41,9 +42,10 @@ export function matchPreset(apiBase: string, model: string): string {
   for (const preset of AI_PRESETS) {
     if (normalizeApiBase(preset.apiBase).toLowerCase() !== base) continue;
     // 模型名允许各家自己的变体，只要求前缀对得上
-    const family = preset.id === 'deepseek' ? 'deepseek'
-      : preset.id === 'moonshot' ? 'moonshot|kimi'
-        : preset.id === 'zhipu' ? 'glm' : 'gpt|o1|o3|o4|chatgpt';
+    const family = preset.id === 'gemini' ? 'gemini'
+      : preset.id === 'deepseek' ? 'deepseek'
+        : preset.id === 'moonshot' ? 'moonshot|kimi'
+          : preset.id === 'zhipu' ? 'glm' : 'gpt|o1|o3|o4|chatgpt';
     if (new RegExp(`^${family}`).test(name)) return preset.id;
   }
   return 'custom';
@@ -58,6 +60,7 @@ export function configMismatch(apiBase: string, model: string): string {
   const base = normalizeApiBase(apiBase);
   const name = normalizeModel(model);
   const families: Array<{ key: string; host: RegExp; model: RegExp }> = [
+    { key: 'Google Gemini', host: /generativelanguage\.googleapis\.com/i, model: /^gemini/i },
     { key: 'DeepSeek', host: /api\.deepseek\.com/i, model: /^deepseek/i },
     { key: 'Kimi', host: /api\.moonshot\.cn/i, model: /^(moonshot|kimi)/i },
     { key: '智谱 GLM', host: /bigmodel|zhipu/i, model: /^glm/i },
@@ -71,6 +74,18 @@ export function configMismatch(apiBase: string, model: string): string {
   return '';
 }
 
+export interface CloudAiProfile {
+  id: string;
+  name: string;
+  providerId: string; // 'gemini' | 'deepseek' | 'moonshot' | 'zhipu' | 'openai' | 'custom'
+  apiBase: string;
+  apiKey: string;
+  model: string;
+  /** 缓存已拉取的可用模型 ID 列表 */
+  modelsCache?: string[];
+  updatedAt: number;
+}
+
 export interface AiConfig {
   /** null = 还没选过方案，设置页据此弹「请选择实现方案」 */
   provider: AiProvider | null;
@@ -80,6 +95,10 @@ export interface AiConfig {
   apiBase: string;
   /** 模型名，默认 gpt-4o-mini；第三方兼容接口填它自己的名字 */
   model: string;
+  /** 多套云端配置列表（仅存本机 ky_v1_ai，绝不进入备份包） */
+  profiles: CloudAiProfile[];
+  /** 当前激活的云端配置 ID；顶层 apiKey/apiBase/model 始终与它镜像同步 */
+  activeProfileId: string;
   /** 本地方案：看过部署教程的时间，0 表示没看过 */
   guideAt: number;
   /** 上次确定方案的时间，用于在卡片上显示「几时选的」 */
@@ -93,6 +112,8 @@ export function defaultAiConfig(): AiConfig {
     apiKey: '',
     apiBase: DEFAULT_API_BASE,
     model: DEFAULT_MODEL,
+    profiles: [],
+    activeProfileId: '',
     guideAt: 0,
     decidedAt: 0
   };
@@ -163,21 +184,147 @@ export function providerLabel(provider: AiProvider | null): string {
   return '未接入';
 }
 
+const PROVIDER_LABEL_MAP: Record<string, string> = {
+  gemini: 'Google Gemini',
+  deepseek: 'DeepSeek',
+  moonshot: 'Kimi',
+  zhipu: '智谱 GLM',
+  openai: 'OpenAI'
+};
+
+function sanitizeModelsCache(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const text = item.trim();
+    if (!text || /\s/.test(text) || text.length > 128 || seen.has(text)) continue;
+    seen.add(text);
+    out.push(text);
+  }
+  return out;
+}
+
+function makeProfileId(existing: CloudAiProfile[], at: number): string {
+  const used = new Set(existing.map((item) => item.id));
+  let idx = existing.length + 1;
+  let candidate = `profile_${at}_${idx}`;
+  while (used.has(candidate)) {
+    idx += 1;
+    candidate = `profile_${at}_${idx}`;
+  }
+  return candidate;
+}
+
+function normalizeProfileName(name: unknown, providerId: string, index: number): string {
+  if (typeof name === 'string' && name.trim()) return name.trim().slice(0, 40);
+  const label = PROVIDER_LABEL_MAP[providerId];
+  return label ? `${label} 主力` : `云端配置 ${index + 1}`;
+}
+
+function normalizeProfile(raw: unknown, index: number, usedIds: Set<string>): CloudAiProfile | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const item = raw as Partial<CloudAiProfile>;
+  const apiBase = normalizeApiBase(item.apiBase);
+  const apiKey = normalizeApiKey(item.apiKey);
+  const model = normalizeModel(item.model);
+  const providerId = typeof item.providerId === 'string' && item.providerId.trim()
+    ? item.providerId.trim()
+    : matchPreset(apiBase, model);
+  let id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `profile_${index + 1}`;
+  while (usedIds.has(id)) {
+    id = `${id}_${index + 1}`;
+  }
+  usedIds.add(id);
+  const modelsCache = sanitizeModelsCache(item.modelsCache);
+  const profile: CloudAiProfile = {
+    id,
+    name: normalizeProfileName(item.name, providerId, index),
+    providerId,
+    apiBase,
+    apiKey,
+    model,
+    updatedAt: Number.isFinite(Number(item.updatedAt)) ? Number(item.updatedAt) : 0
+  };
+  if (modelsCache !== undefined) profile.modelsCache = modelsCache;
+  return profile;
+}
+
+/**
+ * 纯函数：清洗并无损迁移任意版本的存档对象为最新 AiConfig 结构。
+ * 老单配置（没有 profiles，但填过 apiKey 或非默认 apiBase/model）会自动迁移为第一条 CloudAiProfile。
+ */
+export function migrateAiConfig(raw: unknown): AiConfig {
+  if (!raw || typeof raw !== 'object') return defaultAiConfig();
+  const value = raw as Partial<AiConfig>;
+  const provider = normalizeProvider(value.provider);
+  // 只有明确的 true 才算开：老存档、脏数据一律按关处理
+  const network = value.network === true;
+  const apiKey = normalizeApiKey(value.apiKey);
+  const apiBase = normalizeApiBase(value.apiBase);
+  const model = normalizeModel(value.model);
+  const guideAt = Number.isFinite(Number(value.guideAt)) ? Number(value.guideAt) : 0;
+  const decidedAt = Number.isFinite(Number(value.decidedAt)) ? Number(value.decidedAt) : 0;
+
+  const usedIds = new Set<string>();
+  const profiles: CloudAiProfile[] = [];
+  if (Array.isArray(value.profiles)) {
+    value.profiles.forEach((entry, idx) => {
+      const normalized = normalizeProfile(entry, idx, usedIds);
+      if (normalized) profiles.push(normalized);
+    });
+  }
+
+  // 老数据无损迁移：无 profiles 且存在填过的 Key 或非默认地址/模型
+  const hasLegacyCloudData = Boolean(apiKey) || apiBase !== DEFAULT_API_BASE || model !== DEFAULT_MODEL;
+  if (profiles.length === 0 && hasLegacyCloudData) {
+    const providerId = matchPreset(apiBase, model);
+    profiles.push({
+      id: 'profile_1',
+      name: normalizeProfileName('', providerId, 0),
+      providerId,
+      apiBase,
+      apiKey,
+      model,
+      updatedAt: decidedAt || 0
+    });
+  }
+
+  if (profiles.length > 0) {
+    const requested = typeof value.activeProfileId === 'string' ? value.activeProfileId : '';
+    const active = profiles.find((item) => item.id === requested) ?? profiles[0];
+    return {
+      provider,
+      network,
+      // 本地方案下顶层 apiKey 保持清空，防止切到本地后仍暴露云端密钥
+      apiKey: provider === 'local' ? '' : active.apiKey,
+      apiBase: active.apiBase,
+      model: active.model,
+      profiles,
+      activeProfileId: active.id,
+      guideAt,
+      decidedAt
+    };
+  }
+
+  return {
+    provider,
+    network,
+    apiKey,
+    apiBase,
+    model,
+    profiles: [],
+    activeProfileId: '',
+    guideAt,
+    decidedAt
+  };
+}
+
 export function readAiConfig(): AiConfig {
   try {
     const raw = uni.getStorageSync(AI_STORAGE_KEY);
-    if (!raw || typeof raw !== 'object') return defaultAiConfig();
-    const value = raw as Partial<AiConfig>;
-    return {
-      provider: normalizeProvider(value.provider),
-      // 只有明确的 true 才算开：老存档、脏数据一律按关处理
-      network: value.network === true,
-      apiKey: normalizeApiKey(value.apiKey),
-      apiBase: normalizeApiBase(value.apiBase),
-      model: normalizeModel(value.model),
-      guideAt: Number.isFinite(Number(value.guideAt)) ? Number(value.guideAt) : 0,
-      decidedAt: Number.isFinite(Number(value.decidedAt)) ? Number(value.decidedAt) : 0
-    };
+    return migrateAiConfig(raw);
   } catch {
     return defaultAiConfig();
   }
@@ -189,6 +336,198 @@ export function saveAiConfig(config: AiConfig): void {
   } catch {
     // 存储写不进去时也不该让设置页崩掉；下次进入会回到默认值
   }
+}
+
+export interface CloudProfileInput {
+  id?: string;
+  name?: string;
+  providerId?: string;
+  apiBase: string;
+  apiKey: string;
+  model: string;
+  modelsCache?: string[];
+}
+
+/** 新增或更新一套云端配置，并设为激活项（顶层 apiKey/apiBase/model 同步镜像） */
+export function upsertCloudProfile(
+  config: AiConfig,
+  input: CloudProfileInput,
+  at = Date.now()
+): { config: AiConfig; profile: CloudAiProfile } {
+  const profiles = Array.isArray(config.profiles) ? config.profiles.map((p) => ({ ...p })) : [];
+  const apiBase = normalizeApiBase(input.apiBase);
+  const apiKey = normalizeApiKey(input.apiKey);
+  const model = normalizeModel(input.model);
+  const providerId = typeof input.providerId === 'string' && input.providerId.trim()
+    ? input.providerId.trim()
+    : matchPreset(apiBase, model);
+  const existingIdx = input.id ? profiles.findIndex((item) => item.id === input.id) : -1;
+  const modelsCache = input.modelsCache !== undefined
+    ? sanitizeModelsCache(input.modelsCache)
+    : existingIdx >= 0
+      ? profiles[existingIdx].modelsCache
+      : undefined;
+
+  let profile: CloudAiProfile;
+  if (existingIdx >= 0) {
+    const prev = profiles[existingIdx];
+    const nextName = typeof input.name === 'string' && input.name.trim()
+      ? input.name.trim().slice(0, 40)
+      : prev.name;
+    profile = {
+      id: prev.id,
+      name: nextName,
+      providerId,
+      apiBase,
+      apiKey,
+      model,
+      updatedAt: at,
+      ...(modelsCache !== undefined ? { modelsCache } : {})
+    };
+    profiles[existingIdx] = profile;
+  } else {
+    const id = input.id && input.id.trim() ? input.id.trim() : makeProfileId(profiles, at);
+    profile = {
+      id,
+      name: normalizeProfileName(input.name, providerId, profiles.length),
+      providerId,
+      apiBase,
+      apiKey,
+      model,
+      updatedAt: at,
+      ...(modelsCache !== undefined ? { modelsCache } : {})
+    };
+    profiles.push(profile);
+  }
+
+  return {
+    config: {
+      ...config,
+      apiBase: profile.apiBase,
+      apiKey: profile.apiKey,
+      model: profile.model,
+      profiles,
+      activeProfileId: profile.id
+    },
+    profile
+  };
+}
+
+/** 切换激活的云端配置，并将参数镜像到顶层字段 */
+export function selectCloudProfile(config: AiConfig, profileId: string): AiConfig {
+  const profiles = Array.isArray(config.profiles) ? config.profiles : [];
+  const target = profiles.find((item) => item.id === profileId);
+  if (!target) return config;
+  return {
+    ...config,
+    apiBase: target.apiBase,
+    apiKey: target.apiKey,
+    model: target.model,
+    profiles,
+    activeProfileId: target.id
+  };
+}
+
+/** 复制一套云端配置，自动生成「原名 (副本)」且不与已有名称冲突 */
+export function duplicateCloudProfile(
+  config: AiConfig,
+  profileId: string,
+  at = Date.now()
+): { config: AiConfig; profile: CloudAiProfile | null } {
+  const profiles = Array.isArray(config.profiles) ? config.profiles.map((p) => ({ ...p })) : [];
+  const source = profiles.find((item) => item.id === profileId);
+  if (!source) return { config, profile: null };
+
+  const names = new Set(profiles.map((item) => item.name));
+  let name = `${source.name} (副本)`;
+  let copyIdx = 2;
+  while (names.has(name)) {
+    name = `${source.name} (副本 ${copyIdx})`;
+    copyIdx += 1;
+  }
+
+  const copy: CloudAiProfile = {
+    id: makeProfileId(profiles, at),
+    name,
+    providerId: source.providerId,
+    apiBase: source.apiBase,
+    apiKey: source.apiKey,
+    model: source.model,
+    updatedAt: at,
+    ...(source.modelsCache ? { modelsCache: [...source.modelsCache] } : {})
+  };
+  profiles.push(copy);
+
+  return {
+    config: {
+      ...config,
+      profiles,
+      activeProfileId: config.activeProfileId || copy.id
+    },
+    profile: copy
+  };
+}
+
+/** 删除一套云端配置；若删掉的是激活项则自动切到剩余第一条，全空则回到安全默认值 */
+export function removeCloudProfile(config: AiConfig, profileId: string): AiConfig {
+  const profiles = Array.isArray(config.profiles)
+    ? config.profiles.filter((item) => item.id !== profileId)
+    : [];
+  if (config.activeProfileId !== profileId) {
+    return { ...config, profiles };
+  }
+  if (profiles.length > 0) {
+    const next = profiles[0];
+    return {
+      ...config,
+      apiBase: next.apiBase,
+      apiKey: config.provider === 'local' ? '' : next.apiKey,
+      model: next.model,
+      profiles,
+      activeProfileId: next.id
+    };
+  }
+  return {
+    ...config,
+    apiBase: DEFAULT_API_BASE,
+    apiKey: '',
+    model: DEFAULT_MODEL,
+    profiles: [],
+    activeProfileId: ''
+  };
+}
+
+/** 根据 apiBase 推导出 OpenAI/Gemini 兼容的 /models 列表接口地址 */
+export function resolveModelsEndpoint(apiBase: string): string {
+  const normalized = normalizeApiBase(apiBase);
+  if (/\/models$/i.test(normalized)) return normalized;
+  const stripped = normalized.replace(/\/chat\/completions$/i, '').replace(/\/+$/, '');
+  return `${stripped}/models`;
+}
+
+const NON_CHAT_MODEL_RE = /(?:^|[-_/:.])(embeddings?|embed|tts|whisper|imagen|moderation|audio|dall-e|rerank|reranker|realtime|transcribe|transcription|speech|veo|lyria|aqa|bison)(?:$|[-_/:.\d])/i;
+
+/** 判断模型 ID 是否为非对话模型（向量、语音、生图、审核、重排等） */
+export function isNonChatModel(modelId: string): boolean {
+  const text = typeof modelId === 'string' ? modelId.trim() : '';
+  if (!text) return true;
+  return NON_CHAT_MODEL_RE.test(text);
+}
+
+/** 去重排序模型列表；showAll=false 时默认过滤非对话模型 */
+export function filterChatModels(ids: string[], showAll = false): string[] {
+  if (!Array.isArray(ids)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of ids) {
+    if (typeof raw !== 'string') continue;
+    const id = raw.trim();
+    if (!id || seen.has(id)) continue;
+    if (!showAll && isNonChatModel(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out.sort((a, b) => a.localeCompare(b));
 }
 
 /** 换方案时把上一套参数清干净，避免「切成本地了 Key 还留着」 */

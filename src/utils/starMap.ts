@@ -10,6 +10,8 @@ import {
 
 export const STAR_MAP_WIDTH = 2400;
 export const STAR_MAP_HEIGHT = 1600;
+export const STAR_MAP_DEFAULT_MARGIN = 120;
+export const STAR_MAP_TOP_MARGIN = 150;
 
 export type StarStatus = 'unstarted' | 'learning' | 'done';
 export type StarTier = 'dust' | 'glimmer' | 'blue' | 'purple' | 'supernova';
@@ -739,13 +741,112 @@ export function pickFocusUnit(data: StarMapData): number {
 }
 
 /**
- * 计算将指定星域居中舒适放大的画布 translate3d + scale 参数。
+ * 纯数学相机边界限位：
+ * - 当缩放后的星图加安全边距不超过视口时，居中限位（绝不划出视口）；
+ * - 否则将 tx 限制在 [viewportW - scaledW - margin, margin]，
+ *   将 ty 限制在 [viewportH - scaledH - margin, topMargin]，
+ *   确保用户无论以任何倍率大力滑动都不会把星图划飞或被顶部导航遮挡。
+ */
+export function clampStarMapCamera(
+  tx: number,
+  ty: number,
+  scale: number,
+  viewportW: number,
+  viewportH: number,
+  worldW = STAR_MAP_WIDTH,
+  worldH = STAR_MAP_HEIGHT,
+  margin = STAR_MAP_DEFAULT_MARGIN,
+  topMargin = STAR_MAP_TOP_MARGIN
+): { tx: number; ty: number } {
+  const safeScale = Math.max(0.01, Number.isFinite(scale) ? scale : 1);
+  const safeW = Math.max(1, Number.isFinite(viewportW) ? viewportW : 1);
+  const safeH = Math.max(1, Number.isFinite(viewportH) ? viewportH : 1);
+  const safeWorldW = Math.max(1, Number.isFinite(worldW) ? worldW : STAR_MAP_WIDTH);
+  const safeWorldH = Math.max(1, Number.isFinite(worldH) ? worldH : STAR_MAP_HEIGHT);
+  const safeMargin = Math.max(0, Number.isFinite(margin) ? margin : STAR_MAP_DEFAULT_MARGIN);
+  const safeTopMargin = Math.max(safeMargin, Number.isFinite(topMargin) ? topMargin : STAR_MAP_TOP_MARGIN);
+
+  const scaledW = safeWorldW * safeScale;
+  const scaledH = safeWorldH * safeScale;
+  const inputTx = Number.isFinite(tx) ? tx : 0;
+  const inputTy = Number.isFinite(ty) ? ty : 0;
+
+  let clampedTx: number;
+  if (scaledW + safeMargin * 2 <= safeW) {
+    clampedTx = (safeW - scaledW) / 2;
+  } else {
+    const minTx = safeW - scaledW - safeMargin;
+    const maxTx = safeMargin;
+    clampedTx = minTx > maxTx
+      ? (minTx + maxTx) / 2
+      : Math.min(maxTx, Math.max(minTx, inputTx));
+  }
+
+  let clampedTy: number;
+  if (scaledH + safeTopMargin + safeMargin <= safeH) {
+    clampedTy = safeTopMargin + (safeH - safeTopMargin - safeMargin - scaledH) / 2;
+  } else {
+    const minTy = safeH - scaledH - safeMargin;
+    const maxTy = safeTopMargin;
+    clampedTy = minTy > maxTy
+      ? (minTy + maxTy) / 2
+      : Math.min(maxTy, Math.max(minTy, inputTy));
+  }
+
+  const rx = Number(clampedTx.toFixed(2));
+  const ry = Number(clampedTy.toFixed(2));
+  return {
+    tx: rx === 0 ? 0 : rx,
+    ty: ry === 0 ? 0 : ry
+  };
+}
+
+/**
+ * 屏幕坐标 → 世界坐标命中检测：
+ * 反投影 (wx, wy) 后按节点 radius + extraHitRadius / scale 检测最近星球。
+ */
+export function hitTestStarNode(
+  nodes: StarNode[],
+  screenX: number,
+  screenY: number,
+  tx: number,
+  ty: number,
+  scale: number,
+  extraHitRadius = 14
+): StarNode | null {
+  if (!nodes.length || !Number.isFinite(scale) || scale <= 0) return null;
+  if (!Number.isFinite(screenX) || !Number.isFinite(screenY)) return null;
+
+  const safeTx = Number.isFinite(tx) ? tx : 0;
+  const safeTy = Number.isFinite(ty) ? ty : 0;
+  const wx = (screenX - safeTx) / scale;
+  const wy = (screenY - safeTy) / scale;
+  const extraWorld = Math.max(0, Number.isFinite(extraHitRadius) ? extraHitRadius : 0) / scale;
+
+  let bestNode: StarNode | null = null;
+  let bestDist = Infinity;
+
+  for (const node of nodes) {
+    const dist = Math.hypot(wx - node.x, wy - node.y);
+    const hitR = node.radius + extraWorld;
+    if (dist <= hitR && dist < bestDist) {
+      bestDist = dist;
+      bestNode = node;
+    }
+  }
+
+  return bestNode;
+}
+
+/**
+ * 计算将指定星域居中舒适放大的画布平移与缩放参数，并通过 clampStarMapCamera 校验边界。
  */
 export function computeFocusTransform(
   cluster: UnitCluster,
   viewportW: number,
   viewportH: number,
-  preferredScale?: number
+  preferredScale?: number,
+  topMargin = STAR_MAP_TOP_MARGIN
 ): { tx: number; ty: number; scale: number } {
   const safeW = Math.max(1, viewportW);
   const safeH = Math.max(1, viewportH);
@@ -756,7 +857,22 @@ export function computeFocusTransform(
         : safeW >= 420 ? 0.92
           : Math.max(0.76, Math.min(0.95, safeW / 445));
   const targetScale = preferredScale ?? autoScale;
-  const tx = Number((safeW / 2 - cluster.cx * targetScale).toFixed(2));
-  const ty = Number((safeH / 2 - cluster.cy * targetScale).toFixed(2));
-  return { tx, ty, scale: Number(targetScale.toFixed(4)) };
+  const rawTx = safeW / 2 - cluster.cx * targetScale;
+  const rawTy = safeH / 2 - cluster.cy * targetScale;
+  const clamped = clampStarMapCamera(
+    rawTx,
+    rawTy,
+    targetScale,
+    safeW,
+    safeH,
+    STAR_MAP_WIDTH,
+    STAR_MAP_HEIGHT,
+    STAR_MAP_DEFAULT_MARGIN,
+    topMargin
+  );
+  return {
+    tx: clamped.tx,
+    ty: clamped.ty,
+    scale: Number(targetScale.toFixed(4))
+  };
 }

@@ -108,3 +108,40 @@ export function settleMs(remaining: number): number {
 export function spanMs(span: number): number {
   return Math.round(280 + 40 * Math.max(0, Math.abs(span) - 1));
 }
+
+function smoothstep01(value: number): number {
+  const t = Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * 面板相对镜头的透明度插值：
+ * 正对镜头 (offset = 0) 为 1，侧退到 |offset| >= 1 时柔和衰减至 0.72，
+ * 两端导数为 0，消除切页落定瞬间的亮度跳变。
+ */
+export function panelOpacity(offset: number): number {
+  const abs = Math.abs(Number.isFinite(offset) ? offset : 0);
+  const eased = smoothstep01(abs);
+  return round(1 - eased * 0.28);
+}
+
+/**
+ * 转场遮罩/浮层的平滑不透明度系数：
+ * progress ∈ [0, 1] 时从 0 经 smoothstep 柔和升至峰值 0.18 (0.5 处)，再平滑回落至 0，
+ * 杜绝透明 → 半透明的硬跳变。
+ */
+export function transitionSurfaceOpacity(progress: number): number {
+  const p = Math.min(1, Math.max(0, Number.isFinite(progress) ? progress : 0));
+  const tri = p <= 0.5 ? p * 2 : (1 - p) * 2;
+  const eased = smoothstep01(tri);
+  return round(eased * 0.18);
+}
+
+/**
+ * 底栏液态玻璃胶囊在两个索引间的平滑插值进度：
+ * 支持相邻与跨格、正向与反向切换，起点/终点严格对齐整数索引。
+ */
+export function pillBlendProgress(progress: number, fromIndex: number, toIndex: number): number {
+  const eased = smoothstep01(progress);
+  return round(fromIndex + (toIndex - fromIndex) * eased);
+}

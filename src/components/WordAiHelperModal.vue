@@ -194,6 +194,18 @@
               >▍</text>
             </view>
           </view>
+
+          <!-- 截断提示与一键续写 -->
+          <view v-if="truncated && !generating && content && hasAnyEngine" class="wai-truncate-bar">
+            <text class="wai-truncate-text">输出因长度上限被截断，可一键续写并自动保存</text>
+            <button
+              class="wai-continue-btn"
+              @click="continueMnemonic"
+            >
+              <AppIcon name="sparkles" :size="13" />
+              <text>继续生成 / 续写</text>
+            </button>
+          </view>
         </view>
 
         <!-- 已就绪但尚未生成时的轻提示 -->
@@ -238,6 +250,8 @@ import { useTTS } from '@/composables/useTTS';
 import { getRareMeaning } from '@/data/rareMeanings';
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
+import { useSettingsStore } from '@/stores/settings';
+import { buildContinuePrompt } from '@/utils/chat';
 import { cancelCloudStream, streamChat } from '@/utils/cloudStream';
 import { generateStream as localGenerateStream, runLocalExclusive } from '@/utils/localModel';
 import type { WordItem } from '@/utils/quiz';
@@ -272,11 +286,13 @@ const emit = defineEmits<{
 
 const lab = useLabStore();
 const store = useProgressStore();
+const settings = useSettingsStore();
 const { speak, stop } = useTTS();
 
 const preferredEngine = ref<'cloud' | 'local'>('cloud');
 const content = ref('');
 const generating = ref(false);
+const truncated = ref(false);
 const isPersisted = ref(false);
 const savedSource = ref<'cloud' | 'local' | null>(null);
 const errorMsg = ref('');
@@ -502,6 +518,7 @@ async function generateMnemonic(forceRefresh: boolean) {
     const saved = store.getWordAiNote(target.id);
     if (saved && saved.content.trim()) {
       content.value = saved.content;
+      truncated.value = false;
       isPersisted.value = true;
       savedSource.value = saved.source;
       errorMsg.value = '';
@@ -511,6 +528,7 @@ async function generateMnemonic(forceRefresh: boolean) {
 
   const runId = ++genRunId;
   errorMsg.value = '';
+  truncated.value = false;
   isPersisted.value = false;
   savedSource.value = null;
   content.value = '';
@@ -520,7 +538,7 @@ async function generateMnemonic(forceRefresh: boolean) {
   const engine = activeEngine.value;
 
   try {
-    let result: { ok: boolean; text: string; error?: string };
+    let result: { ok: boolean; text: string; truncated?: boolean; error?: string };
 
     if (engine === 'cloud' && hasCloud.value) {
       result = await streamChat(
@@ -530,14 +548,19 @@ async function generateMnemonic(forceRefresh: boolean) {
         (_piece, full) => {
           if (runId !== genRunId) return;
           content.value = full;
-        }
+        },
+        { maxTokens: settings.resolvedCloudMaxTokens('helper') }
       );
     } else if (hasLocal.value) {
       result = await runLocalExclusive(() =>
-        localGenerateStream(built.combinedPrompt, (_piece, full) => {
-          if (runId !== genRunId) return;
-          content.value = full;
-        })
+        localGenerateStream(
+          built.combinedPrompt,
+          (_piece, full) => {
+            if (runId !== genRunId) return;
+            content.value = full;
+          },
+          { maxTokens: settings.resolvedLocalPredict }
+        )
       );
     } else {
       errorMsg.value = '当前没有可用的 AI 引擎，请先配置云端或加载本地模型。';
@@ -552,6 +575,7 @@ async function generateMnemonic(forceRefresh: boolean) {
       return;
     }
     content.value = finalText;
+    truncated.value = result.truncated === true;
     if (finalText) {
       store.saveWordAiNote(target.id, finalText, engine);
       isPersisted.value = true;
@@ -571,11 +595,94 @@ async function generateMnemonic(forceRefresh: boolean) {
   }
 }
 
+async function continueMnemonic() {
+  const target = props.word;
+  if (!target || !hasAnyEngine.value || generating.value || !truncated.value || !content.value) return;
+
+  const baseText = content.value;
+  const runId = ++genRunId;
+  errorMsg.value = '';
+  truncated.value = false;
+  generating.value = true;
+
+  const built = buildMnemonicPrompt(target);
+  const continuePrompt = buildContinuePrompt(baseText);
+  const engine = activeEngine.value;
+
+  try {
+    let result: { ok: boolean; text: string; truncated?: boolean; error?: string };
+
+    if (engine === 'cloud' && hasCloud.value) {
+      result = await streamChat(
+        lab.ai,
+        [
+          { role: 'user', content: built.userPrompt, at: Date.now() },
+          { role: 'assistant', content: baseText, at: Date.now() },
+          { role: 'user', content: continuePrompt, at: Date.now() }
+        ],
+        built.systemPrompt,
+        (_piece, full) => {
+          if (runId !== genRunId) return;
+          content.value = baseText + full;
+        },
+        { maxTokens: settings.resolvedCloudMaxTokens('helper') }
+      );
+    } else if (hasLocal.value) {
+      const localPrompt = `${built.combinedPrompt}\n\n已生成：\n${baseText}\n\n${continuePrompt}`;
+      result = await runLocalExclusive(() =>
+        localGenerateStream(
+          localPrompt,
+          (_piece, full) => {
+            if (runId !== genRunId) return;
+            content.value = baseText + full;
+          },
+          { maxTokens: settings.resolvedLocalPredict }
+        )
+      );
+    } else {
+      truncated.value = true;
+      errorMsg.value = '当前没有可用的 AI 引擎，无法续写。';
+      return;
+    }
+
+    if (runId !== genRunId) return;
+
+    const appended = result.text || '';
+    if (!result.ok && !appended && content.value === baseText) {
+      truncated.value = true;
+      errorMsg.value = result.error || '续写失败，请重试。';
+      return;
+    }
+
+    const finalText = (appended ? baseText + appended : content.value).trim();
+    content.value = finalText;
+    truncated.value = result.truncated === true;
+    if (finalText) {
+      store.saveWordAiNote(target.id, finalText, engine);
+      isPersisted.value = true;
+      savedSource.value = engine;
+      emit('saved', { wordId: target.id, content: finalText, source: engine });
+    }
+    if (!result.ok && result.error) {
+      errorMsg.value = result.error;
+    }
+  } catch (e) {
+    if (runId !== genRunId) return;
+    if (content.value === baseText) truncated.value = true;
+    errorMsg.value = (e as Error)?.message || '续写出错，请稍后重试。';
+  } finally {
+    if (runId === genRunId) {
+      generating.value = false;
+    }
+  }
+}
+
 function hydrateForCurrentWord() {
   stopAudioAndStream();
   errorMsg.value = '';
   promptCopied.value = false;
   resultCopied.value = false;
+  truncated.value = false;
   isPersisted.value = false;
   savedSource.value = null;
   content.value = '';
@@ -611,6 +718,7 @@ watch(
       clearTimers();
       promptCopied.value = false;
       resultCopied.value = false;
+      truncated.value = false;
       errorMsg.value = '';
     }
   },
@@ -1230,6 +1338,44 @@ onBeforeUnmount(() => {
   animation: wai-pulse 0.85s ease-in-out infinite;
 }
 
+.wai-truncate-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10rpx 12rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 16rpx;
+  border: 1rpx solid rgba(217, 142, 20, 0.36);
+  background: rgba(245, 179, 54, 0.12);
+}
+.wai-truncate-text {
+  flex: 1;
+  min-width: 0;
+  color: #9e5d06;
+  font-size: 20rpx;
+  font-weight: 660;
+  line-height: 1.4;
+}
+.wai-continue-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  margin: 0;
+  padding: 7rpx 18rpx;
+  border: 0;
+  border-radius: 999rpx;
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+  font-size: 21rpx;
+  font-weight: 730;
+  line-height: 1.25;
+  transition: transform 120ms ease;
+}
+.wai-continue-btn::after { border: 0; }
+.wai-continue-btn:active { transform: scale(0.95); }
+
 @keyframes wai-pulse {
   0%, 100% { opacity: 0.28; }
   50% { opacity: 1; }
@@ -1342,6 +1488,15 @@ html[data-theme="dark"] .word-ai-mask .wai-error-bar,
 html.has-photo.photo-dark .word-ai-mask .wai-error-bar {
   background: rgba(255, 130, 149, 0.14);
   border-color: rgba(255, 130, 149, 0.36);
+}
+html[data-theme="dark"] .word-ai-mask .wai-truncate-bar,
+html.has-photo.photo-dark .word-ai-mask .wai-truncate-bar {
+  border-color: rgba(245, 189, 86, 0.38);
+  background: rgba(245, 189, 86, 0.14);
+}
+html[data-theme="dark"] .word-ai-mask .wai-truncate-text,
+html.has-photo.photo-dark .word-ai-mask .wai-truncate-text {
+  color: #fcd88f;
 }
 html.glass-liquid .word-ai-mask .word-ai-card {
   border-color: var(--glass-edge);

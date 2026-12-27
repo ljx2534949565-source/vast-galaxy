@@ -41,14 +41,22 @@ import {
 } from '@/utils/cheer';
 import type { BgmMood } from '@/utils/bgmMood';
 import {
+  AI_OUTPUT_LENGTH_PRESETS,
+  DEFAULT_AI_MAX_TOKENS,
+  DEFAULT_AI_OUTPUT_LENGTH,
   applyAiComplexityPreset,
   countActiveAiTools,
   defaultAiFeatures,
   detectAiComplexityPreset,
   getActiveAiToolIds,
+  normalizeAiMaxTokens,
+  normalizeAiOutputLength,
   normalizeWebSearchProvider,
+  resolveCloudMaxTokens,
+  resolveLocalPredict,
   type AiComplexityPreset,
   type AiFeatureFlags,
+  type AiOutputLengthPreset,
   type AiToolId,
   type WebSearchProvider
 } from '@/utils/aiComplexity';
@@ -227,6 +235,10 @@ export const useSettingsStore = defineStore('settings', {
     aiComplexityPreset: 'standard' as AiComplexityPreset,
     /** AI 细粒度能力开关与可卸载工具箱 */
     aiFeatures: defaultAiFeatures() as AiFeatureFlags,
+    /** AI 输出长度档位：concise / standard / long / custom */
+    aiOutputLength: DEFAULT_AI_OUTPUT_LENGTH as AiOutputLengthPreset,
+    /** AI 输出上限 token（512..16384） */
+    aiMaxTokens: DEFAULT_AI_MAX_TOKENS as number,
     /** 联网查设总开关 */
     webSearchEnabled: false,
     /** 联网查设服务商 */
@@ -242,6 +254,13 @@ export const useSettingsStore = defineStore('settings', {
     },
     activeAiToolCount(state): number {
       return countActiveAiTools(state.aiFeatures);
+    },
+    resolvedCloudMaxTokens(state): (scene?: 'chat' | 'helper' | 'orb' | 'exam') => number {
+      return (scene?: 'chat' | 'helper' | 'orb' | 'exam') =>
+        resolveCloudMaxTokens(state.aiOutputLength, state.aiMaxTokens, scene);
+    },
+    resolvedLocalPredict(state): number {
+      return resolveLocalPredict(state.aiOutputLength, state.aiMaxTokens);
     }
   },
   actions: {
@@ -272,6 +291,8 @@ export const useSettingsStore = defineStore('settings', {
       this.aiOrbEnabled = saved.aiOrbEnabled !== false;
       this.aiComplexityPreset = saved.aiComplexityPreset;
       this.aiFeatures = cloneAiFeatures(saved.aiFeatures);
+      this.aiOutputLength = saved.aiOutputLength;
+      this.aiMaxTokens = saved.aiMaxTokens;
       this.webSearchEnabled = saved.webSearchEnabled === true;
       this.webSearchProvider = saved.webSearchProvider;
       this.webSearchEndpoint = saved.webSearchEndpoint;
@@ -320,6 +341,8 @@ export const useSettingsStore = defineStore('settings', {
         aiOrbEnabled: this.aiOrbEnabled,
         aiComplexityPreset: this.aiComplexityPreset,
         aiFeatures: cloneAiFeatures(this.aiFeatures),
+        aiOutputLength: this.aiOutputLength,
+        aiMaxTokens: this.aiMaxTokens,
         webSearchEnabled: this.webSearchEnabled,
         webSearchProvider: this.webSearchProvider,
         webSearchEndpoint: this.webSearchEndpoint,
@@ -697,6 +720,24 @@ export const useSettingsStore = defineStore('settings', {
       this.aiComplexityPreset = detectAiComplexityPreset(this.aiFeatures);
       this.persist();
     },
+    setAiOutputLength(preset: AiOutputLengthPreset) {
+      const normalized = normalizeAiOutputLength(preset);
+      this.aiOutputLength = normalized;
+      const matched = AI_OUTPUT_LENGTH_PRESETS.find((item) => item.id === normalized);
+      if (matched) {
+        this.aiMaxTokens = matched.cloudMaxTokens;
+      } else {
+        this.aiMaxTokens = normalizeAiMaxTokens(this.aiMaxTokens, DEFAULT_AI_MAX_TOKENS);
+      }
+      this.persist();
+    },
+    setAiMaxTokens(tokens: number) {
+      const next = normalizeAiMaxTokens(tokens, this.aiMaxTokens || DEFAULT_AI_MAX_TOKENS);
+      this.aiMaxTokens = next;
+      const matched = AI_OUTPUT_LENGTH_PRESETS.find((item) => item.cloudMaxTokens === next);
+      this.aiOutputLength = matched ? matched.id : 'custom';
+      this.persist();
+    },
     setWebSearchConfig(
       patch: Partial<{
         webSearchEnabled: boolean;
@@ -752,6 +793,8 @@ export const useSettingsStore = defineStore('settings', {
       this.aiOrbEnabled = saved.aiOrbEnabled !== false;
       this.aiComplexityPreset = saved.aiComplexityPreset;
       this.aiFeatures = cloneAiFeatures(saved.aiFeatures);
+      this.aiOutputLength = saved.aiOutputLength;
+      this.aiMaxTokens = saved.aiMaxTokens;
       this.webSearchEnabled = saved.webSearchEnabled === true;
       this.webSearchProvider = saved.webSearchProvider;
       this.webSearchEndpoint = saved.webSearchEndpoint;

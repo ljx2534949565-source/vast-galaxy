@@ -11,12 +11,16 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
@@ -35,11 +39,17 @@ import java.util.concurrent.atomic.AtomicReference;
 public class CloudStreamPlugin extends Plugin {
 
     private static final int CONNECT_TIMEOUT_MS = 12000;
-    // 流式期间只要持续有数据到达就不会超时；单块读取超时给足时间
-    private static final int READ_TIMEOUT_MS = 60000;
+    // 流式期间只要持续有数据到达就不会超时；思考链模型首字等待可能较长，给足 90 秒
+    private static final int READ_TIMEOUT_MS = 90000;
+    private static final int FETCH_CONNECT_TIMEOUT_MS = 12000;
+    private static final int FETCH_READ_TIMEOUT_MS = 20000;
+    // 拉取模型列表响应体上限 2MB，防止异常大包导致 OOM
+    private static final int MAX_MODELS_BODY_BYTES = 2 * 1024 * 1024;
 
-    /** 所有网络活丢到单线程池，绝不占 WebView 主线程 */
+    /** 流式推理单线程池，绝不占 WebView 主线程 */
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    /** 拉取模型列表等元数据请求使用独立线程池，避免与进行中的 stream() 互相阻塞 */
+    private final ExecutorService metaWorker = Executors.newSingleThreadExecutor();
     /** 当前正在跑的连接，供 cancel() 中断 */
     private final AtomicReference<HttpURLConnection> current = new AtomicReference<>();
 
@@ -70,9 +80,13 @@ public class CloudStreamPlugin extends Plugin {
         HttpURLConnection prev = current.getAndSet(null);
         if (prev != null) prev.disconnect();
 
+        final Map<String, String> headerMap = copyHeaders(headers);
+        final String payloadText = body.toString();
+
         worker.execute(() -> {
             HttpURLConnection conn = null;
             StringBuilder full = new StringBuilder();
+            String finishReason = null;
             try {
                 URL target = new URL(url);
                 conn = (HttpURLConnection) target.openConnection();
@@ -84,16 +98,11 @@ public class CloudStreamPlugin extends Plugin {
                 conn.setDoInput(true);
                 conn.setRequestProperty("Content-Type", "application/json");
                 conn.setRequestProperty("Accept", "text/event-stream");
-                if (headers != null) {
-                    java.util.Iterator<String> keys = headers.keys();
-                    while (keys.hasNext()) {
-                        String key = keys.next();
-                        Object value = headers.opt(key);
-                        if (value != null) conn.setRequestProperty(key, String.valueOf(value));
-                    }
+                for (Map.Entry<String, String> entry : headerMap.entrySet()) {
+                    conn.setRequestProperty(entry.getKey(), entry.getValue());
                 }
 
-                byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+                byte[] payload = payloadText.getBytes(StandardCharsets.UTF_8);
                 conn.setFixedLengthStreamingMode(payload.length);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(payload);
@@ -118,6 +127,10 @@ public class CloudStreamPlugin extends Plugin {
                         String data = trimmed.substring(5).trim();
                         if (data.isEmpty() || "[DONE]".equals(data)) continue;
 
+                        String fr = extractFinishReason(data);
+                        if (fr != null) {
+                            finishReason = fr;
+                        }
                         String piece = extractDelta(data);
                         if (piece != null && !piece.isEmpty()) {
                             full.append(piece);
@@ -129,12 +142,18 @@ public class CloudStreamPlugin extends Plugin {
                     }
                 }
 
+                boolean truncated = "length".equalsIgnoreCase(finishReason);
                 JSObject done = new JSObject();
                 done.put("text", "");
                 done.put("done", true);
+                if (finishReason != null) done.put("finishReason", finishReason);
+                done.put("truncated", truncated);
                 notifyListeners("cloudToken", done);
+
                 JSObject ret = new JSObject();
                 ret.put("text", full.toString().trim());
+                if (finishReason != null) ret.put("finishReason", finishReason);
+                ret.put("truncated", truncated);
                 call.resolve(ret);
             } catch (Exception e) {
                 String message = translate(e);
@@ -142,6 +161,61 @@ public class CloudStreamPlugin extends Plugin {
                 call.reject(message, "STREAM_FAIL");
             } finally {
                 current.compareAndSet(conn, null);
+                if (conn != null) conn.disconnect();
+            }
+        });
+    }
+
+    /**
+     * 拉取云端服务商可用模型列表（独立线程，不与 stream() 互相阻塞）。
+     * 参数：url、headers（对象）。
+     * 2xx 时 resolve({ status, body })（响应体上限 2MB）；非 2xx 时 reject。
+     */
+    @PluginMethod
+    public void fetchModels(PluginCall call) {
+        String url = call.getString("url", "");
+        if (url == null || url.trim().isEmpty()) {
+            call.reject("接口地址为空");
+            return;
+        }
+        final String targetUrl = url.trim();
+        final Map<String, String> headerMap = copyHeaders(call.getObject("headers"));
+
+        metaWorker.execute(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL target = new URL(targetUrl);
+                conn = (HttpURLConnection) target.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(FETCH_CONNECT_TIMEOUT_MS);
+                conn.setReadTimeout(FETCH_READ_TIMEOUT_MS);
+                conn.setDoInput(true);
+                conn.setRequestProperty("Accept", "application/json");
+                for (Map.Entry<String, String> entry : headerMap.entrySet()) {
+                    conn.setRequestProperty(entry.getKey(), entry.getValue());
+                }
+
+                int status = conn.getResponseCode();
+                if (status < 200 || status >= 300) {
+                    String errBody = readAll(conn.getErrorStream());
+                    String message = "拉取模型失败（" + status + "）" + (errBody.isEmpty() ? "" : "：" + clip(errBody, 120));
+                    call.reject(message, "HTTP_" + status);
+                    return;
+                }
+
+                String body = readLimitedUtf8(conn.getInputStream(), MAX_MODELS_BODY_BYTES);
+                if (body == null) {
+                    call.reject("拉取模型失败：响应内容超过 2MB 上限", "BODY_TOO_LARGE");
+                    return;
+                }
+
+                JSObject ret = new JSObject();
+                ret.put("status", status);
+                ret.put("body", body);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("拉取模型失败：" + translate(e), "FETCH_MODELS_FAIL");
+            } finally {
                 if (conn != null) conn.disconnect();
             }
         });
@@ -188,6 +262,60 @@ public class CloudStreamPlugin extends Plugin {
             // 非 JSON 的一行（如注释/心跳），忽略
         }
         return null;
+    }
+
+    /** 提取 choices[0].finish_reason；空串或 "null" 返回 null */
+    private static String extractFinishReason(String data) {
+        try {
+            JSONObject obj = new JSONObject(data);
+            JSONArray choices = obj.optJSONArray("choices");
+            if (choices != null && choices.length() > 0) {
+                JSONObject first = choices.getJSONObject(0);
+                String fr = optText(first, "finish_reason");
+                if (fr != null) {
+                    String trimmed = fr.trim();
+                    if (!trimmed.isEmpty() && !"null".equalsIgnoreCase(trimmed)) {
+                        return trimmed;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // 非 JSON 的一行（如注释/心跳），忽略
+        }
+        return null;
+    }
+
+    /** 将 JSONObject 请求头在调用线程安全拷贝为纯 Map */
+    private static Map<String, String> copyHeaders(JSONObject headers) {
+        Map<String, String> map = new HashMap<>();
+        if (headers == null) return map;
+        Iterator<String> keys = headers.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            Object value = headers.opt(key);
+            if (value != null && !JSONObject.NULL.equals(value)) {
+                map.put(key, String.valueOf(value));
+            }
+        }
+        return map;
+    }
+
+    /** 以 UTF-8 读取响应体并严格限制字节上限；超限返回 null（避免 API 33 专属 toString(Charset)） */
+    private static String readLimitedUtf8(InputStream in, int maxBytes) throws Exception {
+        if (in == null) return "";
+        try (InputStream src = in; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int total = 0;
+            int n;
+            while ((n = src.read(buf)) != -1) {
+                total += n;
+                if (total > maxBytes) {
+                    return null;
+                }
+                out.write(buf, 0, n);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
     }
 
     /** 取字符串字段；值不是字符串（比如 null/数组）就返回 null */
@@ -241,6 +369,7 @@ public class CloudStreamPlugin extends Plugin {
             try { conn.disconnect(); } catch (Exception ignored) { }
         }
         worker.shutdownNow();
+        metaWorker.shutdownNow();
         super.handleOnDestroy();
     }
 }

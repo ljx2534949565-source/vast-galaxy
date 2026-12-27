@@ -7,7 +7,9 @@ import {
   UNIT_DOMAINS,
   buildStarMap,
   buildStarfield,
+  clampStarMapCamera,
   computeFocusTransform,
+  hitTestStarNode,
   pickFocusUnit,
   resolveStarTier
 } from '@/utils/starMap';
@@ -346,6 +348,63 @@ describe('starMap', () => {
     expect(custom.scale).toBe(1.25);
     expect(custom.tx + u1.cx * 1.25).toBeCloseTo(200, 1);
     expect(custom.ty + u1.cy * 1.25).toBeCloseTo(300, 1);
+  });
+
+  it('clampStarMapCamera centers at low zoom and prevents panning off-screen at high zoom', () => {
+    // Low zoom: scaled world + margins fits inside viewport -> centered safely
+    const wideLow = clampStarMapCamera(-9999, 9999, 0.25, 1000, 800, 2400, 1600, 120, 150);
+    // scaledW = 600 (+240 = 840 <= 1000) -> (1000 - 600) / 2 = 200
+    expect(wideLow.tx).toBe(200);
+    // scaledH = 400 (+150 + 120 = 670 <= 800) -> 150 + (800 - 270 - 400) / 2 = 215
+    expect(wideLow.ty).toBe(215);
+
+    // High zoom: huge negative swipe is clamped to right/bottom safe margin
+    const extremeNeg = clampStarMapCamera(-99999, -99999, 1.0, 390, 800, 2400, 1600, 120, 150);
+    expect(extremeNeg.tx).toBe(390 - 2400 - 120);
+    expect(extremeNeg.ty).toBe(800 - 1600 - 120);
+
+    // High zoom: huge positive swipe is clamped to left margin and topMargin (header clearance)
+    const extremePos = clampStarMapCamera(99999, 99999, 1.0, 390, 800, 2400, 1600, 120, 150);
+    expect(extremePos.tx).toBe(120);
+    expect(extremePos.ty).toBe(150);
+
+    // Moderate valid camera stays untouched
+    const inside = clampStarMapCamera(-400, -300, 1.0, 390, 800, 2400, 1600, 120, 150);
+    expect(inside).toEqual({ tx: -400, ty: -300 });
+
+    // Non-finite inputs never produce NaN
+    const safe = clampStarMapCamera(Number.NaN, Number.POSITIVE_INFINITY, 1.0, 390, 800);
+    expect(Number.isFinite(safe.tx)).toBe(true);
+    expect(Number.isFinite(safe.ty)).toBe(true);
+  });
+
+  it('hitTestStarNode unprojects screen coords accurately across pan/zoom and picks nearest node', () => {
+    const map = buildStarMap({ lessonBoard: makeLessonBoard(), allWords: [] });
+    const n1 = map.nodes[0];
+    const n2 = map.nodes[1];
+
+    const tx = -120;
+    const ty = 85;
+    const scale = 1.35;
+
+    // Exact center hit
+    const sx = n1.x * scale + tx;
+    const sy = n1.y * scale + ty;
+    expect(hitTestStarNode(map.nodes, sx, sy, tx, ty, scale)?.lessonId).toBe(n1.lessonId);
+
+    // Hit inside extraHitRadius tolerance ring
+    const edgeScreenX = (n2.x + n2.radius) * scale + tx + 10;
+    const edgeScreenY = n2.y * scale + ty;
+    expect(hitTestStarNode(map.nodes, edgeScreenX, edgeScreenY, tx, ty, scale, 14)?.lessonId).toBe(n2.lessonId);
+
+    // Miss far outside tolerance ring
+    const farScreenX = (n2.x + n2.radius) * scale + tx + 40;
+    const farScreenY = n2.y * scale + ty;
+    expect(hitTestStarNode(map.nodes, farScreenX, farScreenY, tx, ty, scale, 14)).toBeNull();
+
+    // Empty / invalid scale returns null safely
+    expect(hitTestStarNode([], sx, sy, tx, ty, scale)).toBeNull();
+    expect(hitTestStarNode(map.nodes, sx, sy, tx, ty, 0)).toBeNull();
   });
 
   it('handles empty lessonBoard gracefully', () => {

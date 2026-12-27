@@ -50,6 +50,13 @@ public class LocalModelPlugin extends Plugin {
     private static final String CODE_OK = "OK";
     private static final String CODE_NEED_MANUAL = "NEED_MANUAL";
 
+    private static final int DEFAULT_CTX_SIZE = 4096;
+    private static final int MIN_CTX_SIZE = 2048;
+    private static final int MAX_CTX_SIZE = 8192;
+    private static final int DEFAULT_PREDICT = 1024;
+    private static final int MIN_PREDICT = 256;
+    private static final int MAX_PREDICT = 4096;
+
     /** 模型加载/推理共用一个单线程，天然串行，避免并发访问同一 LlamaModel */
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile LlamaModel model = null;
@@ -322,6 +329,12 @@ public class LocalModelPlugin extends Plugin {
             call.reject("模型路径为空");
             return;
         }
+        Integer rawCtxSize = call.getInt("ctxSize");
+        final int ctxSize = clampInt(
+                rawCtxSize != null ? rawCtxSize : DEFAULT_CTX_SIZE,
+                MIN_CTX_SIZE,
+                MAX_CTX_SIZE
+        );
         worker.execute(() -> {
             try {
                 unloadInternal();
@@ -330,12 +343,12 @@ public class LocalModelPlugin extends Plugin {
                 String realPath = resolvePath(path);
                 ModelParameters params = new ModelParameters()
                         .setModel(realPath)
-                        .setCtxSize(2048)     // 上下文够放系统提示+12轮历史，又不吃太多内存
-                        .setThreads(4)        // 4 线程是中端机的甜点，太多反而因调度变慢
+                        .setCtxSize(ctxSize)           // 默认 4096，兼容系统提示+较长历史与详解
+                        .setThreads(4)                 // 4 线程是中端机的甜点，太多反而因调度变慢
                         .setTemp(0.6f)
                         .setTopK(40)
                         .setTopP(0.9f)
-                        .setPredict(256);     // 单次最多生成 256 token，够一句话解释
+                        .setPredict(DEFAULT_PREDICT);  // 默认 1024 token，单轮仍可按 maxTokens 覆盖
                 model = new LlamaModel(params);
                 loadedPath = realPath;
                 JSObject ret = new JSObject();
@@ -418,12 +431,24 @@ public class LocalModelPlugin extends Plugin {
             call.reject("模型还没加载", "NOT_LOADED");
             return;
         }
+        Integer rawMaxTokens = call.getInt("maxTokens");
+        if (rawMaxTokens == null) {
+            rawMaxTokens = call.getInt("nPredict");
+        }
+        final int nPredict = clampInt(
+                rawMaxTokens != null ? rawMaxTokens : DEFAULT_PREDICT,
+                MIN_PREDICT,
+                MAX_PREDICT
+        );
         worker.execute(() -> {
             StringBuilder full = new StringBuilder();
             int index = 0;
-            try (LlamaIterable iterable = current.generateChat(buildInferenceParams(prompt))) {
+            int chunkCount = 0;
+            boolean naturalStop = false;
+            try (LlamaIterable iterable = current.generateChat(buildInferenceParams(prompt, nPredict))) {
                 for (LlamaOutput out : iterable) {
                     if (out == null) continue;
+                    chunkCount++;
                     String piece = out.text;
                     if (piece != null && !piece.isEmpty()) {
                         full.append(piece);
@@ -433,15 +458,24 @@ public class LocalModelPlugin extends Plugin {
                         ev.put("done", false);
                         notifyListeners("localToken", ev);
                     }
-                    if (out.stop) break;
+                    if (out.stop) {
+                        naturalStop = true;
+                        break;
+                    }
                 }
+                boolean truncated = !naturalStop && chunkCount >= Math.max(1, nPredict - 2);
+                String finishReason = truncated ? "length" : "stop";
                 JSObject doneEvent = new JSObject();
                 doneEvent.put("text", "");
                 doneEvent.put("index", index);
                 doneEvent.put("done", true);
+                doneEvent.put("truncated", truncated);
+                doneEvent.put("finishReason", finishReason);
                 notifyListeners("localToken", doneEvent);
                 JSObject ret = new JSObject();
                 ret.put("text", full.toString().trim());
+                ret.put("truncated", truncated);
+                ret.put("finishReason", finishReason);
                 call.resolve(ret);
             } catch (Throwable t) {
                 // 出错也发一个 done，免得前端气泡一直挂在"生成中"
@@ -458,15 +492,19 @@ public class LocalModelPlugin extends Plugin {
         });
     }
 
-    /** 用 chat template 把 prompt 包成 user 消息，参数与加载时保持一致 */
-    private static InferenceParameters buildInferenceParams(String prompt) {
+    /** 用 chat template 把 prompt 包成 user 消息，支持按单轮传入 nPredict */
+    private static InferenceParameters buildInferenceParams(String prompt, int nPredict) {
         ChatRequest request = ChatRequest.empty().appendMessage("user", prompt);
         return InferenceParameters.empty()
                 .withMessagesJson(request.buildMessagesJson())
-                .withNPredict(256)
+                .withNPredict(nPredict)
                 .withTemperature(0.6f)
                 .withTopK(40)
                 .withTopP(0.9f);
+    }
+
+    private static int clampInt(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     /* ───────────────────── 卸载 ───────────────────── */

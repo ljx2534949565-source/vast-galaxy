@@ -311,3 +311,82 @@ export function getActiveAiToolIds(features: AiFeatureFlags): AiToolId[] {
 export function countActiveAiTools(features: AiFeatureFlags): number {
   return getActiveAiToolIds(features).length;
 }
+
+/* ───────────────────── 输出长度档位与 token 解析 ───────────────────── */
+
+export type AiOutputLengthPreset = 'concise' | 'standard' | 'long' | 'custom';
+
+export interface AiOutputLengthSpec {
+  id: Exclude<AiOutputLengthPreset, 'custom'>;
+  label: string;
+  description: string;
+  cloudMaxTokens: number;
+  localPredict: number;
+}
+
+export const AI_OUTPUT_LENGTH_MIN = 512;
+export const AI_OUTPUT_LENGTH_MAX = 16384;
+export const DEFAULT_AI_OUTPUT_LENGTH: AiOutputLengthPreset = 'standard';
+export const DEFAULT_AI_MAX_TOKENS = 4096;
+
+export const AI_OUTPUT_LENGTH_PRESETS: readonly AiOutputLengthSpec[] = [
+  { id: 'concise', label: '简洁', description: '快节奏速答与简短助记', cloudMaxTokens: 1536, localPredict: 512 },
+  { id: 'standard', label: '标准', description: '兼容思考链模型，兼顾详解与速度', cloudMaxTokens: 4096, localPredict: 1024 },
+  { id: 'long', label: '长文', description: '深度精析、长难句拆解与阅读出题', cloudMaxTokens: 8192, localPredict: 2048 }
+];
+
+export function normalizeAiOutputLength(value: unknown): AiOutputLengthPreset {
+  if (value === 'concise' || value === 'standard' || value === 'long' || value === 'custom') {
+    return value;
+  }
+  return DEFAULT_AI_OUTPUT_LENGTH;
+}
+
+export function normalizeAiMaxTokens(value: unknown, fallback = DEFAULT_AI_MAX_TOKENS): number {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) {
+    const fb = Number(fallback);
+    if (!Number.isFinite(fb) || fb <= 0) return DEFAULT_AI_MAX_TOKENS;
+    return Math.min(AI_OUTPUT_LENGTH_MAX, Math.max(AI_OUTPUT_LENGTH_MIN, Math.round(fb)));
+  }
+  return Math.min(AI_OUTPUT_LENGTH_MAX, Math.max(AI_OUTPUT_LENGTH_MIN, Math.round(num)));
+}
+
+/**
+ * 解析云端请求的 max_tokens。
+ * exam 场景下至少保证 >= 4096（标准给 6144、长文给 8192 或 custom 更大值），
+ * 避免思考链吃光 JSON 输出导致出题截断。
+ */
+export function resolveCloudMaxTokens(
+  preset: AiOutputLengthPreset,
+  customMaxTokens?: number,
+  scene?: 'chat' | 'helper' | 'orb' | 'exam'
+): number {
+  let base: number;
+  if (preset === 'custom') {
+    base = normalizeAiMaxTokens(customMaxTokens, DEFAULT_AI_MAX_TOKENS);
+  } else {
+    const spec = AI_OUTPUT_LENGTH_PRESETS.find((item) => item.id === preset) ?? AI_OUTPUT_LENGTH_PRESETS[1];
+    base = spec.cloudMaxTokens;
+  }
+  if (scene === 'exam') {
+    if (preset === 'standard') return Math.max(6144, base);
+    if (preset === 'long') return Math.max(8192, base);
+    return Math.max(4096, base);
+  }
+  return base;
+}
+
+/** 解析本地模型 nPredict，钳制在 512..2048 兼顾手机端侧稳定 */
+export function resolveLocalPredict(
+  preset: AiOutputLengthPreset,
+  customMaxTokens?: number
+): number {
+  if (preset === 'concise') return 512;
+  if (preset === 'standard') return 1024;
+  if (preset === 'long') return 2048;
+  const num = Number(customMaxTokens);
+  if (!Number.isFinite(num) || num <= 0) return 1024;
+  return Math.min(2048, Math.max(512, Math.round(num)));
+}
+

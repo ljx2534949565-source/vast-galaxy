@@ -351,7 +351,7 @@ html.glass-liquid .ai-panel {
   border: 1rpx solid var(--line);
   overflow: hidden;
   cursor: pointer;
-  transition: transform 120ms ease, filter 120ms ease;
+  transition: transform 120ms ease, opacity 120ms ease;
   -webkit-tap-highlight-color: transparent;
 }
 .icon-button::before, .primary-button::before, .secondary-button::before, .choice-button::before, .grade-button::before {
@@ -384,6 +384,9 @@ html[data-theme="dark"] .primary-button { color: var(--accent-contrast); }
 html.keyboard-open .nav-layer {
   opacity: 0;
   pointer-events: none;
+}
+.nav-layer {
+  transition: opacity 180ms ease;
 }
 html.keyboard-open .composer {
   /* 底栏已让位，不再需要那 152rpx 的偏移，直接贴住键盘上沿 */

@@ -152,6 +152,18 @@
               </view>
             </view>
 
+            <!-- 截断一键续写提示条（零工具流式 / 工具非流式 / 本地均适用） -->
+            <view
+              v-if="msg.role === 'assistant' && msg.truncated && !msg.pending && !generating && msg.content"
+              class="aao-continue-row"
+            >
+              <text class="aao-continue-hint">回复因长度上限截断</text>
+              <button
+                class="aao-continue-btn"
+                @click="continueMessage(msg)"
+              >继续生成 / 续写</button>
+            </view>
+
             <!-- AI 工具执行回执卡（写操作带一键撤销按钮） -->
             <view
               v-for="(rc, rIdx) in msg.receipts || []"
@@ -234,7 +246,7 @@ import {
   type ToolExecutionReceipt
 } from '@/utils/aiAgentTools';
 import { AI_TOOL_META, getActiveAiToolIds } from '@/utils/aiComplexity';
-import { resolveEndpoint, translateNetworkError, describeHttpError } from '@/utils/chat';
+import { buildContinuePrompt, resolveEndpoint, translateNetworkError, describeHttpError } from '@/utils/chat';
 import { cancelCloudStream, streamChat } from '@/utils/cloudStream';
 import { lookupCoreWord } from '@/utils/examPlugins/readingPartA';
 import { localDateKey } from '@/utils/heatmap';
@@ -250,6 +262,7 @@ interface UiMessage {
   content: string;
   pending?: boolean;
   error?: boolean;
+  truncated?: boolean;
   receipts?: UiReceipt[];
 }
 
@@ -880,6 +893,14 @@ function onUndoReceipt(rc: UiReceipt) {
   }
 }
 
+function isFinishReasonLength(payload: unknown): boolean {
+  if (!payload || typeof payload !== 'object') return false;
+  const choices = (payload as Record<string, unknown>).choices;
+  if (!Array.isArray(choices) || !choices.length) return false;
+  const raw = (choices[0] as Record<string, unknown>)?.finish_reason;
+  return typeof raw === 'string' && raw.trim().toLowerCase() === 'length';
+}
+
 /* ── 云端非流式 JSON POST（优先 CapacitorHttp，H5 降级 fetch） ── */
 interface NativeHttp {
   post: (options: Record<string, unknown>) => Promise<{ status?: number; data?: unknown }>;
@@ -1037,14 +1058,18 @@ async function onSend() {
           if (currentRun !== runId) return;
           assistantMsg.content = full;
           scrollToBottom();
-        }
+        },
+        { maxTokens: settings.resolvedCloudMaxTokens('orb') }
       );
       if (currentRun !== runId) return;
       if (!res.ok && !assistantMsg.content) {
         assistantMsg.error = true;
         assistantMsg.content = res.error || '云端请求失败，请检查网络或配置。';
-      } else if (res.text) {
-        assistantMsg.content = res.text;
+      } else {
+        if (res.text) {
+          assistantMsg.content = res.text;
+        }
+        assistantMsg.truncated = res.truncated === true;
       }
       return;
     }
@@ -1065,6 +1090,7 @@ async function onSend() {
         contextText,
         stream: false
       });
+      reqBody.max_tokens = settings.resolvedCloudMaxTokens('orb');
       const firstRes = await postCloudJson(endpoint.url, endpoint.headers, reqBody);
       if (currentRun !== runId) return;
       if (!firstRes.ok) {
@@ -1073,9 +1099,11 @@ async function onSend() {
         return;
       }
 
+      const firstTruncated = isFinishReasonLength(firstRes.payload);
       const parsed = parseToolCallsFromResponse(firstRes.payload);
       if (parsed.toolCalls.length === 0) {
         assistantMsg.content = parsed.content || '模型返回了空内容，请换个问法重试。';
+        assistantMsg.truncated = firstTruncated;
         return;
       }
 
@@ -1130,6 +1158,7 @@ async function onSend() {
         contextText,
         stream: false
       });
+      followUpBody.max_tokens = settings.resolvedCloudMaxTokens('orb');
       // 第二轮禁止递归再调工具，避免死循环
       delete followUpBody.tools;
       delete followUpBody.tool_choice;
@@ -1139,8 +1168,10 @@ async function onSend() {
       if (secondRes.ok) {
         const finalParsed = parseToolCallsFromResponse(secondRes.payload);
         assistantMsg.content = finalParsed.content || parsed.content || receipts.map((r) => r.summary).join('\n');
+        assistantMsg.truncated = isFinishReasonLength(secondRes.payload);
       } else {
         assistantMsg.content = parsed.content || receipts.map((r) => r.summary).join('\n');
+        assistantMsg.truncated = firstTruncated;
       }
       scrollToBottom();
       return;
@@ -1156,11 +1187,15 @@ async function onSend() {
       ].join('\n\n');
 
       const res = await runLocalExclusive(() =>
-        localGenerateStream(flatPrompt, (_piece, full) => {
-          if (currentRun !== runId) return;
-          assistantMsg.content = full;
-          scrollToBottom();
-        })
+        localGenerateStream(
+          flatPrompt,
+          (_piece, full) => {
+            if (currentRun !== runId) return;
+            assistantMsg.content = full;
+            scrollToBottom();
+          },
+          { maxTokens: settings.resolvedLocalPredict }
+        )
       );
       if (currentRun !== runId) return;
 
@@ -1187,10 +1222,12 @@ async function onSend() {
           if (currentRun !== runId) return;
           assistantMsg.receipts = receipts;
           assistantMsg.content = parsed.content || receipts.map((r) => r.summary).join('\n');
+          assistantMsg.truncated = false;
           return;
         }
       }
       assistantMsg.content = finalText;
+      assistantMsg.truncated = res.truncated === true;
       return;
     }
   } catch (err) {
@@ -1200,6 +1237,111 @@ async function onSend() {
   } finally {
     if (currentRun === runId) {
       assistantMsg.pending = false;
+      generating.value = false;
+      scrollToBottom();
+    }
+  }
+}
+
+async function continueMessage(msg: UiMessage) {
+  if (generating.value || msg.role !== 'assistant' || !msg.truncated || !msg.content.trim()) return;
+  if (!hasAnyEngine.value) {
+    uni.showToast({ title: '暂无可用 AI 引擎，无法续写', icon: 'none' });
+    return;
+  }
+
+  const currentRun = ++runId;
+  const baseText = msg.content;
+  const continuePrompt = buildContinuePrompt(baseText);
+  const idx = messages.value.indexOf(msg);
+  const priorTurns = (idx > 0 ? messages.value.slice(0, idx) : [])
+    .filter((m) => !m.pending && !m.error && m.content.trim())
+    .slice(-6)
+    .map((m) => ({
+      role: m.role,
+      content: m.content,
+      at: Date.now()
+    }));
+
+  const basePrompt = lab.systemPrompt || '你是精炼、专业的考研英语二助教，请用简体中文直接回答。';
+  const contextText = contextEnabled.value ? aiContext.formatContextSummary() : '';
+  const sysPrompt = contextText ? `${basePrompt}\n\n${contextText}` : basePrompt;
+  const engine = activeEngine.value;
+
+  msg.pending = true;
+  msg.truncated = false;
+  generating.value = true;
+  scrollToBottom();
+
+  try {
+    if (engine === 'cloud' && hasCloud.value) {
+      const res = await streamChat(
+        lab.ai,
+        [
+          ...priorTurns,
+          { role: 'assistant', content: baseText, at: Date.now() },
+          { role: 'user', content: continuePrompt, at: Date.now() }
+        ],
+        sysPrompt,
+        (_piece, full) => {
+          if (currentRun !== runId) return;
+          msg.content = baseText + full;
+          scrollToBottom();
+        },
+        { maxTokens: settings.resolvedCloudMaxTokens('orb') }
+      );
+      if (currentRun !== runId) return;
+      if (!res.ok && !res.text && msg.content === baseText) {
+        msg.truncated = true;
+        uni.showToast({ title: res.error || '续写失败，请重试', icon: 'none' });
+        return;
+      }
+      if (res.text) {
+        msg.content = baseText + res.text;
+      }
+      msg.truncated = res.truncated === true;
+      return;
+    }
+
+    if (hasLocal.value) {
+      const flatPrompt = [
+        sysPrompt,
+        ...priorTurns.map((m) => `${m.role === 'user' ? '用户' : '助教'}：${m.content}`),
+        `助教：${baseText}`,
+        `用户：${continuePrompt}`,
+        '助教：'
+      ].join('\n\n');
+
+      const res = await runLocalExclusive(() =>
+        localGenerateStream(
+          flatPrompt,
+          (_piece, full) => {
+            if (currentRun !== runId) return;
+            msg.content = baseText + full;
+            scrollToBottom();
+          },
+          { maxTokens: settings.resolvedLocalPredict }
+        )
+      );
+      if (currentRun !== runId) return;
+      const appended = res.text || '';
+      if (!res.ok && !appended && msg.content === baseText) {
+        msg.truncated = true;
+        uni.showToast({ title: res.error || '本地续写失败，请重试', icon: 'none' });
+        return;
+      }
+      if (appended) {
+        msg.content = baseText + appended;
+      }
+      msg.truncated = res.truncated === true;
+    }
+  } catch (err) {
+    if (currentRun !== runId) return;
+    if (msg.content === baseText) msg.truncated = true;
+    uni.showToast({ title: (err as Error)?.message || '续写出错，请重试', icon: 'none' });
+  } finally {
+    if (currentRun === runId) {
+      msg.pending = false;
       generating.value = false;
       scrollToBottom();
     }
@@ -1704,6 +1846,38 @@ onBeforeUnmount(() => {
   50% { opacity: 1; }
 }
 
+/* ── 截断一键续写 ── */
+.aao-continue-row {
+  max-width: 88%;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx 12rpx;
+  padding: 6rpx 12rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid rgba(217, 142, 20, 0.34);
+  background: rgba(245, 179, 54, 0.12);
+}
+.aao-continue-hint {
+  color: #9e5d06;
+  font-size: 19rpx;
+  font-weight: 660;
+}
+.aao-continue-btn {
+  margin: 0;
+  padding: 5rpx 16rpx;
+  border: 0;
+  border-radius: 999rpx;
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+  font-size: 19rpx;
+  font-weight: 720;
+  line-height: 1.3;
+  transition: transform 120ms ease;
+}
+.aao-continue-btn::after { border: 0; }
+.aao-continue-btn:active { transform: scale(0.94); }
+
 /* ── AI 写操作回执卡 ── */
 .aao-receipt-card {
   max-width: 88%;
@@ -1862,6 +2036,15 @@ html[data-theme="dark"] .ai-agent-orb-root .aao-bubble.is-error,
 html.has-photo.photo-dark .ai-agent-orb-root .aao-bubble.is-error {
   background: rgba(255, 130, 149, 0.14);
   border-color: rgba(255, 130, 149, 0.36);
+}
+html[data-theme="dark"] .ai-agent-orb-root .aao-continue-row,
+html.has-photo.photo-dark .ai-agent-orb-root .aao-continue-row {
+  border-color: rgba(245, 189, 86, 0.36);
+  background: rgba(245, 189, 86, 0.14);
+}
+html[data-theme="dark"] .ai-agent-orb-root .aao-continue-hint,
+html.has-photo.photo-dark .ai-agent-orb-root .aao-continue-hint {
+  color: #fcd88f;
 }
 html.glass-liquid .ai-agent-orb-root .aao-drawer {
   border-color: var(--glass-edge);

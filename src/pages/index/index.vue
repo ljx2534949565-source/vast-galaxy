@@ -1,5 +1,5 @@
 <template>
-  <view class="page" :class="{ 'has-nav': experimental, 'is-turning': turning, 'is-thaw': thaw, 'is-thawing': thawing }">
+  <view class="page" :class="{ 'has-nav': experimental, 'is-turning': turning }">
     <view
       class="tab-track"
       :class="{ 'is-turning': turning }"
@@ -19,6 +19,8 @@
       </view>
     </view>
 
+    <view v-if="turning" class="tab-transition-veil" :style="veilStyle" aria-hidden="true" />
+
     <BottomNav v-if="experimental" :current="tab" :preview="previewTab" :sync="turning" @pick="go" />
   </view>
 </template>
@@ -36,7 +38,15 @@ import { useSettingsStore } from '@/stores/settings';
 import { useLabStore } from '@/stores/lab';
 import { useExamStore } from '@/stores/exam';
 import { useAiContextStore } from '@/stores/aiContext';
-import { dampBeyond, poseTransform, settleMs, shouldCommit, spanMs } from '@/utils/tabMotion';
+import {
+  dampBeyond,
+  panelOpacity,
+  poseTransform,
+  settleMs,
+  shouldCommit,
+  spanMs,
+  transitionSurfaceOpacity
+} from '@/utils/tabMotion';
 
 const TAB_KEY = 'ky_v1_tab';
 const LAST_TAB = 2;
@@ -56,62 +66,38 @@ const liveTabs = ref<number[]>([]);
 /** 已经确定要翻过去、但 tab 还没提交：底栏胶囊提前跟着走 */
 const previewTab = ref<number | null>(null);
 
-/* ── 落地平滑衔接（替代 800ms backdrop-filter 补间）──
+/* ── 纯 GPU 转场渐变衔接层（替代落地后 is-thaw 降暗闪烁）──
    转场期间面板里的 backdrop-filter 被整片关掉（3D 变换下每帧重采样，必闪）。
-   过去落地后对 backdrop-filter 本身做 800ms 过渡，导致每帧全屏重算模糊半径、
-   切完 Tab 仍持续顿挫。现在落地即恢复模糊（仅 1 次采样），再以纯 GPU opacity
-   做极轻的 180ms 衔接，彻底消除落定后的 800ms 掉帧。 */
-const thaw = ref(false);
-const thawing = ref(false);
-/** 与同文件 `.page.is-thawing` 里的 opacity transition 时长一致 */
-const THAW_MS = 180;
-let thawFrame = 0;
-let thawTimer = 0;
+   面板自身随 offset 做 panelOpacity() 平滑过渡，同时叠加极轻的 .tab-transition-veil
+   （opacity 随进度 0 -> 0.18 -> 0 平滑起伏，到达目标页瞬间归 0）。
+   落地时直接解除 .is-turning（毛玻璃仅 1 次采样恢复），不再把卡片从 1 突降到 0.94，
+   确保转场末帧与落地稳态无缝对齐。 */
+const veilOpacity = ref(0);
+const veilStyle = computed(() => ({
+  opacity: String(veilOpacity.value)
+}));
 
-/** 中断/收尾：把衔接状态整个摘掉（转场开始时也要调用，避免两条规则打架） */
-function endThaw() {
-  if (thawFrame) window.cancelAnimationFrame(thawFrame);
-  thawFrame = 0;
-  if (thawTimer) window.clearTimeout(thawTimer);
-  thawTimer = 0;
-  thaw.value = false;
-  thawing.value = false;
+function veilEl(): HTMLElement | null {
+  if (typeof document === 'undefined') return null;
+  return document.querySelector('.tab-transition-veil') as HTMLElement | null;
+}
+
+function setVeilOpacity(value: number) {
+  veilOpacity.value = value;
+  const veil = veilEl();
+  if (veil) veil.style.opacity = String(value);
 }
 
 /**
- * 落地后用轻量 GPU opacity 衔接：跳过 glass-off 与减少动态效果场景。
- */
-function startThaw() {
-  if (thawFrame) window.cancelAnimationFrame(thawFrame);
-  if (thawTimer) window.clearTimeout(thawTimer);
-  const skip = typeof document !== 'undefined' && document.documentElement.classList.contains('glass-off');
-  if (skip || reduceMotion()) {
-    endThaw();
-    return;
-  }
-  thawFrame = window.requestAnimationFrame(() => {
-    thawFrame = 0;
-    thawing.value = true;
-    thaw.value = false;
-    thawTimer = window.setTimeout(() => {
-      thawTimer = 0;
-      thawing.value = false;
-    }, THAW_MS + 60);
-  });
-}
-
-/**
- * 落地：面板回到文档流、页面解锁，同时触发轻量 GPU opacity 衔接。
+ * 落地：面板回到文档流、页面解锁，末帧 opacity=1 / veil=0 与稳态无缝衔接。
  */
 function land(after?: () => void) {
-  const skip = typeof document !== 'undefined' && document.documentElement.classList.contains('glass-off');
-  thaw.value = !skip && !reduceMotion();
   turning.value = false;
   liveTabs.value = [];
+  veilOpacity.value = 0;
   turn = null;
   nextTick(() => {
     after?.();
-    startThaw();
   });
 }
 
@@ -187,6 +173,7 @@ function panels(): HTMLElement[] {
 /** 把一个面板摆到 3D 场景里的 offset 位置 */
 function placePanel(el: HTMLElement, offset: number, width: number) {
   el.style.transform = poseTransform(offset, width);
+  el.style.opacity = String(panelOpacity(offset));
   // 越靠近镜头越靠上：换页时新页压在旧页上面，交界处不会闪
   el.style.zIndex = String(20 - Math.round(Math.min(2, Math.abs(offset)) * 6));
 }
@@ -212,6 +199,10 @@ function paint(progress: number) {
     }
     placePanel(el, visual(value) - base, width);
   }
+  const norm = turn.blocked || turn.span <= 0
+    ? 0
+    : Math.min(1, Math.max(0, progress / turn.span));
+  setVeilOpacity(transitionSurfaceOpacity(norm));
 }
 
 function flush() {
@@ -272,10 +263,17 @@ function whenSettled(targets: HTMLElement[], ms: number, cb: () => void) {
 function clearPanels() {
   for (const el of panels()) {
     el.style.transform = '';
+    el.style.opacity = '';
     el.style.transition = '';
     el.style.zIndex = '';
     el.style.removeProperty('--tab-shift');
   }
+  const veil = veilEl();
+  if (veil) {
+    veil.style.transition = '';
+    veil.style.opacity = '';
+  }
+  veilOpacity.value = 0;
 }
 
 /**
@@ -286,8 +284,6 @@ function beginTurn(to: number, dir: 1 | -1, span: number, blocked: boolean) {
   /* 兜底：实验性功能关着时只有一屏，不存在「翻到哪」这回事。
      正常路径已经在 onTouchStart 拦住了，这里防的是以后新加的调用点。 */
   if (!experimental.value) return;
-  // 上一轮的结霜还没走完就又要转：直接收掉，别让两条规则同时作用在卡片上
-  endThaw();
   turn = {
     from: tab.value,
     to,
@@ -305,11 +301,14 @@ function beginTurn(to: number, dir: 1 | -1, span: number, blocked: boolean) {
   for (let i = 1; i < span; i++) live.push(TAB_ORDER[visual(tab.value) + dir * i]);
   if (!blocked) live.push(to);
   liveTabs.value = live.filter((v) => typeof v === 'number');
+  veilOpacity.value = 0;
   turning.value = true;
   nextTick(() => {
     if (!turn) return;
     // 首帧先不带过渡：起手就是要跟手，不能从上一处位置滑过来
     for (const el of panels()) el.style.transition = 'none';
+    const veil = veilEl();
+    if (veil) veil.style.transition = 'none';
     paint(0);
   });
 }
@@ -325,10 +324,16 @@ function finish(commit: boolean) {
   if (commit) previewTab.value = state.to;
   state.progress = target;
   const animate = panels().filter((el) => liveTabs.value.includes(Number(el.dataset.tab)));
+  const transitionCss = `transform ${ms}ms cubic-bezier(.22,.9,.3,1), opacity ${ms}ms ease-out`;
   for (const el of animate) {
-    el.style.transition = `transform ${ms}ms cubic-bezier(.22,.9,.3,1)`;
+    el.style.transition = transitionCss;
     // 读一次布局，让浏览器先把「起点」记下来，否则同一帧里改两端不会补间
     void el.offsetWidth;
+  }
+  const veil = veilEl();
+  if (veil) {
+    veil.style.transition = `opacity ${ms}ms ease-out`;
+    void veil.offsetWidth;
   }
   paint(target);
 
@@ -343,8 +348,7 @@ function finish(commit: boolean) {
       persist(state.to);
     }
     clearPanels();
-    // 面板回到文档流之后页面高度才恢复，这时再校正滚动位置；
-    // 玻璃的「结霜」由 land() 统一接手
+    // 面板回到文档流之后页面高度才恢复，这时再校正滚动位置并解锁页面
     land(() => {
       if (typeof window === 'undefined') return;
       window.scrollTo({ top: y, behavior: 'auto' });
@@ -382,9 +386,15 @@ function go(next: number) {
     window.requestAnimationFrame(() => {
       if (!turn || turn !== state) return;
       const animate = panels().filter((el) => liveTabs.value.includes(Number(el.dataset.tab)));
+      const transitionCss = `transform ${ms}ms cubic-bezier(.22,.9,.3,1), opacity ${ms}ms ease-out`;
       for (const el of animate) {
-        el.style.transition = `transform ${ms}ms cubic-bezier(.22,.9,.3,1)`;
+        el.style.transition = transitionCss;
         void el.offsetWidth;
+      }
+      const veil = veilEl();
+      if (veil) {
+        veil.style.transition = `opacity ${ms}ms ease-out`;
+        void veil.offsetWidth;
       }
       state.progress = span;
       paint(span);
@@ -413,7 +423,7 @@ watch(experimental, (on) => {
     liveTabs.value = [];
     previewTab.value = null;
   }
-  endThaw();
+  veilOpacity.value = 0;
   go(0);
 });
 
@@ -603,7 +613,7 @@ function step(direction: -1 | 1) {
 }
 
 function resetGesture() {
-  if (dragging && turn && turn.from !== turn.to) finish(false);
+  if (dragging && turn) finish(false);
   startAt = 0;
   axis = '';
   dragging = false;
@@ -612,7 +622,7 @@ function resetGesture() {
 onBeforeUnmount(() => {
   cancelFrame();
   stopSettle();
-  endThaw();
+  veilOpacity.value = 0;
   previewTab.value = null;
   if (turn) {
     clearPanels();
@@ -666,7 +676,19 @@ onBeforeUnmount(() => {
   overflow: hidden;
   backface-visibility: hidden;
   transform-origin: 50% 50%;
-  will-change: transform;
+  will-change: transform, opacity;
+}
+/* 纯 GPU 转场渐变衔接层：仅在 turning 期间挂载、不拦截触控。
+   opacity 由 transitionSurfaceOpacity() 驱动，随进度柔和升起再在落地瞬间归 0，
+   消除旋转切换的明暗与透明度硬跳变；严禁添加 backdrop-filter / filter。 */
+.tab-transition-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 22;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(145deg, var(--bg), var(--bg-deep));
+  will-change: opacity;
 }
 /* 转场期间无条件关掉面板里的毛玻璃：perspective + rotateY 下 backdrop-filter
    每帧都要在 3D 空间重采样背景，还会把另一块正在转的面板采进去 —— 这是采样
@@ -676,15 +698,6 @@ onBeforeUnmount(() => {
 .page.is-turning :deep(.tab-panel *) {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
-}
-/* 落地轻量衔接：转场结束即恢复毛玻璃（仅 1 次采样），不再对 backdrop-filter
-   本身做 800ms 逐帧补间；改为纯 GPU opacity 微过渡，消除切 Tab 后持续掉帧。 */
-.page.is-thaw :deep(.tab-panel.is-on .glass-card) {
-  opacity: 0.94;
-}
-.page.is-thawing :deep(.tab-panel.is-on .glass-card) {
-  /* 180ms 与 TS 里的 THAW_MS 保持一致 */
-  transition: opacity 180ms ease-out;
 }
 /* 起手时页面滚到哪，转场层就从哪开始铺：内容整体上移同样的距离 */
 .tab-panel.is-live > :first-child {

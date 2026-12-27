@@ -1,375 +1,149 @@
 <template>
-  <view class="page starmap-page">
-    <view class="starmap-shell">
-      <!-- 顶栏：返回 + 标题统计 + 双视图切换胶囊 -->
-      <view class="top-bar starmap-topbar">
-        <button class="icon-button starmap-back-btn" aria-label="返回" @click="goBack">
-          <AppIcon name="back" :size="24" />
-        </button>
+  <view class="page starmap-page" :class="{ 'is-map-mode': viewMode === 'map' }">
+    <!-- ═══ 视图一：全视口沉浸式高清 Canvas 星图（彻底根治超大 DOM 瓦片撕裂） ═══ -->
+    <view
+      v-show="viewMode === 'map'"
+      class="starmap-viewport"
+      :class="{ 'is-dragging': isDragging }"
+      @touchstart="onTouchStart"
+      @touchmove.stop.prevent="onTouchMove"
+      @touchend="onTouchEnd"
+      @touchcancel="onTouchCancel"
+      @mousedown="onMouseDown"
+      @wheel.prevent="onWheel"
+      @click="onViewportClick"
+    >
+      <canvas ref="canvasRef" class="starmap-canvas-el" />
 
-        <view class="starmap-heading">
-          <view class="starmap-title-row">
-            <view class="top-title starmap-title">浩瀚星河</view>
-            <view class="starmap-percent-chip" :aria-label="`总点亮进度 ${summary.overallPercent}%`">
-              <text class="starmap-percent-num serif">{{ summary.overallPercent }}%</text>
-            </view>
-          </view>
-          <view class="top-subtitle starmap-summary-line">
-            <text>点亮 {{ summary.litCount }}/{{ summary.totalCount }}</text>
-            <text class="summary-dot" aria-hidden="true">·</text>
-            <text class="summary-supernova">超新星 {{ summary.supernovaCount }}</text>
-            <template v-if="summary.frozenCount > 0">
-              <text class="summary-dot" aria-hidden="true">·</text>
-              <text class="summary-frozen">🧊 待解冻 {{ summary.frozenCount }}</text>
-            </template>
-          </view>
-        </view>
-
-        <!-- 双视图切换胶囊：星图 / 星域 -->
-        <view class="starmap-mode-switch" role="tablist" aria-label="视图切换">
-          <view
-            class="mode-switch-thumb"
-            :class="{ 'is-domains': viewMode === 'domains' }"
-            aria-hidden="true"
-          />
-          <button
-            class="mode-switch-btn"
-            :class="{ 'is-active': viewMode === 'map' }"
-            role="tab"
-            :aria-selected="viewMode === 'map'"
-            @click="switchView('map')"
-          >
-            星图
-          </button>
-          <button
-            class="mode-switch-btn"
-            :class="{ 'is-active': viewMode === 'domains' }"
-            role="tab"
-            :aria-selected="viewMode === 'domains'"
-            @click="switchView('domains')"
-          >
-            星域
-          </button>
-        </view>
-      </view>
-
-      <!-- Unit 1–10 星域快速导航胶囊 -->
-      <scroll-view
-        scroll-x
-        class="starmap-units-scroll"
-        :show-scrollbar="false"
-        :scroll-into-view="`pill-u${activeUnitId}`"
-        scroll-with-animation
-      >
-        <view class="starmap-units-row" role="tablist" aria-label="星域快速导航">
-          <button
-            v-for="cluster in starMap.clusters"
-            :id="`pill-u${cluster.unitId}`"
-            :key="cluster.unitId"
-            class="starmap-unit-pill"
-            :class="{
-              'is-active': activeUnitId === cluster.unitId,
-              'is-complete': cluster.totalCount > 0 && cluster.litCount >= cluster.totalCount,
-              'has-supernova': cluster.supernovaCount > 0,
-              'has-frozen': cluster.frozenCount > 0,
-              'is-burning': cluster.temp.level === 'burning'
-            }"
-            role="tab"
-            :aria-selected="activeUnitId === cluster.unitId"
-            :aria-label="`定位 ${cluster.domainName}，已点亮 ${cluster.litCount}/${cluster.totalCount}`"
-            @click="onUnitPillTap(cluster)"
-          >
-            <text
-              class="unit-pill-dot"
-              :style="activeUnitId !== cluster.unitId ? { background: clusterPillDotColor(cluster) } : undefined"
-              aria-hidden="true"
-            />
-            <text class="unit-pill-label">U{{ cluster.unitId }}</text>
-            <text class="unit-pill-name">{{ cluster.shortDomain.slice(0, 2) }}</text>
-            <text class="unit-pill-count serif">{{ cluster.litCount }}/{{ cluster.totalCount }}</text>
-          </button>
-        </view>
-      </scroll-view>
-
-      <!-- ════════════════════ 视图一：沉浸式深空交互星图 ════════════════════ -->
+      <!-- 底部简洁星等/温度图例条（无选中抽屉时展示，绝不遮挡悬浮球） -->
       <view
-        v-show="viewMode === 'map'"
-        class="starmap-viewport"
-        :class="{ 'is-dragging': isDragging }"
-        @touchstart="onTouchStart"
-        @touchmove.stop.prevent="onTouchMove"
-        @touchend="onTouchEnd"
-        @touchcancel="onTouchCancel"
-        @mousedown="onMouseDown"
-        @wheel.prevent="onWheel"
-        @click="onViewportClick"
+        class="starmap-legend"
+        :class="{ 'is-hidden': !!selectedNode }"
+        @click.stop
+        @touchstart.stop
+        @mousedown.stop
       >
-        <!-- 纯静态多层径向星云氛围（零 filter: blur） -->
-        <view class="starmap-bg-nebula" aria-hidden="true" />
-        <view class="starmap-bg-vignette" aria-hidden="true" />
-
-        <!-- 唯一 GPU 合成变换画布：translate3d + scale -->
-        <view
-          class="starmap-canvas"
-          :class="{ 'is-animating': isAnimating }"
-          :style="canvasStyle"
-        >
-          <!-- 确定性三层深空繁星 SVG -->
-          <svg
-            class="starfield-svg"
-            :width="mapWidth"
-            :height="mapHeight"
-            :viewBox="`0 0 ${mapWidth} ${mapHeight}`"
-            aria-hidden="true"
-          >
-            <circle
-              v-for="dot in starfield"
-              :key="dot.id"
-              :cx="dot.x"
-              :cy="dot.y"
-              :r="dot.r"
-              :fill="dot.color"
-              :opacity="dot.opacity"
-              :class="dot.twinkle ? 'sf-twinkle' : undefined"
-              :style="dot.twinkle ? { animationDelay: `${dot.delay}s` } : undefined"
-            />
-          </svg>
-
-          <!-- 10 大专属星域光晕团（静态多段 radial-gradient，零模糊动画） -->
-          <view
-            v-for="cluster in starMap.clusters"
-            :key="`nebula-${cluster.unitId}`"
-            class="domain-nebula"
-            :class="{
-              'is-active': activeUnitId === cluster.unitId,
-              'is-frozen': cluster.temp.level === 'frozen',
-              'is-burning': cluster.temp.level === 'burning'
-            }"
-            :style="domainNebulaStyle(cluster)"
-            aria-hidden="true"
-          />
-
-          <!-- 平滑贝塞尔弧形星轨 SVG -->
-          <svg
-            class="constellation-svg"
-            :width="mapWidth"
-            :height="mapHeight"
-            :viewBox="`0 0 ${mapWidth} ${mapHeight}`"
-            aria-hidden="true"
-          >
-            <defs>
-              <linearGradient id="starmapLitTrail" x1="0%" y1="0%" x2="100%" y2="0%">
-                <stop offset="0%" stop-color="#7dd3fc" stop-opacity="0.82" />
-                <stop offset="50%" stop-color="#f5f9ff" stop-opacity="0.96" />
-                <stop offset="100%" stop-color="#c4b5fd" stop-opacity="0.86" />
-              </linearGradient>
-            </defs>
-            <!-- 柔光底轨（仅点亮轨迹显示） -->
-            <path
-              v-for="link in litLinks"
-              :key="`glow-${link.id}`"
-              :d="link.pathD"
-              class="trail-glow-path"
-              :class="{ 'is-bridge': link.interUnit }"
-              :stroke="link.accentColor"
-            />
-            <!-- 主弧形星轨 -->
-            <path
-              v-for="link in starMap.links"
-              :key="link.id"
-              :d="link.pathD"
-              class="trail-main-path"
-              :class="{
-                'is-lit': link.lit,
-                'is-bridge': link.interUnit
-              }"
-              :stroke="link.lit ? (link.interUnit ? link.accentColor : 'url(#starmapLitTrail)') : undefined"
-            />
-          </svg>
-
-          <!-- 10 大星域中文名牌 -->
-          <view
-            v-for="cluster in starMap.clusters"
-            :key="`domain-label-${cluster.unitId}`"
-            class="domain-label-anchor"
-            :class="{
-              'is-active': activeUnitId === cluster.unitId,
-              'is-frozen': cluster.temp.level === 'frozen',
-              'is-burning': cluster.temp.level === 'burning'
-            }"
-            :style="domainLabelStyle(cluster)"
-            aria-hidden="true"
-          >
-            <view class="domain-banner">
-              <view class="domain-banner-top">
-                <text class="domain-banner-dot" :style="{ background: cluster.accentColor }" />
-                <text class="domain-banner-title serif">{{ cluster.domainName }}</text>
-                <text
-                  v-if="cluster.temp.level !== 'unlearned'"
-                  class="domain-banner-temp"
-                  :class="`temp-${cluster.temp.level}`"
-                >
-                  {{ cluster.temp.icon }} {{ cluster.temp.label }}
-                </text>
-              </view>
-              <view class="domain-banner-meta">
-                <text>{{ cluster.subtitle }}</text>
-                <text class="banner-sep">·</text>
-                <text class="banner-num serif">{{ cluster.litCount }}/{{ cluster.totalCount }} 课</text>
-              </view>
-            </view>
-          </view>
-
-          <!-- 40 颗大体积发光天体星球节点（直径 62–78px） -->
-          <button
-            v-for="node in starMap.nodes"
-            :key="node.lessonId"
-            class="planet-node"
-            :class="[
-              `tier-${node.starTier}`,
-              `status-${node.status}`,
-              `temp-${node.temp.level}`,
-              {
-                'is-selected': selectedLessonId === node.lessonId,
-                'is-next': node.lessonId === nextLessonId && node.status !== 'done'
-              }
-            ]"
-            :style="planetNodeStyle(node)"
-            :aria-label="nodeAriaLabel(node)"
-            @click.stop="onNodeTap(node)"
-          >
-            <!-- 温度外环光晕（炽热流火环 / 冰封霜晶环） -->
-            <view
-              v-if="node.temp.level === 'burning' || node.temp.level === 'frozen'"
-              class="planet-temp-halo"
-              :class="`temp-${node.temp.level}`"
-              aria-hidden="true"
-            />
-            <!-- 超新星轻盈双层氛围（纯 transform/opacity） -->
-            <view v-if="node.starTier === 'supernova'" class="planet-supernova-aura" aria-hidden="true" />
-            <!-- 推荐下一课信标虚线环 -->
-            <view
-              v-if="node.lessonId === nextLessonId && node.status !== 'done'"
-              class="planet-next-ring"
-              aria-hidden="true"
-            />
-            <!-- 选中高亮准星环 -->
-            <view v-if="selectedLessonId === node.lessonId" class="planet-select-ring" aria-hidden="true" />
-
-            <!-- 外圈圆形 SVG 进度光环 -->
-            <svg
-              class="planet-ring-svg"
-              :width="planetDiameter(node)"
-              :height="planetDiameter(node)"
-              viewBox="0 0 80 80"
-              aria-hidden="true"
-            >
-              <circle
-                cx="40"
-                cy="40"
-                r="34"
-                class="ring-track"
-              />
-              <circle
-                cx="40"
-                cy="40"
-                r="34"
-                class="ring-progress"
-                :stroke="planetRingColor(node)"
-                :stroke-dasharray="RING_CIRCUMFERENCE"
-                :stroke-dashoffset="planetRingOffset(node)"
-              />
-            </svg>
-
-            <!-- 紫星/超新星斜向星环装饰 -->
-            <view
-              v-if="node.starTier === 'supernova' || node.starTier === 'purple'"
-              class="planet-saturn-ring"
-              aria-hidden="true"
-            />
-
-            <!-- 立体高光星球核心 -->
-            <view class="planet-sphere" aria-hidden="true">
-              <view class="planet-specular" />
-              <view v-if="node.status === 'unstarted'" class="planet-crater is-a" />
-              <view v-if="node.status === 'unstarted'" class="planet-crater is-b" />
-            </view>
-
-            <!-- 超新星锐利星芒 -->
-            <view v-if="node.starTier === 'supernova'" class="planet-flare is-h" aria-hidden="true" />
-            <view v-if="node.starTier === 'supernova'" class="planet-flare is-v" aria-hidden="true" />
-
-            <!-- 右上角错词微标 -->
-            <view v-if="node.mistakeCount > 0" class="planet-mistake-badge" aria-hidden="true">
-              <text class="planet-mistake-num">{{ node.mistakeCount > 9 ? '9+' : node.mistakeCount }}</text>
-            </view>
-
-            <!-- 正下方高对比度清晰胶囊标签 -->
-            <view class="planet-caption" :class="`temp-${node.temp.level}`">
-              <text class="planet-caption-code serif">{{ formatLessonCode(node.lessonId) }}</text>
-              <text class="planet-caption-sub">{{ formatPlanetSubLabel(node) }}</text>
-            </view>
-          </button>
+        <view class="legend-item">
+          <view class="legend-dot is-blue" />
+          <text class="legend-text">星蓝</text>
         </view>
-
-        <!-- 右上角简洁缩放控制 -->
-        <view class="starmap-zoom-controls" @click.stop @touchstart.stop @mousedown.stop>
-          <button class="map-ctrl-btn" aria-label="放大星图" @click="zoomBy(1.28)">
-            <text class="map-ctrl-glyph">+</text>
-          </button>
-          <button class="map-ctrl-btn" aria-label="缩小星图" @click="zoomBy(1 / 1.28)">
-            <text class="map-ctrl-glyph">−</text>
-          </button>
+        <view class="legend-item">
+          <view class="legend-dot is-purple" />
+          <text class="legend-text">幻紫</text>
         </view>
-
-        <!-- 右下角「聚焦当前 / 概览全景」一键切换按钮 -->
-        <button
-          class="map-overview-fab"
-          :class="{ 'is-overview': isOverviewMode, 'is-shifted': !!selectedNode }"
-          :aria-label="isOverviewMode ? '聚焦当前星域' : '概览全景'"
-          @click.stop="toggleOverviewMode"
-          @touchstart.stop
-          @mousedown.stop
-        >
-          <AppIcon :name="isOverviewMode ? 'target' : 'reset'" :size="16" />
-          <text class="map-overview-text">{{ isOverviewMode ? '聚焦当前' : '概览全景' }}</text>
-        </button>
-
-        <!-- 底部简洁星等/温度图例条（无选中抽屉时展示） -->
-        <view
-          class="starmap-legend"
-          :class="{ 'is-hidden': !!selectedNode }"
-          @click.stop
-          @touchstart.stop
-          @mousedown.stop
-        >
-          <view class="legend-item">
-            <view class="legend-dot is-blue" />
-            <text class="legend-text">星蓝</text>
-          </view>
-          <view class="legend-item">
-            <view class="legend-dot is-purple" />
-            <text class="legend-text">幻紫</text>
-          </view>
-          <view class="legend-item">
-            <view class="legend-dot is-supernova" />
-            <text class="legend-text">超新星</text>
-          </view>
-          <view class="legend-divider" aria-hidden="true" />
-          <view class="legend-item">
-            <text class="legend-emoji">🔥</text>
-            <text class="legend-text">炽热</text>
-          </view>
-          <view class="legend-item">
-            <text class="legend-emoji">🧊</text>
-            <text class="legend-text">冰封</text>
-          </view>
+        <view class="legend-item">
+          <view class="legend-dot is-supernova" />
+          <text class="legend-text">超新星</text>
+        </view>
+        <view class="legend-divider" aria-hidden="true" />
+        <view class="legend-item">
+          <text class="legend-emoji">🔥</text>
+          <text class="legend-text">炽热</text>
+        </view>
+        <view class="legend-item">
+          <text class="legend-emoji">🧊</text>
+          <text class="legend-text">冰封</text>
         </view>
       </view>
+    </view>
 
-      <!-- ════════════════════ 视图二：星辰玻璃星域总览卡片 ════════════════════ -->
+    <!-- ═══ 顶部柔和深色底托：导航栏 + U1–U10 星域定焦栏（零 filter: blur() 动效） ═══ -->
+    <view class="starmap-header-bar" :class="{ 'is-overlay': viewMode === 'map' }">
+      <view class="starmap-header-inner">
+        <view class="top-bar starmap-topbar">
+          <button class="icon-button starmap-back-btn" aria-label="返回" @click="goBack">
+            <AppIcon name="back" :size="24" />
+          </button>
+
+          <view class="starmap-heading">
+            <view class="starmap-title-row">
+              <view class="top-title starmap-title">浩瀚星河</view>
+              <view class="starmap-percent-chip" :aria-label="`总点亮进度 ${summary.overallPercent}%`">
+                <text class="starmap-percent-num serif">{{ summary.overallPercent }}%</text>
+              </view>
+            </view>
+            <view class="top-subtitle starmap-summary-line">
+              <text>点亮 {{ summary.litCount }}/{{ summary.totalCount }}</text>
+              <text class="summary-dot" aria-hidden="true">·</text>
+              <text class="summary-supernova">超新星 {{ summary.supernovaCount }}</text>
+              <template v-if="summary.frozenCount > 0">
+                <text class="summary-dot" aria-hidden="true">·</text>
+                <text class="summary-frozen">🧊 待解冻 {{ summary.frozenCount }}</text>
+              </template>
+            </view>
+          </view>
+
+          <!-- 双视图切换胶囊：星图 / 星域 -->
+          <view class="starmap-mode-switch" role="tablist" aria-label="视图切换">
+            <view
+              class="mode-switch-thumb"
+              :class="{ 'is-domains': viewMode === 'domains' }"
+              aria-hidden="true"
+            />
+            <button
+              class="mode-switch-btn"
+              :class="{ 'is-active': viewMode === 'map' }"
+              role="tab"
+              :aria-selected="viewMode === 'map'"
+              @click="switchView('map')"
+            >
+              星图
+            </button>
+            <button
+              class="mode-switch-btn"
+              :class="{ 'is-active': viewMode === 'domains' }"
+              role="tab"
+              :aria-selected="viewMode === 'domains'"
+              @click="switchView('domains')"
+            >
+              星域
+            </button>
+          </view>
+        </view>
+
+        <!-- Unit 1–10 星域快速导航胶囊 -->
+        <scroll-view
+          scroll-x
+          class="starmap-units-scroll"
+          :show-scrollbar="false"
+          :scroll-into-view="`pill-u${activeUnitId}`"
+          scroll-with-animation
+        >
+          <view class="starmap-units-row" role="tablist" aria-label="星域快速导航">
+            <button
+              v-for="cluster in starMap.clusters"
+              :id="`pill-u${cluster.unitId}`"
+              :key="cluster.unitId"
+              class="starmap-unit-pill"
+              :class="{
+                'is-active': activeUnitId === cluster.unitId,
+                'is-complete': cluster.totalCount > 0 && cluster.litCount >= cluster.totalCount,
+                'has-supernova': cluster.supernovaCount > 0,
+                'has-frozen': cluster.frozenCount > 0,
+                'is-burning': cluster.temp.level === 'burning'
+              }"
+              role="tab"
+              :aria-selected="activeUnitId === cluster.unitId"
+              :aria-label="`定位 ${cluster.domainName}，已点亮 ${cluster.litCount}/${cluster.totalCount}`"
+              @click="onUnitPillTap(cluster)"
+            >
+              <text
+                class="unit-pill-dot"
+                :style="activeUnitId !== cluster.unitId ? { background: clusterPillDotColor(cluster) } : undefined"
+                aria-hidden="true"
+              />
+              <text class="unit-pill-label">U{{ cluster.unitId }}</text>
+              <text class="unit-pill-name">{{ cluster.shortDomain.slice(0, 2) }}</text>
+              <text class="unit-pill-count serif">{{ cluster.litCount }}/{{ cluster.totalCount }}</text>
+            </button>
+          </view>
+        </scroll-view>
+      </view>
+    </view>
+
+    <!-- ═══ 视图二：星辰玻璃星域总览卡片 ═══ -->
+    <view v-show="viewMode === 'domains'" class="domains-shell">
       <scroll-view
-        v-show="viewMode === 'domains'"
         scroll-y
         class="domains-scroll"
         :show-scrollbar="false"
@@ -388,18 +162,13 @@
             ]"
             :style="{ '--domain-accent': cluster.accentColor, '--domain-nebula': cluster.nebulaColor }"
           >
-            <!-- 顶部星云装饰色条 -->
             <view class="domain-card-glow" aria-hidden="true" />
 
-            <!-- 星域头部 -->
             <view class="domain-card-head">
               <view class="domain-card-title-block">
                 <view class="domain-card-kicker-row">
                   <text class="domain-unit-tag serif">UNIT {{ String(cluster.unitId).padStart(2, '0') }}</text>
-                  <view
-                    class="domain-temp-badge"
-                    :class="`temp-${cluster.temp.level}`"
-                  >
+                  <view class="domain-temp-badge" :class="`temp-${cluster.temp.level}`">
                     <text>{{ cluster.temp.icon }}</text>
                     <text>{{ cluster.temp.shortText }}</text>
                   </view>
@@ -414,7 +183,6 @@
               </view>
             </view>
 
-            <!-- 星域总进度条 -->
             <view class="domain-progress-track">
               <view
                 class="domain-progress-fill"
@@ -425,7 +193,6 @@
               />
             </view>
 
-            <!-- 2×2 课次卡片网格 -->
             <view class="domain-lessons-grid">
               <button
                 v-for="node in cluster.lessons"
@@ -480,7 +247,6 @@
               </button>
             </view>
 
-            <!-- 星域底部快捷动作 -->
             <view class="domain-card-foot">
               <text class="domain-foot-info">
                 已点亮 {{ cluster.litCount }}/{{ cluster.totalCount }} 课
@@ -494,110 +260,106 @@
           </view>
         </view>
       </scroll-view>
+    </view>
 
-      <!-- ════════════════════ 底部星球详情抽屉（双视图共用） ════════════════════ -->
-      <view
-        v-if="selectedNode"
-        class="starmap-drawer-scrim"
-        aria-hidden="true"
-        @click="closeDrawer"
-      />
-      <view
-        class="starmap-drawer-wrap"
-        :class="{ 'is-open': !!selectedNode }"
-        @click.stop
-        @touchstart.stop
-        @mousedown.stop
-      >
-        <view v-if="selectedNode" class="starmap-drawer" :class="`temp-${selectedNode.temp.level}`">
-          <view class="drawer-handle" aria-hidden="true" />
+    <!-- ═══ 底部星球详情抽屉（双视图共用） ═══ -->
+    <view
+      v-if="selectedNode"
+      class="starmap-drawer-scrim"
+      aria-hidden="true"
+      @click="closeDrawer"
+    />
+    <view
+      class="starmap-drawer-wrap"
+      :class="{ 'is-open': !!selectedNode }"
+      @click.stop
+      @touchstart.stop
+      @mousedown.stop
+    >
+      <view v-if="selectedNode" class="starmap-drawer" :class="`temp-${selectedNode.temp.level}`">
+        <view class="drawer-handle" aria-hidden="true" />
 
-          <view class="drawer-head">
-            <view class="drawer-title-group">
-              <view
-                class="drawer-planet-emblem"
-                :class="[`tier-${selectedNode.starTier}`, `temp-${selectedNode.temp.level}`]"
-                :style="{ '--star-color': selectedNode.color, '--star-glow': selectedNode.glowColor }"
-              >
-                <view class="emblem-sphere">
-                  <view class="emblem-specular" />
-                </view>
-              </view>
-
-              <view class="drawer-title-copy">
-                <view class="drawer-domain-line">{{ selectedNode.domainName }}</view>
-                <view class="drawer-title-row">
-                  <text class="drawer-title serif">Lesson {{ selectedNode.lessonInUnit }}</text>
-                  <text class="drawer-lesson-chip">{{ formatLessonCode(selectedNode.lessonId) }}</text>
-                  <text
-                    v-if="selectedNode.rank"
-                    class="drawer-rank-pill"
-                    :style="{ background: selectedNode.rank.bg, color: selectedNode.rank.fg }"
-                  >
-                    {{ selectedNode.rank.title }}
-                  </text>
-                </view>
+        <view class="drawer-head">
+          <view class="drawer-title-group">
+            <view
+              class="drawer-planet-emblem"
+              :class="[`tier-${selectedNode.starTier}`, `temp-${selectedNode.temp.level}`]"
+              :style="{ '--star-color': selectedNode.color, '--star-glow': selectedNode.glowColor }"
+            >
+              <view class="emblem-sphere">
+                <view class="emblem-specular" />
               </view>
             </view>
 
-            <button class="drawer-close-btn" aria-label="关闭详情" @click="closeDrawer">
-              <AppIcon name="close" :size="18" />
-            </button>
-          </view>
-
-          <!-- 记忆温度高亮提示条 -->
-          <view class="drawer-temp-banner" :class="`temp-${selectedNode.temp.level}`">
-            <text class="drawer-temp-icon">{{ selectedNode.temp.icon }}</text>
-            <text class="drawer-temp-text">{{ drawerTempMessage(selectedNode) }}</text>
-            <text class="drawer-temp-status">{{ statusLabel(selectedNode) }}</text>
-          </view>
-
-          <!-- 核心指标胶囊 -->
-          <view class="drawer-metrics">
-            <view class="drawer-metric">
-              <text class="metric-label">已学 / 总词</text>
-              <text class="metric-value serif">{{ selectedNode.learned }}/{{ selectedNode.total }}</text>
-            </view>
-            <view class="drawer-metric">
-              <text class="metric-label">均速称号</text>
-              <text class="metric-value serif">
-                {{ selectedNode.bestAvg !== null ? `${selectedNode.bestAvg.toFixed(2)}s` : '—' }}
-              </text>
-            </view>
-            <view class="drawer-metric" :class="{ 'has-mistake': selectedNode.mistakeCount > 0 }">
-              <text class="metric-label">本课错词</text>
-              <text class="metric-value serif">{{ selectedNode.mistakeCount }} 词</text>
+            <view class="drawer-title-copy">
+              <view class="drawer-domain-line">{{ selectedNode.domainName }}</view>
+              <view class="drawer-title-row">
+                <text class="drawer-title serif">Lesson {{ selectedNode.lessonInUnit }}</text>
+                <text class="drawer-lesson-chip">{{ formatLessonCode(selectedNode.lessonId) }}</text>
+                <text
+                  v-if="selectedNode.rank"
+                  class="drawer-rank-pill"
+                  :style="{ background: selectedNode.rank.bg, color: selectedNode.rank.fg }"
+                >
+                  {{ selectedNode.rank.title }}
+                </text>
+              </view>
             </view>
           </view>
 
-          <!-- 掌握进度条（纯 GPU scaleX） -->
-          <view class="drawer-progress-wrap">
-            <view class="drawer-progress-head">
-              <text class="progress-caption">星轨点亮进度</text>
-              <text class="progress-pct serif">{{ Math.round(selectedNode.progressRatio * 100) }}%</text>
-            </view>
-            <view class="drawer-progress-track">
-              <view
-                class="drawer-progress-fill"
-                :class="`tier-${selectedNode.starTier}`"
-                :style="{
-                  transform: `scaleX(${Math.max(0, Math.min(1, selectedNode.progressRatio))})`
-                }"
-              />
-            </view>
-          </view>
+          <button class="drawer-close-btn" aria-label="关闭详情" @click="closeDrawer">
+            <AppIcon name="close" :size="18" />
+          </button>
+        </view>
 
-          <!-- 双 CTA 按钮：刷这一课 & 听词电台 -->
-          <view class="drawer-actions">
-            <button class="drawer-btn is-study" @click="startLessonStudy(selectedNode)">
-              <AppIcon name="book" :size="18" />
-              <text>{{ selectedNode.temp.needsThaw ? '立即解冻刷课' : '刷这一课' }}</text>
-            </button>
-            <button class="drawer-btn is-radio" @click="startLessonRadio(selectedNode)">
-              <AppIcon name="music" :size="18" />
-              <text>听词电台</text>
-            </button>
+        <view class="drawer-temp-banner" :class="`temp-${selectedNode.temp.level}`">
+          <text class="drawer-temp-icon">{{ selectedNode.temp.icon }}</text>
+          <text class="drawer-temp-text">{{ drawerTempMessage(selectedNode) }}</text>
+          <text class="drawer-temp-status">{{ statusLabel(selectedNode) }}</text>
+        </view>
+
+        <view class="drawer-metrics">
+          <view class="drawer-metric">
+            <text class="metric-label">已学 / 总词</text>
+            <text class="metric-value serif">{{ selectedNode.learned }}/{{ selectedNode.total }}</text>
           </view>
+          <view class="drawer-metric">
+            <text class="metric-label">均速称号</text>
+            <text class="metric-value serif">
+              {{ selectedNode.bestAvg !== null ? `${selectedNode.bestAvg.toFixed(2)}s` : '—' }}
+            </text>
+          </view>
+          <view class="drawer-metric" :class="{ 'has-mistake': selectedNode.mistakeCount > 0 }">
+            <text class="metric-label">本课错词</text>
+            <text class="metric-value serif">{{ selectedNode.mistakeCount }} 词</text>
+          </view>
+        </view>
+
+        <view class="drawer-progress-wrap">
+          <view class="drawer-progress-head">
+            <text class="progress-caption">星轨点亮进度</text>
+            <text class="progress-pct serif">{{ Math.round(selectedNode.progressRatio * 100) }}%</text>
+          </view>
+          <view class="drawer-progress-track">
+            <view
+              class="drawer-progress-fill"
+              :class="`tier-${selectedNode.starTier}`"
+              :style="{
+                transform: `scaleX(${Math.max(0, Math.min(1, selectedNode.progressRatio))})`
+              }"
+            />
+          </view>
+        </view>
+
+        <view class="drawer-actions">
+          <button class="drawer-btn is-study" @click="startLessonStudy(selectedNode)">
+            <AppIcon name="book" :size="18" />
+            <text>{{ selectedNode.temp.needsThaw ? '立即解冻刷课' : '刷这一课' }}</text>
+          </button>
+          <button class="drawer-btn is-radio" @click="startLessonRadio(selectedNode)">
+            <AppIcon name="music" :size="18" />
+            <text>听词电台</text>
+          </button>
         </view>
       </view>
     </view>
@@ -605,8 +367,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { onShow, onUnload } from '@dcloudio/uni-app';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { onHide, onShow, onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
 import { useAiContextStore } from '@/stores/aiContext';
 import { useProgressStore } from '@/stores/progress';
@@ -614,29 +376,54 @@ import { wordById } from '@/utils/wordLookup';
 import {
   buildStarfield,
   buildStarMap,
+  clampStarMapCamera,
   computeFocusTransform,
+  hitTestStarNode,
   pickFocusUnit,
+  STAR_MAP_DEFAULT_MARGIN,
   STAR_MAP_HEIGHT,
+  STAR_MAP_TOP_MARGIN,
   STAR_MAP_WIDTH,
+  type ConstellationLink,
   type StarNode,
   type UnitCluster
 } from '@/utils/starMap';
 
 const MIN_SCALE = 0.24;
-const MAX_SCALE = 2.0;
-const TAP_SLOP_PX = 8;
-const ANIMATE_MS = 320;
-const RING_RADIUS = 34;
-const RING_CIRCUMFERENCE = Number((2 * Math.PI * RING_RADIUS).toFixed(2));
+const MAX_SCALE = 2.05;
+const TAP_SLOP_PX = 10;
+const FLY_MS = 380;
+const INERTIA_FRICTION = 0.92;
+const INERTIA_STOP = 0.04;
+const MAX_DPR = 2.5;
+const SERIF_FONT = 'Georgia, "Times New Roman", serif';
+const SANS_FONT = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif';
+
+interface ParsedCurve {
+  kind: 'Q' | 'C';
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  cx1: number;
+  cy1: number;
+  cx2: number;
+  cy2: number;
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
 
 const store = useProgressStore();
 const aiContext = useAiContextStore();
-const instance = getCurrentInstance();
 
 if (!store.loaded) store.init();
 
 const allWords = [...wordById.values()];
 const starfield = buildStarfield(STAR_MAP_WIDTH, STAR_MAP_HEIGHT);
+const bgStars = starfield.filter((dot) => dot.layer === 1);
+const worldStars = starfield.filter((dot) => dot.layer !== 1);
 
 const starMap = computed(() => {
   const mistakeIds = new Set(store.mistakes.map((item) => item.wordId));
@@ -654,14 +441,47 @@ const mapWidth = computed(() => starMap.value.width || STAR_MAP_WIDTH);
 const mapHeight = computed(() => starMap.value.height || STAR_MAP_HEIGHT);
 const summary = computed(() => starMap.value.summary);
 const nextLessonId = computed(() => store.nextLessonPoint.lesson);
-const litLinks = computed(() => starMap.value.links.filter((link) => link.lit));
+
+const parsedLinks = computed(() =>
+  starMap.value.links.map((link) => ({
+    link,
+    curve: parseLinkCurve(link)
+  }))
+);
+
+function parseLinkCurve(link: ConstellationLink): ParsedCurve {
+  const nums = (link.pathD.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
+  if (link.interUnit && nums.length >= 8) {
+    const [x1, y1, cx1, cy1, cx2, cy2, x2, y2] = nums;
+    return {
+      kind: 'C',
+      x1, y1, x2, y2, cx1, cy1, cx2, cy2,
+      minX: Math.min(x1, cx1, cx2, x2),
+      minY: Math.min(y1, cy1, cy2, y2),
+      maxX: Math.max(x1, cx1, cx2, x2),
+      maxY: Math.max(y1, cy1, cy2, y2)
+    };
+  }
+  const cx = link.cx;
+  const cy = link.cy;
+  return {
+    kind: 'Q',
+    x1: link.x1, y1: link.y1, x2: link.x2, y2: link.y2,
+    cx1: cx, cy1: cy, cx2: cx, cy2: cy,
+    minX: Math.min(link.x1, cx, link.x2),
+    minY: Math.min(link.y1, cy, link.y2),
+    maxX: Math.max(link.x1, cx, link.x2),
+    maxY: Math.max(link.y1, cy, link.y2)
+  };
+}
 
 /* ── 视图切换与选中状态 ──────────────────────────────── */
 const viewMode = ref<'map' | 'domains'>('map');
-const isOverviewMode = ref(false);
 const selectedLessonId = ref<number | null>(null);
 const activeUnitId = ref<number>(1);
 const scrollTargetDomainId = ref<string>('');
+const isDragging = ref(false);
+const canvasRef = ref<unknown>(null);
 
 const selectedNode = computed<StarNode | null>(() => {
   if (selectedLessonId.value === null) return null;
@@ -687,176 +507,238 @@ function syncAiContext() {
   });
 }
 
-watch([selectedLessonId, activeUnitId, viewMode, () => summary.value.litCount], syncAiContext);
+watch([selectedLessonId, activeUnitId, viewMode, () => summary.value.litCount], () => {
+  syncAiContext();
+  requestRender();
+});
 
-function switchView(mode: 'map' | 'domains') {
-  viewMode.value = mode;
-  if (mode === 'map') {
-    nextTick(() => {
-      syncViewportSize(() => {
-        if (!initializedCamera) {
-          initializeCamera();
-        } else {
-          const clamped = clampPosition(tx.value, ty.value, scale.value);
-          applyCamera(clamped.x, clamped.y, scale.value, false);
-        }
-      });
-    });
-  } else {
-    scrollTargetDomainId.value = `domain-card-u${activeUnitId.value}`;
-  }
-}
+watch(starMap, () => {
+  requestRender();
+});
 
-/* ── 纯 GPU 视口变换状态 ──────────────────────────────── */
-const vpWidth = ref(390);
-const vpHeight = ref(600);
-const tx = ref(0);
-const ty = ref(0);
-const scale = ref(0.86);
-const isDragging = ref(false);
-const isAnimating = ref(false);
-
-let animateTimer: ReturnType<typeof setTimeout> | null = null;
+/* ── 纯 JS 相机与单一 rAF 渲染循环（零 DOM 大层平移） ──────────────── */
+let vpWidth = 390;
+let vpHeight = 760;
+let dpr = 1;
+let headerTopMargin = STAR_MAP_TOP_MARGIN;
+let camTx = 0;
+let camTy = 0;
+let camScale = 0.88;
+let velX = 0;
+let velY = 0;
 let initializedCamera = false;
-let gestureMoved = 0;
-let gestureWasPinch = false;
-let lastGestureEndAt = 0;
+let pageVisible = true;
+let rafId: number | null = null;
+let lastFrameTs = 0;
+let dirty = true;
 
-// 触摸手势状态
+interface FlyAnim {
+  startTs: number;
+  duration: number;
+  fromTx: number;
+  fromTy: number;
+  fromScale: number;
+  toTx: number;
+  toTy: number;
+  toScale: number;
+}
+let flyAnim: FlyAnim | null = null;
+
+// 手势追踪
 let touchMode: 'none' | 'pan' | 'pinch' = 'none';
 let panStartX = 0;
 let panStartY = 0;
+let panLastX = 0;
+let panLastY = 0;
+let panLastTs = 0;
 let panOriginTx = 0;
 let panOriginTy = 0;
 let pinchStartDist = 1;
 let pinchStartScale = 1;
 let pinchWorldX = 0;
 let pinchWorldY = 0;
+let gestureMoved = 0;
+let gestureWasPinch = false;
+let lastTouchTapAt = 0;
 
-// 桌面端鼠标拖拽状态
 let mouseDragging = false;
 let mouseStartX = 0;
 let mouseStartY = 0;
+let mouseLastX = 0;
+let mouseLastY = 0;
+let mouseLastTs = 0;
 let mouseOriginTx = 0;
 let mouseOriginTy = 0;
 
-let rafId: number | null = null;
-let pendingTx: number | null = null;
-let pendingTy: number | null = null;
-let pendingScale: number | null = null;
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
 
-const canvasStyle = computed(() => ({
-  width: `${mapWidth.value}px`,
-  height: `${mapHeight.value}px`,
-  transform: `translate3d(${tx.value.toFixed(2)}px, ${ty.value.toFixed(2)}px, 0) scale(${scale.value.toFixed(4)})`
-}));
+function getCanvasEl(): HTMLCanvasElement | null {
+  const raw = canvasRef.value as { $el?: unknown } | HTMLCanvasElement | null;
+  if (typeof HTMLCanvasElement !== 'undefined') {
+    if (raw instanceof HTMLCanvasElement) return raw;
+    if (raw && typeof raw === 'object' && '$el' in raw && raw.$el instanceof HTMLCanvasElement) {
+      return raw.$el;
+    }
+  }
+  if (typeof document !== 'undefined') {
+    const found = document.querySelector('.starmap-canvas-el');
+    if (found && 'getContext' in found) return found as HTMLCanvasElement;
+  }
+  return null;
+}
+
+function getViewportRect(): { left: number; top: number; width: number; height: number } {
+  if (typeof document !== 'undefined') {
+    const el = document.querySelector('.starmap-viewport');
+    if (el) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) return rect;
+    }
+  }
+  return { left: 0, top: 0, width: vpWidth, height: vpHeight };
+}
+
+function measureHeaderTopMargin(): number {
+  if (typeof document === 'undefined') return STAR_MAP_TOP_MARGIN;
+  const header = document.querySelector('.starmap-header-bar');
+  if (header) {
+    const rect = header.getBoundingClientRect();
+    if (rect.height > 0) return Math.max(STAR_MAP_TOP_MARGIN, Math.ceil(rect.height + 10));
+  }
+  return STAR_MAP_TOP_MARGIN;
+}
 
 function clampScale(next: number): number {
   return Math.min(MAX_SCALE, Math.max(MIN_SCALE, next));
 }
 
-function clampPosition(nextTx: number, nextTy: number, nextScale: number): { x: number; y: number } {
-  const w = vpWidth.value || 360;
-  const h = vpHeight.value || 520;
-  const padX = Math.max(68, w * 0.28);
-  const padY = Math.max(68, h * 0.28);
-  const scaledW = mapWidth.value * nextScale;
-  const scaledH = mapHeight.value * nextScale;
-  const minTx = padX - scaledW;
-  const maxTx = w - padX;
-  const minTy = padY - scaledH;
-  const maxTy = h - padY;
-  return {
-    x: Math.min(Math.max(nextTx, Math.min(minTx, maxTx)), Math.max(minTx, maxTx)),
-    y: Math.min(Math.max(nextTy, Math.min(minTy, maxTy)), Math.max(minTy, maxTy))
-  };
-}
-
-function clearAnimateTimer() {
-  if (animateTimer !== null) {
-    clearTimeout(animateTimer);
-    animateTimer = null;
-  }
-}
-
-function flushTransform() {
-  rafId = null;
-  if (pendingScale !== null) scale.value = pendingScale;
-  if (pendingTx !== null) tx.value = pendingTx;
-  if (pendingTy !== null) ty.value = pendingTy;
-  pendingTx = null;
-  pendingTy = null;
-  pendingScale = null;
-}
-
-function scheduleTransform(nextTx: number, nextTy: number, nextScale: number) {
-  pendingTx = nextTx;
-  pendingTy = nextTy;
-  pendingScale = nextScale;
-  if (typeof requestAnimationFrame === 'function') {
-    if (rafId === null) rafId = requestAnimationFrame(flushTransform);
-  } else {
-    flushTransform();
-  }
-}
-
-function cancelScheduledFrame() {
-  if (rafId !== null && typeof cancelAnimationFrame === 'function') {
-    cancelAnimationFrame(rafId);
-    rafId = null;
-  }
-  pendingTx = null;
-  pendingTy = null;
-  pendingScale = null;
-}
-
-function applyCamera(nextTx: number, nextTy: number, nextScale: number, animate = false) {
-  cancelScheduledFrame();
+function applyClampedCamera(nextTx: number, nextTy: number, nextScale: number) {
   const s = clampScale(nextScale);
-  const clamped = clampPosition(nextTx, nextTy, s);
-  clearAnimateTimer();
-  if (animate) {
-    isAnimating.value = true;
-    scale.value = s;
-    tx.value = clamped.x;
-    ty.value = clamped.y;
-    animateTimer = setTimeout(() => {
-      isAnimating.value = false;
-      animateTimer = null;
-    }, ANIMATE_MS + 40);
-  } else {
-    isAnimating.value = false;
-    scale.value = s;
-    tx.value = clamped.x;
-    ty.value = clamped.y;
-  }
+  const clamped = clampStarMapCamera(
+    nextTx,
+    nextTy,
+    s,
+    vpWidth,
+    vpHeight,
+    mapWidth.value,
+    mapHeight.value,
+    STAR_MAP_DEFAULT_MARGIN,
+    headerTopMargin
+  );
+  camScale = s;
+  camTx = clamped.tx;
+  camTy = clamped.ty;
+  dirty = true;
 }
 
-function fitAll(animate = true) {
-  const w = vpWidth.value || 360;
-  const h = vpHeight.value || 520;
-  const marginX = 24;
-  const marginY = 36;
-  const sx = (w - marginX * 2) / mapWidth.value;
-  const sy = (h - marginY * 2) / mapHeight.value;
-  const fitScale = clampScale(Math.min(sx, sy));
-  const nextTx = (w - mapWidth.value * fitScale) / 2;
-  const nextTy = (h - mapHeight.value * fitScale) / 2;
-  isOverviewMode.value = true;
-  applyCamera(nextTx, nextTy, fitScale, animate);
+function resizeCanvas(): boolean {
+  const rect = getViewportRect();
+  const w = Math.max(1, Math.round(rect.width || window.innerWidth || 390));
+  const h = Math.max(1, Math.round(rect.height || window.innerHeight || 760));
+  const nextDpr = Math.min(typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1, MAX_DPR);
+  headerTopMargin = measureHeaderTopMargin();
+
+  const sizeChanged = w !== vpWidth || h !== vpHeight || nextDpr !== dpr;
+  vpWidth = w;
+  vpHeight = h;
+  dpr = nextDpr;
+
+  const canvas = getCanvasEl();
+  if (!canvas) return false;
+  const targetW = Math.max(1, Math.round(w * dpr));
+  const targetH = Math.max(1, Math.round(h * dpr));
+  if (canvas.width !== targetW || canvas.height !== targetH || sizeChanged) {
+    canvas.width = targetW;
+    canvas.height = targetH;
+    canvas.style.width = `${w}px`;
+    canvas.style.height = `${h}px`;
+  }
+  dirty = true;
+  return true;
 }
 
 function focusCluster(cluster: UnitCluster, animate = true, preferredScale?: number) {
-  const w = vpWidth.value || 360;
-  const h = vpHeight.value || 520;
-  const result = computeFocusTransform(cluster, w, h, preferredScale);
-  const clampedScale = clampScale(result.scale);
-  const drawerOffset = selectedNode.value ? Math.min(180, h * 0.22) : 0;
-  const nextTx = w / 2 - cluster.cx * clampedScale;
-  const nextTy = (h - drawerOffset) / 2 - cluster.cy * clampedScale;
+  headerTopMargin = measureHeaderTopMargin();
+  const base = computeFocusTransform(cluster, vpWidth, vpHeight, preferredScale, headerTopMargin);
+  const s = clampScale(base.scale);
+  const drawerOffset = selectedNode.value ? Math.min(190, vpHeight * 0.24) : 0;
+  const usableCenterY = headerTopMargin + Math.max(80, vpHeight - headerTopMargin - drawerOffset) / 2;
+  const rawTx = vpWidth / 2 - cluster.cx * s;
+  const rawTy = usableCenterY - cluster.cy * s;
+  const target = clampStarMapCamera(
+    rawTx,
+    rawTy,
+    s,
+    vpWidth,
+    vpHeight,
+    mapWidth.value,
+    mapHeight.value,
+    STAR_MAP_DEFAULT_MARGIN,
+    headerTopMargin
+  );
+
   activeUnitId.value = cluster.unitId;
-  isOverviewMode.value = false;
-  applyCamera(nextTx, nextTy, clampedScale, animate);
+  velX = 0;
+  velY = 0;
+
+  if (!animate || prefersReducedMotion()) {
+    flyAnim = null;
+    camScale = s;
+    camTx = target.tx;
+    camTy = target.ty;
+    requestRender();
+    return;
+  }
+
+  flyAnim = {
+    startTs: performance.now(),
+    duration: FLY_MS,
+    fromTx: camTx,
+    fromTy: camTy,
+    fromScale: camScale,
+    toTx: target.tx,
+    toTy: target.ty,
+    toScale: s
+  };
+  ensureLoop();
+}
+
+function initializeCamera() {
+  if (initializedCamera) return;
+  initializedCamera = true;
+  const targetUnit = pickFocusUnit(starMap.value);
+  const cluster =
+    starMap.value.clusters.find((c) => c.unitId === targetUnit) ?? starMap.value.clusters[0];
+  if (cluster) {
+    focusCluster(cluster, false);
+  } else {
+    applyClampedCamera(0, 0, 0.5);
+  }
+}
+
+function switchView(mode: 'map' | 'domains') {
+  viewMode.value = mode;
+  if (mode === 'map') {
+    nextTick(() => {
+      resizeCanvas();
+      if (!initializedCamera) {
+        initializeCamera();
+      } else {
+        applyClampedCamera(camTx, camTy, camScale);
+      }
+      requestRender();
+      ensureLoop();
+    });
+  } else {
+    stopLoop();
+    scrollTargetDomainId.value = `domain-card-u${activeUnitId.value}`;
+  }
 }
 
 function onUnitPillTap(cluster: UnitCluster) {
@@ -875,118 +757,793 @@ function jumpToClusterOnMap(cluster: UnitCluster) {
   activeUnitId.value = cluster.unitId;
   viewMode.value = 'map';
   nextTick(() => {
-    syncViewportSize(() => {
-      initializedCamera = true;
-      focusCluster(cluster, true);
-    });
+    resizeCanvas();
+    initializedCamera = true;
+    focusCluster(cluster, true);
+    ensureLoop();
   });
-}
-
-function toggleOverviewMode() {
-  if (isOverviewMode.value) {
-    const focusUnitId = activeUnitId.value || pickFocusUnit(starMap.value);
-    const cluster = starMap.value.clusters.find((c) => c.unitId === focusUnitId) ?? starMap.value.clusters[0];
-    if (cluster) focusCluster(cluster, true);
-  } else {
-    selectedLessonId.value = null;
-    fitAll(true);
-  }
-}
-
-function zoomBy(factor: number) {
-  const nextScale = clampScale(scale.value * factor);
-  if (Math.abs(nextScale - scale.value) < 0.001) return;
-  const cx = vpWidth.value / 2;
-  const cy = vpHeight.value / 2;
-  const worldX = (cx - tx.value) / scale.value;
-  const worldY = (cy - ty.value) / scale.value;
-  const nextTx = cx - worldX * nextScale;
-  const nextTy = cy - worldY * nextScale;
-  isOverviewMode.value = nextScale < 0.44;
-  applyCamera(nextTx, nextTy, nextScale, true);
-}
-
-function getViewportRect(): { left: number; top: number; width: number; height: number } {
-  if (typeof document !== 'undefined') {
-    const el = document.querySelector('.starmap-viewport');
-    if (el) {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) return rect;
-    }
-  }
-  return { left: 0, top: 0, width: vpWidth.value, height: vpHeight.value };
-}
-
-function syncViewportSize(callback?: () => void) {
-  const finish = (width: number, height: number) => {
-    if (width > 0 && height > 0) {
-      vpWidth.value = width;
-      vpHeight.value = height;
-    }
-    callback?.();
-  };
-
-  if (typeof document !== 'undefined') {
-    const el = document.querySelector('.starmap-viewport');
-    if (el) {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        finish(rect.width, rect.height);
-        return;
-      }
-    }
-  }
-
-  try {
-    const query = uni.createSelectorQuery().in(instance?.proxy);
-    query.select('.starmap-viewport').boundingClientRect((rect) => {
-      const r = Array.isArray(rect) ? rect[0] : rect;
-      if (r && r.width && r.height) {
-        finish(r.width, r.height);
-      } else {
-        const sys = uni.getSystemInfoSync();
-        finish(sys.windowWidth || 390, Math.max(360, (sys.windowHeight || 720) - 180));
-      }
-    }).exec();
-  } catch {
-    callback?.();
-  }
-}
-
-function initializeCamera() {
-  if (initializedCamera) return;
-  initializedCamera = true;
-  const targetUnit = pickFocusUnit(starMap.value);
-  const cluster = starMap.value.clusters.find((c) => c.unitId === targetUnit) ?? starMap.value.clusters[0];
-  if (cluster) {
-    focusCluster(cluster, false);
-  } else {
-    fitAll(false);
-  }
 }
 
 function onResize() {
   if (viewMode.value !== 'map') return;
-  syncViewportSize(() => {
-    if (isOverviewMode.value) {
-      fitAll(false);
-    } else {
-      const clamped = clampPosition(tx.value, ty.value, scale.value);
-      applyCamera(clamped.x, clamped.y, scale.value, false);
-    }
-  });
+  resizeCanvas();
+  applyClampedCamera(camTx, camTy, camScale);
+  requestRender();
 }
 
-/* ── 触摸手势：单指顺滑拖拽 + 双指捏合缩放 ──────────────── */
+/* ── Canvas 绘制核心 ──────────────────────────────────── */
+function drawRoundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
+
+function parseRgbaReplaceAlpha(color: string, alpha: number): string {
+  const match = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  if (!match) return color;
+  return `rgba(${match[1]}, ${match[2]}, ${match[3]}, ${alpha})`;
+}
+
+function renderBackground(ctx: CanvasRenderingContext2D, w: number, h: number) {
+  // 深空主渐变
+  const bg = ctx.createLinearGradient(0, 0, w * 0.4, h);
+  bg.addColorStop(0, '#040816');
+  bg.addColorStop(0.48, '#0a142d');
+  bg.addColorStop(1, '#040814');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // 三团低透明度深空背景星云（视口空间固定柔和衬底）
+  const washes: ReadonlyArray<[number, number, number, string]> = [
+    [w * 0.18, h * 0.22, Math.max(w, h) * 0.46, 'rgba(62, 114, 232, 0.18)'],
+    [w * 0.86, h * 0.30, Math.max(w, h) * 0.42, 'rgba(162, 86, 224, 0.14)'],
+    [w * 0.48, h * 0.88, Math.max(w, h) * 0.48, 'rgba(44, 184, 212, 0.12)']
+  ];
+  for (const [cx, cy, r, color] of washes) {
+    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+    grad.addColorStop(0, color);
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  // 微弱视差远景繁星（环绕包裹，随相机缓缓错位）
+  const pxOffset = -camTx * 0.12;
+  const pyOffset = -camTy * 0.12;
+  const wrapW = w + 80;
+  const wrapH = h + 80;
+  for (let i = 0; i < bgStars.length; i += 1) {
+    const star = bgStars[i];
+    let sx = ((star.x - pxOffset) % wrapW + wrapW) % wrapW - 40;
+    let sy = ((star.y - pyOffset) % wrapH + wrapH) % wrapH - 40;
+    if (sx < -4 || sx > w + 4 || sy < -4 || sy > h + 4) continue;
+    ctx.globalAlpha = star.opacity;
+    ctx.fillStyle = star.color;
+    ctx.beginPath();
+    ctx.arc(sx, sy, star.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function renderVignette(ctx: CanvasRenderingContext2D, w: number, h: number) {
+  const maxR = Math.hypot(w, h) * 0.62;
+  const vig = ctx.createRadialGradient(w / 2, h / 2, maxR * 0.46, w / 2, h / 2, maxR);
+  vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  vig.addColorStop(1, 'rgba(2, 5, 14, 0.50)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, w, h);
+}
+
+function renderNebulae(
+  ctx: CanvasRenderingContext2D,
+  visLeft: number,
+  visTop: number,
+  visRight: number,
+  visBottom: number
+) {
+  const activeId = activeUnitId.value;
+  for (const cluster of starMap.value.clusters) {
+    const radius = 290;
+    if (
+      cluster.cx + radius < visLeft ||
+      cluster.cx - radius > visRight ||
+      cluster.cy + radius < visTop ||
+      cluster.cy - radius > visBottom
+    ) {
+      continue;
+    }
+    const isActive = cluster.unitId === activeId;
+    const baseAlpha = isActive ? 1.0 : 0.72;
+    ctx.save();
+    ctx.globalAlpha = baseAlpha;
+    const grad = ctx.createRadialGradient(cluster.cx, cluster.cy, 8, cluster.cx, cluster.cy, radius);
+    grad.addColorStop(0, cluster.nebulaColor);
+    grad.addColorStop(0.46, cluster.nebulaSecondary);
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cluster.cx, cluster.cy, radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (cluster.temp.level === 'frozen') {
+      const icy = ctx.createRadialGradient(cluster.cx, cluster.cy, 60, cluster.cx, cluster.cy, 250);
+      icy.addColorStop(0, 'rgba(96, 165, 250, 0.14)');
+      icy.addColorStop(1, 'rgba(96, 165, 250, 0)');
+      ctx.fillStyle = icy;
+      ctx.beginPath();
+      ctx.arc(cluster.cx, cluster.cy, 250, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (cluster.temp.level === 'burning') {
+      const warm = ctx.createRadialGradient(cluster.cx, cluster.cy, 60, cluster.cx, cluster.cy, 250);
+      warm.addColorStop(0, 'rgba(251, 146, 60, 0.14)');
+      warm.addColorStop(1, 'rgba(251, 146, 60, 0)');
+      ctx.fillStyle = warm;
+      ctx.beginPath();
+      ctx.arc(cluster.cx, cluster.cy, 250, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+function renderWorldStars(
+  ctx: CanvasRenderingContext2D,
+  visLeft: number,
+  visTop: number,
+  visRight: number,
+  visBottom: number,
+  nowSec: number,
+  reduced: boolean
+) {
+  for (let i = 0; i < worldStars.length; i += 1) {
+    const s = worldStars[i];
+    if (s.x < visLeft || s.x > visRight || s.y < visTop || s.y > visBottom) continue;
+    let alpha = s.opacity;
+    if (s.twinkle && !reduced) {
+      const wave = 0.5 + 0.5 * Math.sin(nowSec * 1.45 + s.delay * 1.7);
+      alpha = 0.22 + 0.72 * wave;
+    }
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = s.color;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function traceCurve(ctx: CanvasRenderingContext2D, c: ParsedCurve) {
+  ctx.beginPath();
+  ctx.moveTo(c.x1, c.y1);
+  if (c.kind === 'C') {
+    ctx.bezierCurveTo(c.cx1, c.cy1, c.cx2, c.cy2, c.x2, c.y2);
+  } else {
+    ctx.quadraticCurveTo(c.cx1, c.cy1, c.x2, c.y2);
+  }
+}
+
+function renderLinks(
+  ctx: CanvasRenderingContext2D,
+  visLeft: number,
+  visTop: number,
+  visRight: number,
+  visBottom: number
+) {
+  const list = parsedLinks.value;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  for (let i = 0; i < list.length; i += 1) {
+    const { link, curve } = list[i];
+    if (
+      curve.maxX < visLeft - 24 ||
+      curve.minX > visRight + 24 ||
+      curve.maxY < visTop - 24 ||
+      curve.minY > visBottom + 24
+    ) {
+      continue;
+    }
+
+    if (link.lit) {
+      // 柔和底光轨迹
+      ctx.setLineDash([]);
+      ctx.strokeStyle = parseRgbaReplaceAlpha(link.accentColor, link.interUnit ? 0.14 : 0.22);
+      ctx.lineWidth = link.interUnit ? 7 : 10;
+      traceCurve(ctx, curve);
+      ctx.stroke();
+
+      // 主亮轨
+      if (link.interUnit) {
+        ctx.setLineDash([10, 6]);
+        ctx.strokeStyle = link.accentColor;
+        ctx.lineWidth = 2.6;
+        ctx.globalAlpha = 0.82;
+      } else {
+        ctx.setLineDash([]);
+        const trail = ctx.createLinearGradient(curve.x1, curve.y1, curve.x2, curve.y2);
+        trail.addColorStop(0, 'rgba(125, 211, 252, 0.85)');
+        trail.addColorStop(0.5, 'rgba(245, 249, 255, 0.96)');
+        trail.addColorStop(1, 'rgba(196, 181, 253, 0.88)');
+        ctx.strokeStyle = trail;
+        ctx.lineWidth = 3.2;
+        ctx.globalAlpha = 1;
+      }
+      traceCurve(ctx, curve);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.setLineDash(link.interUnit ? [7, 10] : [5, 7]);
+      ctx.strokeStyle = link.interUnit ? 'rgba(164, 196, 245, 0.22)' : 'rgba(164, 196, 245, 0.30)';
+      ctx.lineWidth = link.interUnit ? 1.8 : 2.2;
+      traceCurve(ctx, curve);
+      ctx.stroke();
+    }
+  }
+  ctx.setLineDash([]);
+  ctx.restore();
+}
+
+function renderDomainBanners(
+  ctx: CanvasRenderingContext2D,
+  visLeft: number,
+  visTop: number,
+  visRight: number,
+  visBottom: number
+) {
+  const activeId = activeUnitId.value;
+  for (const cluster of starMap.value.clusters) {
+    const minNodeY = cluster.lessons.length
+      ? Math.min(...cluster.lessons.map((n) => n.y))
+      : cluster.cy - 60;
+    const bx = cluster.cx;
+    const by = Math.max(58, minNodeY - 82);
+    if (bx + 180 < visLeft || bx - 180 > visRight || by + 60 < visTop || by - 60 > visBottom) {
+      continue;
+    }
+
+    const isActive = cluster.unitId === activeId;
+    const hasTemp = cluster.temp.level !== 'unlearned';
+    const tempText = hasTemp ? `${cluster.temp.icon} ${cluster.temp.label}` : '';
+    const subText = `${cluster.subtitle} · ${cluster.litCount}/${cluster.totalCount} 课`;
+
+    ctx.save();
+    ctx.font = `700 15.5px ${SERIF_FONT}`;
+    const titleW = ctx.measureText(cluster.domainName).width;
+    ctx.font = `600 11px ${SANS_FONT}`;
+    const tempW = hasTemp ? ctx.measureText(tempText).width + 14 : 0;
+    const subW = ctx.measureText(subText).width;
+    const topRowW = 14 + titleW + (hasTemp ? 7 + tempW : 0);
+    const boxW = Math.max(topRowW, subW) + 28;
+    const boxH = 44;
+    const x0 = bx - boxW / 2;
+    const y0 = by - boxH / 2;
+
+    // 卡片底托
+    drawRoundRect(ctx, x0, y0, boxW, boxH, 16);
+    ctx.fillStyle = isActive ? 'rgba(14, 28, 58, 0.88)' : 'rgba(8, 16, 36, 0.78)';
+    ctx.fill();
+    ctx.lineWidth = isActive ? 1.4 : 1;
+    ctx.strokeStyle =
+      cluster.temp.level === 'frozen'
+        ? 'rgba(96, 165, 250, 0.62)'
+        : cluster.temp.level === 'burning'
+          ? 'rgba(251, 146, 60, 0.58)'
+          : isActive
+            ? 'rgba(160, 216, 255, 0.62)'
+            : 'rgba(186, 212, 255, 0.24)';
+    ctx.stroke();
+
+    // 标题行
+    let cursorX = bx - topRowW / 2;
+    const topY = y0 + 15.5;
+    ctx.fillStyle = cluster.accentColor;
+    ctx.beginPath();
+    ctx.arc(cursorX + 4, topY, 4, 0, Math.PI * 2);
+    ctx.fill();
+    cursorX += 14;
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = `700 15.5px ${SERIF_FONT}`;
+    ctx.fillStyle = 'rgba(244, 248, 255, 0.96)';
+    ctx.fillText(cluster.domainName, cursorX, topY);
+    cursorX += titleW;
+
+    if (hasTemp) {
+      cursorX += 7;
+      const chipH = 16;
+      drawRoundRect(ctx, cursorX, topY - chipH / 2, tempW, chipH, 8);
+      if (cluster.temp.level === 'burning') {
+        ctx.fillStyle = 'rgba(249, 115, 22, 0.26)';
+        ctx.fill();
+        ctx.fillStyle = '#fed7aa';
+      } else if (cluster.temp.level === 'warm') {
+        ctx.fillStyle = 'rgba(234, 179, 8, 0.22)';
+        ctx.fill();
+        ctx.fillStyle = '#fef08a';
+      } else if (cluster.temp.level === 'cool') {
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+        ctx.fill();
+        ctx.fillStyle = '#bae6fd';
+      } else {
+        ctx.fillStyle = 'rgba(96, 165, 250, 0.28)';
+        ctx.fill();
+        ctx.fillStyle = '#dbeafe';
+      }
+      ctx.font = `600 10.5px ${SANS_FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(tempText, cursorX + tempW / 2, topY + 0.5);
+    }
+
+    // 副标题行
+    ctx.textAlign = 'center';
+    ctx.font = `500 11px ${SANS_FONT}`;
+    ctx.fillStyle = 'rgba(196, 216, 246, 0.84)';
+    ctx.fillText(subText, bx, y0 + 33);
+    ctx.restore();
+  }
+}
+
+function renderNodes(
+  ctx: CanvasRenderingContext2D,
+  visLeft: number,
+  visTop: number,
+  visRight: number,
+  visBottom: number,
+  nowSec: number,
+  reduced: boolean
+) {
+  const selectedId = selectedLessonId.value;
+  const nextId = nextLessonId.value;
+  const showFullCaption = camScale >= 0.42;
+
+  for (const node of starMap.value.nodes) {
+    const pad = node.radius + 36;
+    if (
+      node.x + pad < visLeft ||
+      node.x - pad > visRight ||
+      node.y + pad < visTop ||
+      node.y - pad > visBottom
+    ) {
+      continue;
+    }
+
+    const r = node.radius;
+    const isSelected = node.lessonId === selectedId;
+    const isNext = node.lessonId === nextId && node.status !== 'done';
+    const isSupernova = node.starTier === 'supernova';
+    const isPurple = node.starTier === 'purple';
+    const isBurning = node.temp.level === 'burning';
+    const isFrozen = node.temp.level === 'frozen' || node.temp.needsThaw;
+
+    const pulse = reduced ? 0.5 : 0.5 + 0.5 * Math.sin(nowSec * 2.1 + node.lessonId * 0.9);
+
+    ctx.save();
+    ctx.translate(node.x, node.y);
+
+    // 1. 温度外环（炽热暖琥珀光环 / 冰封霜晶虚线环）
+    if (isBurning) {
+      const hr = r + 14 + pulse * 5;
+      const halo = ctx.createRadialGradient(0, 0, r * 0.5, 0, 0, hr);
+      halo.addColorStop(0, `rgba(251, 146, 60, ${(0.28 + pulse * 0.16).toFixed(3)})`);
+      halo.addColorStop(0.55, `rgba(249, 115, 22, ${(0.14 + pulse * 0.08).toFixed(3)})`);
+      halo.addColorStop(1, 'rgba(249, 115, 22, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(0, 0, hr, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (isFrozen) {
+      const hr = r + 14;
+      const icy = ctx.createRadialGradient(0, 0, r * 0.5, 0, 0, hr);
+      icy.addColorStop(0, 'rgba(96, 165, 250, 0.26)');
+      icy.addColorStop(0.6, 'rgba(147, 197, 253, 0.10)');
+      icy.addColorStop(1, 'rgba(147, 197, 253, 0)');
+      ctx.fillStyle = icy;
+      ctx.beginPath();
+      ctx.arc(0, 0, hr, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(147, 197, 253, 0.65)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 9, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // 2. 超新星光冕
+    if (isSupernova) {
+      const ar = r + 22 + pulse * 6;
+      const aura = ctx.createRadialGradient(0, 0, r * 0.3, 0, 0, ar);
+      aura.addColorStop(0, `rgba(255, 226, 168, ${(0.34 + pulse * 0.18).toFixed(3)})`);
+      aura.addColorStop(0.45, `rgba(255, 118, 178, ${(0.18 + pulse * 0.10).toFixed(3)})`);
+      aura.addColorStop(1, 'rgba(255, 118, 178, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(0, 0, ar, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 3. 推荐下一课信标环
+    if (isNext) {
+      ctx.strokeStyle = `rgba(125, 211, 252, ${(0.52 + pulse * 0.42).toFixed(3)})`;
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 5 + pulse * 3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // 4. 选中态准星环
+    if (isSelected) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 7, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 5. 圆形进度光环
+    const ringR = r * 0.85;
+    ctx.strokeStyle = 'rgba(200, 222, 255, 0.18)';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+    ctx.stroke();
+
+    if (node.progressRatio > 0) {
+      const endAngle = -Math.PI / 2 + Math.PI * 2 * Math.min(1, Math.max(0, node.progressRatio));
+      ctx.strokeStyle = planetRingColor(node);
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR, -Math.PI / 2, endAngle);
+      ctx.stroke();
+    }
+
+    // 6. 紫星/超新星斜向土星环（后半）
+    if (isSupernova || isPurple) {
+      ctx.save();
+      ctx.rotate(-0.31);
+      ctx.strokeStyle = isSupernova ? 'rgba(255, 232, 198, 0.54)' : 'rgba(216, 180, 254, 0.48)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 1.12, r * 0.34, 0, Math.PI, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 7. 立体高光星球核心
+    const coreR = r * 0.64;
+    const sphere = ctx.createRadialGradient(-coreR * 0.36, -coreR * 0.4, coreR * 0.08, 0, 0, coreR);
+    if (node.starTier === 'dust') {
+      sphere.addColorStop(0, '#9fb1cf');
+      sphere.addColorStop(0.56, '#52627f');
+      sphere.addColorStop(1, '#243047');
+    } else if (node.starTier === 'glimmer') {
+      sphere.addColorStop(0, '#e0f7ff');
+      sphere.addColorStop(0.38, '#7dd3fc');
+      sphere.addColorStop(0.80, '#2563eb');
+      sphere.addColorStop(1, '#102a63');
+    } else if (node.starTier === 'blue') {
+      sphere.addColorStop(0, '#e6f4ff');
+      sphere.addColorStop(0.34, '#60a5fa');
+      sphere.addColorStop(0.74, '#2563eb');
+      sphere.addColorStop(1, '#11245b');
+    } else if (node.starTier === 'purple') {
+      sphere.addColorStop(0, '#fff5ff');
+      sphere.addColorStop(0.24, '#e9d5ff');
+      sphere.addColorStop(0.62, '#a855f7');
+      sphere.addColorStop(1, '#4c1d95');
+    } else {
+      sphere.addColorStop(0, '#ffffff');
+      sphere.addColorStop(0.28, '#fff0c2');
+      sphere.addColorStop(0.64, '#ff85b3');
+      sphere.addColorStop(1, '#c02660');
+    }
+    ctx.fillStyle = sphere;
+    ctx.beginPath();
+    ctx.arc(0, 0, coreR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 冰封表面微霜反光
+    if (isFrozen) {
+      ctx.strokeStyle = 'rgba(219, 234, 254, 0.58)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, coreR - 0.8, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 高光弧斑
+    ctx.save();
+    ctx.translate(-coreR * 0.34, -coreR * 0.36);
+    ctx.rotate(-0.48);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, coreR * 0.34, coreR * 0.20, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 未点亮星体陨石坑
+    if (node.status === 'unstarted') {
+      ctx.fillStyle = 'rgba(16, 24, 42, 0.36)';
+      ctx.beginPath();
+      ctx.arc(coreR * 0.32, coreR * 0.28, coreR * 0.16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(coreR * 0.44, -coreR * 0.08, coreR * 0.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 土星环（前半遮挡星球）
+    if (isSupernova || isPurple) {
+      ctx.save();
+      ctx.rotate(-0.31);
+      ctx.strokeStyle = isSupernova ? 'rgba(255, 242, 214, 0.72)' : 'rgba(233, 213, 255, 0.62)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 1.12, r * 0.34, 0, 0, Math.PI);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 8. 超新星十字锐利星芒
+    if (isSupernova) {
+      const flareSpan = r + 18;
+      const fh = ctx.createLinearGradient(-flareSpan, 0, flareSpan, 0);
+      fh.addColorStop(0, 'rgba(255, 244, 206, 0)');
+      fh.addColorStop(0.5, 'rgba(255, 248, 224, 0.94)');
+      fh.addColorStop(1, 'rgba(255, 244, 206, 0)');
+      ctx.fillStyle = fh;
+      ctx.fillRect(-flareSpan, -1.1, flareSpan * 2, 2.2);
+
+      const fv = ctx.createLinearGradient(0, -flareSpan, 0, flareSpan);
+      fv.addColorStop(0, 'rgba(255, 224, 238, 0)');
+      fv.addColorStop(0.5, 'rgba(255, 236, 244, 0.94)');
+      fv.addColorStop(1, 'rgba(255, 224, 238, 0)');
+      ctx.fillStyle = fv;
+      ctx.fillRect(-1.1, -flareSpan, 2.2, flareSpan * 2);
+    }
+
+    // 9. 右上角错词微标
+    if (node.mistakeCount > 0) {
+      const bx = r * 0.72;
+      const by = -r * 0.72;
+      const label = node.mistakeCount > 9 ? '9+' : String(node.mistakeCount);
+      ctx.fillStyle = '#ef4444';
+      ctx.strokeStyle = '#081124';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(bx, by, 9.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = `700 9.5px ${SANS_FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, bx, by + 0.5);
+    }
+
+    // 10. 正下方高对比度圆角胶囊标签（L01 · 进度/温度）
+    const code = formatLessonCode(node.lessonId);
+    const sub = showFullCaption ? formatPlanetSubLabel(node) : '';
+    ctx.font = `800 12px ${SERIF_FONT}`;
+    const codeW = ctx.measureText(code).width;
+    ctx.font = `700 11px ${SANS_FONT}`;
+    const subW = sub ? ctx.measureText(sub).width : 0;
+    const pillW = codeW + (sub ? 6 + subW : 0) + 18;
+    const pillH = 22;
+    const py = r + 7;
+
+    drawRoundRect(ctx, -pillW / 2, py, pillW, pillH, 11);
+    if (isBurning) {
+      ctx.fillStyle = 'rgba(42, 18, 6, 0.92)';
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.68)';
+    } else if (isFrozen) {
+      ctx.fillStyle = 'rgba(10, 28, 56, 0.94)';
+      ctx.strokeStyle = 'rgba(96, 165, 250, 0.74)';
+    } else {
+      ctx.fillStyle = 'rgba(8, 15, 34, 0.90)';
+      ctx.strokeStyle = isSelected ? 'rgba(255, 255, 255, 0.85)' : 'rgba(190, 214, 255, 0.34)';
+    }
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.textBaseline = 'middle';
+    const textCenterY = py + pillH / 2 + 0.5;
+    if (sub) {
+      const startX = -((codeW + 6 + subW) / 2);
+      ctx.textAlign = 'left';
+      ctx.font = `800 12px ${SERIF_FONT}`;
+      ctx.fillStyle = '#f4f8ff';
+      ctx.fillText(code, startX, textCenterY);
+
+      ctx.font = `700 11px ${SANS_FONT}`;
+      ctx.fillStyle = isBurning ? '#fed7aa' : isFrozen ? '#bae6fd' : 'rgba(212, 228, 255, 0.92)';
+      ctx.fillText(sub, startX + codeW + 6, textCenterY);
+    } else {
+      ctx.textAlign = 'center';
+      ctx.font = `800 12px ${SERIF_FONT}`;
+      ctx.fillStyle = '#f4f8ff';
+      ctx.fillText(code, 0, textCenterY);
+    }
+
+    ctx.restore();
+  }
+}
+
+function renderFrame(ts: number) {
+  const canvas = getCanvasEl();
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const w = vpWidth;
+  const h = vpHeight;
+  const reduced = prefersReducedMotion();
+  const nowSec = ts / 1000;
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  renderBackground(ctx, w, h);
+
+  // 世界空间裁剪框（带缓冲）
+  const cullPad = 240 / Math.max(0.2, camScale);
+  const visLeft = -camTx / camScale - cullPad;
+  const visTop = -camTy / camScale - cullPad;
+  const visRight = (w - camTx) / camScale + cullPad;
+  const visBottom = (h - camTy) / camScale + cullPad;
+
+  ctx.save();
+  ctx.translate(camTx, camTy);
+  ctx.scale(camScale, camScale);
+
+  renderNebulae(ctx, visLeft, visTop, visRight, visBottom);
+  renderWorldStars(ctx, visLeft, visTop, visRight, visBottom, nowSec, reduced);
+  renderLinks(ctx, visLeft, visTop, visRight, visBottom);
+  renderDomainBanners(ctx, visLeft, visTop, visRight, visBottom);
+  renderNodes(ctx, visLeft, visTop, visRight, visBottom, nowSec, reduced);
+
+  ctx.restore();
+  renderVignette(ctx, w, h);
+  dirty = false;
+}
+
+function stepCamera(ts: number): boolean {
+  const dt = lastFrameTs > 0 ? Math.min(48, Math.max(4, ts - lastFrameTs)) : 16.67;
+  lastFrameTs = ts;
+  let moving = false;
+
+  if (flyAnim) {
+    const rawT = (ts - flyAnim.startTs) / flyAnim.duration;
+    const t = Math.min(1, Math.max(0, rawT));
+    const eased = 1 - Math.pow(1 - t, 3);
+    const nextScale = flyAnim.fromScale + (flyAnim.toScale - flyAnim.fromScale) * eased;
+    const nextTx = flyAnim.fromTx + (flyAnim.toTx - flyAnim.fromTx) * eased;
+    const nextTy = flyAnim.fromTy + (flyAnim.toTy - flyAnim.fromTy) * eased;
+    applyClampedCamera(nextTx, nextTy, nextScale);
+    if (t >= 1) {
+      flyAnim = null;
+    } else {
+      moving = true;
+    }
+  } else if (touchMode === 'none' && !mouseDragging && (Math.abs(velX) > INERTIA_STOP || Math.abs(velY) > INERTIA_STOP)) {
+    const prevTx = camTx;
+    const prevTy = camTy;
+    applyClampedCamera(camTx + velX * dt, camTy + velY * dt, camScale);
+    // 撞到边界立即消除该方向惯性，手感干脆不粘连
+    if (Math.abs(camTx - prevTx) < 0.05) velX = 0;
+    if (Math.abs(camTy - prevTy) < 0.05) velY = 0;
+    const decay = Math.pow(INERTIA_FRICTION, dt / 16.67);
+    velX *= decay;
+    velY *= decay;
+    if (Math.abs(velX) <= INERTIA_STOP && Math.abs(velY) <= INERTIA_STOP) {
+      velX = 0;
+      velY = 0;
+    } else {
+      moving = true;
+    }
+  }
+
+  return moving;
+}
+
+function tick(ts: number) {
+  rafId = null;
+  if (viewMode.value !== 'map' || !pageVisible) return;
+
+  const moving = stepCamera(ts);
+  const ambientActive = !prefersReducedMotion();
+
+  if (dirty || moving || ambientActive) {
+    renderFrame(ts);
+  }
+
+  if (moving || ambientActive) {
+    rafId = requestAnimationFrame(tick);
+  }
+}
+
+function ensureLoop() {
+  if (viewMode.value !== 'map' || !pageVisible) return;
+  if (rafId === null && typeof requestAnimationFrame === 'function') {
+    lastFrameTs = 0;
+    rafId = requestAnimationFrame(tick);
+  }
+}
+
+function requestRender() {
+  dirty = true;
+  if (viewMode.value !== 'map' || !pageVisible) return;
+  if (rafId === null) {
+    if (typeof requestAnimationFrame === 'function') {
+      ensureLoop();
+    } else {
+      renderFrame(Date.now());
+    }
+  }
+}
+
+function stopLoop() {
+  if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+  flyAnim = null;
+}
+
+/* ── 触摸手势：单指惯性平移 + 双指锚点缩放 + 精准命中 ──────── */
 function getTouchDist(t1: { clientX: number; clientY: number }, t2: { clientX: number; clientY: number }): number {
   return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
 }
 
+function handleTapAt(screenX: number, screenY: number) {
+  const hit = hitTestStarNode(
+    starMap.value.nodes,
+    screenX,
+    screenY,
+    camTx,
+    camTy,
+    camScale,
+    14
+  );
+  if (hit) {
+    openLessonDrawer(hit);
+  } else if (selectedLessonId.value !== null) {
+    selectedLessonId.value = null;
+  }
+  requestRender();
+}
+
 function onTouchStart(event: TouchEvent) {
-  clearAnimateTimer();
-  isAnimating.value = false;
   const touches = event.touches;
   if (!touches || touches.length === 0) return;
+
+  flyAnim = null;
+  velX = 0;
+  velY = 0;
 
   if (touches.length === 1) {
     touchMode = 'pan';
@@ -995,8 +1552,11 @@ function onTouchStart(event: TouchEvent) {
     gestureWasPinch = false;
     panStartX = touches[0].clientX;
     panStartY = touches[0].clientY;
-    panOriginTx = tx.value;
-    panOriginTy = ty.value;
+    panLastX = touches[0].clientX;
+    panLastY = touches[0].clientY;
+    panLastTs = performance.now();
+    panOriginTx = camTx;
+    panOriginTy = camTy;
   } else if (touches.length >= 2) {
     touchMode = 'pinch';
     isDragging.value = true;
@@ -1006,9 +1566,9 @@ function onTouchStart(event: TouchEvent) {
     const midX = (touches[0].clientX + touches[1].clientX) / 2 - rect.left;
     const midY = (touches[0].clientY + touches[1].clientY) / 2 - rect.top;
     pinchStartDist = Math.max(12, getTouchDist(touches[0], touches[1]));
-    pinchStartScale = scale.value;
-    pinchWorldX = (midX - tx.value) / scale.value;
-    pinchWorldY = (midY - ty.value) / scale.value;
+    pinchStartScale = camScale;
+    pinchWorldX = (midX - camTx) / camScale;
+    pinchWorldY = (midY - camTy) / camScale;
   }
 }
 
@@ -1022,21 +1582,33 @@ function onTouchMove(event: TouchEvent) {
     const midY = (touches[0].clientY + touches[1].clientY) / 2 - rect.top;
     const curDist = Math.max(12, getTouchDist(touches[0], touches[1]));
     const nextScale = clampScale(pinchStartScale * (curDist / pinchStartDist));
-    const rawTx = midX - pinchWorldX * nextScale;
-    const rawTy = midY - pinchWorldY * nextScale;
-    const clamped = clampPosition(rawTx, rawTy, nextScale);
-    isOverviewMode.value = nextScale < 0.44;
-    scheduleTransform(clamped.x, clamped.y, nextScale);
+    applyClampedCamera(midX - pinchWorldX * nextScale, midY - pinchWorldY * nextScale, nextScale);
+    requestRender();
     return;
   }
 
   if (touchMode === 'pan' && touches.length === 1) {
-    const dx = touches[0].clientX - panStartX;
-    const dy = touches[0].clientY - panStartY;
+    const x = touches[0].clientX;
+    const y = touches[0].clientY;
+    const dx = x - panStartX;
+    const dy = y - panStartY;
     gestureMoved = Math.max(gestureMoved, Math.hypot(dx, dy));
+
+    const now = performance.now();
+    const dt = now - panLastTs;
+    if (dt > 0) {
+      const instVx = (x - panLastX) / dt;
+      const instVy = (y - panLastY) / dt;
+      velX = velX * 0.35 + instVx * 0.65;
+      velY = velY * 0.35 + instVy * 0.65;
+    }
+    panLastX = x;
+    panLastY = y;
+    panLastTs = now;
+
     if (gestureMoved < 2) return;
-    const clamped = clampPosition(panOriginTx + dx, panOriginTy + dy, scale.value);
-    scheduleTransform(clamped.x, clamped.y, scale.value);
+    applyClampedCamera(panOriginTx + dx, panOriginTy + dy, camScale);
+    requestRender();
   }
 }
 
@@ -1046,60 +1618,109 @@ function onTouchEnd(event: TouchEvent) {
     touchMode = 'pan';
     panStartX = touches[0].clientX;
     panStartY = touches[0].clientY;
-    panOriginTx = pendingTx ?? tx.value;
-    panOriginTy = pendingTy ?? ty.value;
+    panLastX = touches[0].clientX;
+    panLastY = touches[0].clientY;
+    panLastTs = performance.now();
+    panOriginTx = camTx;
+    panOriginTy = camTy;
+    velX = 0;
+    velY = 0;
     return;
   }
+
   if (!touches || touches.length === 0) {
-    if (gestureMoved >= TAP_SLOP_PX || gestureWasPinch) {
-      lastGestureEndAt = Date.now();
-    }
+    const wasTap = !gestureWasPinch && gestureMoved < TAP_SLOP_PX && touchMode === 'pan';
+    const ended = event.changedTouches?.[0];
     touchMode = 'none';
     isDragging.value = false;
+
+    if (wasTap && ended) {
+      lastTouchTapAt = Date.now();
+      velX = 0;
+      velY = 0;
+      const rect = getViewportRect();
+      handleTapAt(ended.clientX - rect.left, ended.clientY - rect.top);
+      return;
+    }
+
+    // 停顿超过 90ms 后松手不再给惯性
+    if (performance.now() - panLastTs > 90 || gestureWasPinch) {
+      velX = 0;
+      velY = 0;
+    } else {
+      const speed = Math.hypot(velX, velY);
+      const maxSpeed = 2.4;
+      if (speed > maxSpeed) {
+        velX = (velX / speed) * maxSpeed;
+        velY = (velY / speed) * maxSpeed;
+      }
+      ensureLoop();
+    }
   }
 }
 
 function onTouchCancel() {
   touchMode = 'none';
   isDragging.value = false;
-  lastGestureEndAt = Date.now();
+  velX = 0;
+  velY = 0;
 }
 
-/* ── 桌面端鼠标拖拽 + 滚轮缩放 ──────────────────────── */
+/* ── 桌面端鼠标拖拽 + 滚轮缩放 + 点击命中 ──────────────── */
 function onWindowMouseMove(event: MouseEvent) {
   if (!mouseDragging) return;
-  const dx = event.clientX - mouseStartX;
-  const dy = event.clientY - mouseStartY;
+  const x = event.clientX;
+  const y = event.clientY;
+  const dx = x - mouseStartX;
+  const dy = y - mouseStartY;
   gestureMoved = Math.max(gestureMoved, Math.hypot(dx, dy));
-  const clamped = clampPosition(mouseOriginTx + dx, mouseOriginTy + dy, scale.value);
-  scheduleTransform(clamped.x, clamped.y, scale.value);
+
+  const now = performance.now();
+  const dt = now - mouseLastTs;
+  if (dt > 0) {
+    velX = velX * 0.35 + ((x - mouseLastX) / dt) * 0.65;
+    velY = velY * 0.35 + ((y - mouseLastY) / dt) * 0.65;
+  }
+  mouseLastX = x;
+  mouseLastY = y;
+  mouseLastTs = now;
+
+  applyClampedCamera(mouseOriginTx + dx, mouseOriginTy + dy, camScale);
+  requestRender();
 }
 
 function onWindowMouseUp() {
   if (!mouseDragging) return;
   mouseDragging = false;
   isDragging.value = false;
-  if (gestureMoved >= TAP_SLOP_PX) {
-    lastGestureEndAt = Date.now();
-  }
   if (typeof window !== 'undefined') {
     window.removeEventListener('mousemove', onWindowMouseMove);
     window.removeEventListener('mouseup', onWindowMouseUp);
+  }
+  if (performance.now() - mouseLastTs > 90 || gestureMoved < TAP_SLOP_PX) {
+    velX = 0;
+    velY = 0;
+  } else {
+    ensureLoop();
   }
 }
 
 function onMouseDown(event: MouseEvent) {
   if (event.button !== 0) return;
-  clearAnimateTimer();
-  isAnimating.value = false;
+  flyAnim = null;
+  velX = 0;
+  velY = 0;
   mouseDragging = true;
   isDragging.value = true;
   gestureMoved = 0;
   gestureWasPinch = false;
   mouseStartX = event.clientX;
   mouseStartY = event.clientY;
-  mouseOriginTx = tx.value;
-  mouseOriginTy = ty.value;
+  mouseLastX = event.clientX;
+  mouseLastY = event.clientY;
+  mouseLastTs = performance.now();
+  mouseOriginTx = camTx;
+  mouseOriginTy = camTy;
   if (typeof window !== 'undefined') {
     window.addEventListener('mousemove', onWindowMouseMove);
     window.addEventListener('mouseup', onWindowMouseUp);
@@ -1107,61 +1728,40 @@ function onMouseDown(event: MouseEvent) {
 }
 
 function onWheel(event: WheelEvent) {
+  flyAnim = null;
+  velX = 0;
+  velY = 0;
   const rect = getViewportRect();
   const px = event.clientX - rect.left;
   const py = event.clientY - rect.top;
   const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
-  const nextScale = clampScale(scale.value * factor);
-  if (Math.abs(nextScale - scale.value) < 0.001) return;
-  const worldX = (px - tx.value) / scale.value;
-  const worldY = (py - ty.value) / scale.value;
-  const rawTx = px - worldX * nextScale;
-  const rawTy = py - worldY * nextScale;
-  isOverviewMode.value = nextScale < 0.44;
-  applyCamera(rawTx, rawTy, nextScale, false);
+  const nextScale = clampScale(camScale * factor);
+  if (Math.abs(nextScale - camScale) < 0.001) return;
+  const worldX = (px - camTx) / camScale;
+  const worldY = (py - camTy) / camScale;
+  applyClampedCamera(px - worldX * nextScale, py - worldY * nextScale, nextScale);
+  requestRender();
 }
 
-/* ── 点击与拖动甄别 ──────────────────────────────────── */
-function wasRealTap(): boolean {
-  if (gestureWasPinch) return false;
-  if (gestureMoved >= TAP_SLOP_PX) return false;
-  if (Date.now() - lastGestureEndAt < 140) return false;
-  return true;
+function onViewportClick(event: MouseEvent) {
+  if (Date.now() - lastTouchTapAt < 380) return;
+  if (gestureWasPinch || gestureMoved >= TAP_SLOP_PX) return;
+  const rect = getViewportRect();
+  handleTapAt(event.clientX - rect.left, event.clientY - rect.top);
 }
 
-function onNodeTap(node: StarNode) {
-  if (!wasRealTap()) return;
-  openLessonDrawer(node);
-}
-
+/* ── 抽屉与文案辅助 ──────────────────────────────────── */
 function openLessonDrawer(node: StarNode) {
   selectedLessonId.value = node.lessonId;
   activeUnitId.value = node.unitId;
-}
-
-function onViewportClick() {
-  if (!wasRealTap()) return;
-  if (selectedLessonId.value !== null) {
-    selectedLessonId.value = null;
-  }
 }
 
 function closeDrawer() {
   selectedLessonId.value = null;
 }
 
-/* ── 视觉与文案辅助 ──────────────────────────────────── */
 function formatLessonCode(lessonId: number): string {
   return `L${String(lessonId).padStart(2, '0')}`;
-}
-
-function planetDiameter(node: StarNode): number {
-  return node.radius * 2;
-}
-
-function planetRingOffset(node: StarNode): number {
-  const clamped = Math.max(0, Math.min(1, node.progressRatio));
-  return Number((RING_CIRCUMFERENCE * (1 - clamped)).toFixed(2));
 }
 
 function planetRingColor(node: StarNode): string {
@@ -1203,37 +1803,6 @@ function clusterPillDotColor(cluster: UnitCluster): string {
   return 'rgba(148, 168, 198, 0.48)';
 }
 
-function domainNebulaStyle(cluster: UnitCluster): Record<string, string> {
-  return {
-    left: `${cluster.cx}px`,
-    top: `${cluster.cy}px`,
-    background: `radial-gradient(circle at 46% 46%, ${cluster.nebulaColor} 0%, ${cluster.nebulaSecondary} 42%, transparent 72%)`
-  };
-}
-
-function domainLabelStyle(cluster: UnitCluster): Record<string, string> {
-  const minNodeY = cluster.lessons.length
-    ? Math.min(...cluster.lessons.map((n) => n.y))
-    : cluster.cy - 60;
-  return {
-    left: `${cluster.cx}px`,
-    top: `${Math.max(58, minNodeY - 82)}px`
-  };
-}
-
-function planetNodeStyle(node: StarNode): Record<string, string> {
-  const d = planetDiameter(node);
-  return {
-    left: `${node.x}px`,
-    top: `${node.y}px`,
-    width: `${d}px`,
-    height: `${d}px`,
-    '--star-color': node.color,
-    '--star-glow': node.glowColor,
-    '--accent-color': node.accentColor
-  };
-}
-
 function statusLabel(node: StarNode): string {
   if (node.starTier === 'supernova') return '超新星 · 顶阶';
   if (node.starTier === 'purple') return '幻紫 · 进阶';
@@ -1264,12 +1833,7 @@ function drawerTempMessage(node: StarNode): string {
   return '尚未开启星轨 · 点亮第一颗星吧';
 }
 
-function nodeAriaLabel(node: StarNode): string {
-  const rankPart = node.rank ? `，称号${node.rank.title}` : '';
-  return `${node.name}，${statusLabel(node)}，${node.temp.shortText}，掌握 ${node.learned}/${node.total} 词${rankPart}`;
-}
-
-/* ── 导航 ────────────────────────────────────────────── */
+/* ── 导航与生命周期 ──────────────────────────────────── */
 function startLessonStudy(node: StarNode) {
   uni.navigateTo({ url: `/pages/study/study?mode=new&scope=${encodeURIComponent(node.key)}` });
 }
@@ -1282,30 +1846,59 @@ function goBack() {
   uni.navigateBack({ delta: 1, fail: () => uni.reLaunch({ url: '/pages/index/index' }) });
 }
 
+function onVisibilityChange() {
+  pageVisible = typeof document === 'undefined' || document.visibilityState === 'visible';
+  if (pageVisible && viewMode.value === 'map') {
+    requestRender();
+    ensureLoop();
+  } else {
+    stopLoop();
+  }
+}
+
 function cleanupListeners() {
-  clearAnimateTimer();
-  cancelScheduledFrame();
+  stopLoop();
   if (typeof window !== 'undefined') {
     window.removeEventListener('mousemove', onWindowMouseMove);
     window.removeEventListener('mouseup', onWindowMouseUp);
     window.removeEventListener('resize', onResize);
   }
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+  }
 }
 
 onShow(() => {
+  pageVisible = true;
   store.reload();
   syncAiContext();
+  nextTick(() => {
+    if (viewMode.value === 'map') {
+      resizeCanvas();
+      requestRender();
+      ensureLoop();
+    }
+  });
+});
+
+onHide(() => {
+  pageVisible = false;
+  stopLoop();
 });
 
 onMounted(() => {
   syncAiContext();
   nextTick(() => {
-    syncViewportSize(() => {
-      initializeCamera();
-    });
+    resizeCanvas();
+    initializeCamera();
+    requestRender();
+    ensureLoop();
   });
   if (typeof window !== 'undefined') {
     window.addEventListener('resize', onResize);
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
   }
 });
 
@@ -1321,28 +1914,82 @@ onUnload(() => {
 
 <style scoped>
 .starmap-page {
+  position: relative;
   height: 100vh;
   height: 100dvh;
   min-height: 100vh;
-  padding-bottom: calc(16rpx + max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+  padding: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   overflow: clip;
+  background: #040816;
 }
 
-.starmap-shell {
+/* ═══ 视图一：全视口固定 Canvas 星图 ═══ */
+.starmap-viewport {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #040816;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+.starmap-viewport.is-dragging {
+  cursor: grabbing;
+}
+.starmap-canvas-el {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* ═══ 顶部柔和深色渐变底托（零 filter: blur() 动效） ═══ */
+.starmap-header-bar {
+  position: relative;
+  z-index: 20;
+  flex: 0 0 auto;
+  width: 100%;
+  padding: calc(18rpx + max(var(--inset-top, 0px), env(safe-area-inset-top, 0px))) 24rpx 18rpx;
+  background: linear-gradient(
+    180deg,
+    rgba(5, 10, 24, 0.94) 0%,
+    rgba(6, 12, 30, 0.88) 72%,
+    rgba(6, 12, 30, 0.72) 100%
+  );
+  border-bottom: 1rpx solid rgba(154, 186, 238, 0.14);
+}
+.starmap-header-bar.is-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  padding-bottom: 34rpx;
+  background: linear-gradient(
+    180deg,
+    rgba(4, 9, 22, 0.94) 0%,
+    rgba(5, 11, 28, 0.84) 64%,
+    rgba(5, 11, 28, 0.42) 84%,
+    rgba(5, 11, 28, 0) 100%
+  );
+  border-bottom: 0;
+}
+.starmap-header-inner {
   width: 100%;
   max-width: 1220px;
   margin: 0 auto;
-  flex: 1;
-  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 12rpx;
 }
 
-/* ── 顶栏 ── */
 .starmap-topbar {
   flex: 0 0 auto;
   margin-bottom: 0;
@@ -1351,6 +1998,10 @@ onUnload(() => {
 }
 .starmap-back-btn {
   flex: 0 0 auto;
+  background: rgba(16, 28, 56, 0.72);
+  border-color: rgba(176, 206, 255, 0.24);
+  color: #f0f6ff;
+  box-shadow: none;
 }
 .starmap-heading {
   flex: 1;
@@ -1363,13 +2014,14 @@ onUnload(() => {
 }
 .starmap-title {
   line-height: 1.15;
+  color: #f4f8ff;
 }
 .starmap-percent-chip {
   height: 36rpx;
   padding: 0 12rpx;
   border-radius: 999rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface);
+  border: 1rpx solid rgba(176, 206, 255, 0.28);
+  background: rgba(20, 34, 66, 0.72);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1377,7 +2029,7 @@ onUnload(() => {
 .starmap-percent-num {
   font-size: 20rpx;
   font-weight: 760;
-  color: var(--accent-ink);
+  color: #c7d2fe;
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
@@ -1388,15 +2040,15 @@ onUnload(() => {
   gap: 4rpx 6rpx;
   margin-top: 4rpx;
   font-size: 21rpx;
-  color: var(--text-secondary);
+  color: rgba(200, 218, 248, 0.84);
 }
 .summary-dot { opacity: 0.52; }
 .summary-supernova {
-  color: #e2863b;
+  color: #ffb8cc;
   font-weight: 700;
 }
 .summary-frozen {
-  color: #3b82f6;
+  color: #93c5fd;
   font-weight: 700;
 }
 
@@ -1408,13 +2060,11 @@ onUnload(() => {
   height: 62rpx;
   padding: 4rpx;
   border-radius: 999rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface);
+  border: 1rpx solid rgba(176, 206, 255, 0.26);
+  background: rgba(16, 28, 56, 0.76);
   display: grid;
   grid-template-columns: 1fr 1fr;
   align-items: center;
-  -webkit-backdrop-filter: blur(var(--glass-blur));
-  backdrop-filter: blur(var(--glass-blur));
 }
 .mode-switch-thumb {
   position: absolute;
@@ -1440,14 +2090,14 @@ onUnload(() => {
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--text-secondary);
+  color: rgba(208, 224, 252, 0.82);
   font-size: 23rpx;
   font-weight: 720;
   line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: color 180ms ease;
+  transition: opacity 180ms ease;
   -webkit-tap-highlight-color: transparent;
 }
 .mode-switch-btn::after { border: 0; }
@@ -1465,7 +2115,7 @@ onUnload(() => {
   display: inline-flex;
   align-items: center;
   gap: 10rpx;
-  padding: 2rpx 2rpx 6rpx;
+  padding: 2rpx 2rpx 4rpx;
 }
 .starmap-unit-pill {
   flex: 0 0 auto;
@@ -1473,13 +2123,13 @@ onUnload(() => {
   margin: 0;
   padding: 0 16rpx;
   border-radius: 999rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface);
-  color: var(--text);
+  border: 1rpx solid rgba(176, 206, 255, 0.24);
+  background: rgba(14, 26, 52, 0.78);
+  color: #edf4ff;
   display: inline-flex;
   align-items: center;
   gap: 7rpx;
-  transition: transform 140ms ease, background 180ms ease, border-color 180ms ease;
+  transition: transform 140ms ease, opacity 180ms ease;
   -webkit-tap-highlight-color: transparent;
 }
 .starmap-unit-pill::after { border: 0; }
@@ -1491,19 +2141,19 @@ onUnload(() => {
   box-shadow: 0 8rpx 20rpx -8rpx var(--glow);
 }
 .starmap-unit-pill.has-frozen:not(.is-active) {
-  border-color: rgba(96, 165, 250, 0.56);
+  border-color: rgba(96, 165, 250, 0.62);
 }
 .starmap-unit-pill.is-burning:not(.is-active) {
-  border-color: rgba(251, 146, 60, 0.54);
+  border-color: rgba(251, 146, 60, 0.58);
 }
 .starmap-unit-pill.has-supernova:not(.is-active):not(.has-frozen) {
-  border-color: rgba(255, 166, 198, 0.56);
+  border-color: rgba(255, 166, 198, 0.58);
 }
 .unit-pill-dot {
   width: 10rpx;
   height: 10rpx;
   border-radius: 50%;
-  background: rgba(130, 148, 178, 0.45);
+  background: rgba(148, 168, 198, 0.48);
 }
 .starmap-unit-pill.is-active .unit-pill-dot {
   background: rgba(255, 255, 255, 0.94);
@@ -1515,574 +2165,21 @@ onUnload(() => {
 }
 .unit-pill-name {
   font-size: 20rpx;
-  opacity: 0.78;
+  opacity: 0.80;
   line-height: 1;
 }
 .unit-pill-count {
   font-size: 18rpx;
-  opacity: 0.72;
+  opacity: 0.74;
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
 
-/* ════════════════════ 视图一：沉浸式深空星图 ════════════════════ */
-.starmap-viewport {
-  position: relative;
-  flex: 1;
-  min-height: 360px;
-  border-radius: 32rpx;
-  border: 1rpx solid rgba(154, 186, 238, 0.24);
-  overflow: hidden;
-  background:
-    radial-gradient(ellipse 76% 58% at 18% 16%, rgba(62, 114, 232, 0.24), transparent 68%),
-    radial-gradient(ellipse 64% 52% at 86% 24%, rgba(162, 86, 224, 0.20), transparent 70%),
-    radial-gradient(ellipse 72% 54% at 48% 92%, rgba(44, 184, 212, 0.16), transparent 72%),
-    linear-gradient(162deg, #050a18 0%, #0b142c 48%, #050915 100%);
-  box-shadow:
-    0 24rpx 54rpx -20rpx rgba(2, 6, 18, 0.68),
-    inset 0 1rpx 0 rgba(210, 228, 255, 0.18);
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  cursor: grab;
-  contain: layout paint;
-}
-.starmap-viewport.is-dragging {
-  cursor: grabbing;
-}
-
-/* 纯静态多段径向星云背景（零 blur） */
-.starmap-bg-nebula {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(circle at 22% 76%, rgba(255, 134, 182, 0.08), transparent 42%),
-    radial-gradient(circle at 76% 64%, rgba(92, 178, 255, 0.10), transparent 44%),
-    radial-gradient(circle at 52% 20%, rgba(255, 208, 132, 0.07), transparent 36%),
-    radial-gradient(circle at 38% 44%, rgba(92, 232, 210, 0.06), transparent 38%);
-}
-.starmap-bg-vignette {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: radial-gradient(circle at 50% 50%, transparent 56%, rgba(2, 5, 14, 0.56) 100%);
-}
-
-/* 唯一合成变换画布 */
-.starmap-canvas {
-  position: absolute;
-  left: 0;
-  top: 0;
-  transform-origin: 0 0;
-  will-change: transform;
-}
-.starmap-canvas.is-animating {
-  transition: transform 320ms cubic-bezier(0.22, 1, 0.32, 1);
-}
-
-/* 三层繁星 SVG */
-.starfield-svg {
-  position: absolute;
-  left: 0;
-  top: 0;
-  pointer-events: none;
-  z-index: 0;
-}
-.sf-twinkle {
-  animation: sf-opacity-twinkle 4.2s ease-in-out infinite;
-}
-@keyframes sf-opacity-twinkle {
-  0%, 100% { opacity: 0.24; }
-  50% { opacity: 0.96; }
-}
-
-/* 星域星云光晕团（纯静态 radial-gradient，零模糊动画） */
-.domain-nebula {
-  position: absolute;
-  width: 540px;
-  height: 410px;
-  border-radius: 50%;
-  transform: translate3d(-50%, -50%, 0);
-  pointer-events: none;
-  z-index: 1;
-  opacity: 0.72;
-  transition: opacity 260ms ease;
-}
-.domain-nebula.is-active {
-  opacity: 1;
-}
-.domain-nebula.is-frozen {
-  box-shadow: inset 0 0 90px rgba(96, 165, 250, 0.14);
-}
-.domain-nebula.is-burning {
-  box-shadow: inset 0 0 90px rgba(251, 146, 60, 0.14);
-}
-
-/* 贝塞尔弧形星轨 SVG */
-.constellation-svg {
-  position: absolute;
-  left: 0;
-  top: 0;
-  pointer-events: none;
-  overflow: visible;
-  z-index: 2;
-}
-.trail-glow-path {
-  fill: none;
-  stroke-width: 9;
-  stroke-linecap: round;
-  opacity: 0.18;
-}
-.trail-glow-path.is-bridge {
-  stroke-width: 6;
-  opacity: 0.12;
-}
-.trail-main-path {
-  fill: none;
-  stroke: rgba(164, 196, 245, 0.28);
-  stroke-width: 2.2;
-  stroke-linecap: round;
-  stroke-dasharray: 5 7;
-}
-.trail-main-path.is-bridge {
-  stroke: rgba(164, 196, 245, 0.20);
-  stroke-width: 1.8;
-  stroke-dasharray: 7 10;
-}
-.trail-main-path.is-lit {
-  stroke-width: 3.2;
-  stroke-dasharray: none;
-}
-.trail-main-path.is-bridge.is-lit {
-  stroke-width: 2.4;
-  stroke-dasharray: 10 6;
-  opacity: 0.78;
-}
-
-/* 星域名牌 */
-.domain-label-anchor {
-  position: absolute;
-  transform: translate3d(-50%, -50%, 0);
-  pointer-events: none;
-  z-index: 3;
-}
-.domain-banner {
-  padding: 6px 14px 7px;
-  border-radius: 16px;
-  border: 1px solid rgba(186, 212, 255, 0.22);
-  background: rgba(8, 16, 36, 0.72);
-  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.56);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  white-space: nowrap;
-}
-.domain-label-anchor.is-active .domain-banner {
-  border-color: rgba(160, 216, 255, 0.58);
-  background: rgba(14, 28, 58, 0.86);
-}
-.domain-label-anchor.is-frozen .domain-banner {
-  border-color: rgba(96, 165, 250, 0.52);
-}
-.domain-label-anchor.is-burning .domain-banner {
-  border-color: rgba(251, 146, 60, 0.52);
-}
-.domain-banner-top {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-.domain-banner-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-.domain-banner-title {
-  font-size: 16px;
-  font-weight: 760;
-  color: rgba(242, 248, 255, 0.96);
-  letter-spacing: 0.5px;
-}
-.domain-banner-temp {
-  font-size: 11px;
-  font-weight: 720;
-  padding: 1px 7px;
-  border-radius: 999px;
-}
-.domain-banner-temp.temp-burning {
-  background: rgba(249, 115, 22, 0.24);
-  color: #fed7aa;
-}
-.domain-banner-temp.temp-warm {
-  background: rgba(234, 179, 8, 0.20);
-  color: #fef08a;
-}
-.domain-banner-temp.temp-cool {
-  background: rgba(56, 189, 248, 0.20);
-  color: #bae6fd;
-}
-.domain-banner-temp.temp-frozen {
-  background: rgba(96, 165, 250, 0.26);
-  color: #dbeafe;
-}
-.domain-banner-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
-  color: rgba(188, 210, 244, 0.80);
-}
-.banner-sep { opacity: 0.45; }
-.banner-num {
-  font-variant-numeric: tabular-nums;
-  color: rgba(224, 238, 255, 0.90);
-}
-
-/* ── 大体积发光天体星球节点（直径 62–78px） ── */
-.planet-node {
-  position: absolute;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  transform: translate3d(-50%, -50%, 0);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 5;
-  cursor: pointer;
-  overflow: visible;
-  -webkit-tap-highlight-color: transparent;
-}
-.planet-node::after { border: 0; }
-.planet-node:active .planet-sphere {
-  transform: scale(0.90);
-}
-.planet-node.is-selected {
-  z-index: 9;
-}
-.planet-node.tier-supernova {
-  z-index: 7;
-}
-
-/* 进度光环 SVG */
-.planet-ring-svg {
-  position: absolute;
-  inset: 0;
-  transform: rotate(-90deg);
-  pointer-events: none;
-}
-.ring-track {
-  fill: none;
-  stroke: rgba(200, 222, 255, 0.16);
-  stroke-width: 3.4;
-}
-.ring-progress {
-  fill: none;
-  stroke-width: 4.2;
-  stroke-linecap: round;
-}
-
-/* 温度外环（纯静态径向光环 + transform/opacity 呼吸） */
-.planet-temp-halo {
-  position: absolute;
-  inset: -12px;
-  border-radius: 50%;
-  pointer-events: none;
-}
-.planet-temp-halo.temp-burning {
-  background: radial-gradient(circle, rgba(251, 146, 60, 0.34) 0%, rgba(249, 115, 22, 0.18) 54%, transparent 74%);
-  animation: temp-ring-breathe 2.4s ease-in-out infinite;
-}
-.planet-temp-halo.temp-frozen {
-  border: 1.5px dashed rgba(147, 197, 253, 0.62);
-  background: radial-gradient(circle, rgba(96, 165, 250, 0.24) 0%, rgba(147, 197, 253, 0.10) 58%, transparent 76%);
-}
-@keyframes temp-ring-breathe {
-  0%, 100% { opacity: 0.64; transform: scale(0.96); }
-  50% { opacity: 1; transform: scale(1.06); }
-}
-
-.planet-supernova-aura {
-  position: absolute;
-  inset: -22px;
-  border-radius: 50%;
-  pointer-events: none;
-  background: radial-gradient(circle, rgba(255, 222, 162, 0.34) 0%, rgba(255, 118, 178, 0.18) 48%, transparent 72%);
-  will-change: transform, opacity;
-  animation: supernova-aura-breathe 2.9s ease-in-out infinite;
-}
-@keyframes supernova-aura-breathe {
-  0%, 100% { opacity: 0.56; transform: scale(0.92); }
-  50% { opacity: 0.94; transform: scale(1.10); }
-}
-
-.planet-next-ring {
-  position: absolute;
-  inset: -7px;
-  border-radius: 50%;
-  border: 1.8px dashed rgba(125, 211, 252, 0.80);
-  pointer-events: none;
-  animation: next-ring-pulse 2.2s ease-in-out infinite;
-}
-@keyframes next-ring-pulse {
-  0%, 100% { opacity: 0.48; transform: scale(0.95); }
-  50% { opacity: 1; transform: scale(1.07); }
-}
-
-.planet-select-ring {
-  position: absolute;
-  inset: -9px;
-  border-radius: 50%;
-  border: 2.5px solid rgba(255, 255, 255, 0.94);
-  box-shadow: 0 0 18px rgba(255, 255, 255, 0.48);
-  pointer-events: none;
-}
-
-/* 斜向行星光环（紫星 / 超新星专属） */
-.planet-saturn-ring {
-  position: absolute;
-  width: 118%;
-  height: 36%;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 232, 198, 0.52);
-  transform: rotate(-18deg);
-  pointer-events: none;
-}
-.planet-node.tier-purple .planet-saturn-ring {
-  border-color: rgba(216, 180, 254, 0.46);
-}
-
-/* 立体高光星球球体核心 */
-.planet-sphere {
-  position: relative;
-  width: 66%;
-  height: 66%;
-  border-radius: 50%;
-  overflow: hidden;
-  pointer-events: none;
-  transition: transform 140ms ease;
-  box-shadow: inset -6px -7px 14px rgba(4, 9, 24, 0.62);
-}
-.planet-node.tier-dust .planet-sphere {
-  background: radial-gradient(circle at 32% 28%, #9fb1cf 0%, #52627f 56%, #243047 100%);
-  opacity: 0.84;
-}
-.planet-node.tier-glimmer .planet-sphere {
-  background: radial-gradient(circle at 30% 26%, #e0f7ff 0%, #7dd3fc 38%, #2563eb 80%, #102a63 100%);
-  box-shadow: 0 0 16px rgba(125, 211, 252, 0.55), inset -5px -6px 12px rgba(8, 22, 54, 0.56);
-}
-.planet-node.tier-blue .planet-sphere {
-  background: radial-gradient(circle at 30% 26%, #e6f4ff 0%, #60a5fa 34%, #2563eb 74%, #11245b 100%);
-  box-shadow: 0 0 20px rgba(96, 165, 250, 0.66), inset -6px -7px 14px rgba(6, 16, 48, 0.58);
-}
-.planet-node.tier-purple .planet-sphere {
-  background: radial-gradient(circle at 30% 26%, #fff5ff 0%, #e9d5ff 24%, #a855f7 62%, #4c1d95 100%);
-  box-shadow: 0 0 22px rgba(192, 132, 252, 0.72), inset -6px -7px 14px rgba(24, 8, 52, 0.56);
-}
-.planet-node.tier-supernova .planet-sphere {
-  background: radial-gradient(circle at 32% 26%, #ffffff 0%, #fff0c2 28%, #ff85b3 64%, #c02660 100%);
-  box-shadow:
-    0 0 22px rgba(255, 216, 148, 0.88),
-    0 0 34px rgba(255, 118, 174, 0.72),
-    inset -5px -6px 12px rgba(84, 14, 46, 0.44);
-}
-.planet-node.temp-frozen .planet-sphere {
-  box-shadow:
-    0 0 20px rgba(96, 165, 250, 0.72),
-    inset 0 0 10px rgba(219, 234, 254, 0.62);
-}
-
-.planet-specular {
-  position: absolute;
-  top: 14%;
-  left: 18%;
-  width: 34%;
-  height: 22%;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.52);
-  transform: rotate(-28deg);
-}
-.planet-crater {
-  position: absolute;
-  border-radius: 50%;
-  background: rgba(16, 24, 42, 0.34);
-}
-.planet-crater.is-a {
-  width: 18%;
-  height: 18%;
-  bottom: 22%;
-  right: 22%;
-}
-.planet-crater.is-b {
-  width: 11%;
-  height: 11%;
-  top: 44%;
-  right: 16%;
-}
-
-/* 超新星十字芒 */
-.planet-flare {
-  position: absolute;
-  pointer-events: none;
-  border-radius: 999px;
-}
-.planet-flare.is-h {
-  width: 108px;
-  height: 2px;
-  background: linear-gradient(90deg, transparent, rgba(255, 244, 206, 0.92), transparent);
-}
-.planet-flare.is-v {
-  width: 2px;
-  height: 108px;
-  background: linear-gradient(180deg, transparent, rgba(255, 224, 238, 0.92), transparent);
-}
-
-/* 错词小角标 */
-.planet-mistake-badge {
-  position: absolute;
-  top: -2px;
-  right: -2px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: #ef4444;
-  border: 1.5px solid #081124;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-}
-.planet-mistake-num {
-  font-size: 10px;
-  font-weight: 800;
-  color: #fff;
-  line-height: 1;
-}
-
-/* 星球正下方清晰高对比度胶囊标签 */
-.planet-caption {
-  position: absolute;
-  top: calc(100% + 7px);
-  left: 50%;
-  transform: translate3d(-50%, 0, 0);
-  padding: 3px 9px;
-  border-radius: 999px;
-  border: 1px solid rgba(190, 214, 255, 0.30);
-  background: rgba(8, 15, 34, 0.88);
-  box-shadow: 0 4px 12px rgba(2, 6, 18, 0.62);
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-  pointer-events: none;
-}
-.planet-caption.temp-burning {
-  border-color: rgba(251, 146, 60, 0.64);
-  background: rgba(42, 18, 6, 0.90);
-}
-.planet-caption.temp-frozen {
-  border-color: rgba(96, 165, 250, 0.72);
-  background: rgba(10, 28, 56, 0.92);
-}
-.planet-caption-code {
-  font-size: 12px;
-  font-weight: 800;
-  color: #f4f8ff;
-  letter-spacing: 0.3px;
-  line-height: 1.1;
-}
-.planet-caption-sub {
-  font-size: 11px;
-  font-weight: 700;
-  color: rgba(212, 228, 255, 0.90);
-  line-height: 1.1;
-}
-.planet-caption.temp-burning .planet-caption-sub { color: #fed7aa; }
-.planet-caption.temp-frozen .planet-caption-sub { color: #bae6fd; }
-
-/* ── 悬浮控制按钮 ── */
-.starmap-zoom-controls {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  z-index: 16;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.map-ctrl-btn {
-  width: 38px;
-  height: 38px;
-  margin: 0;
-  padding: 0;
-  border-radius: 12px;
-  border: 1px solid rgba(190, 214, 255, 0.28);
-  background: rgba(11, 21, 44, 0.76);
-  color: #eef4ff;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  transition: transform 120ms ease;
-}
-.map-ctrl-btn::after { border: 0; }
-.map-ctrl-btn:active { transform: scale(0.92); }
-.map-ctrl-glyph {
-  font-size: 20px;
-  font-weight: 600;
-  line-height: 1;
-}
-
-/* 右下角「聚焦当前 / 概览全景」按钮 */
-.map-overview-fab {
-  position: absolute;
-  right: 12px;
-  bottom: 54px;
-  z-index: 16;
-  height: 38px;
-  margin: 0;
-  padding: 0 14px;
-  border-radius: 999px;
-  border: 1px solid rgba(176, 212, 255, 0.36);
-  background: rgba(14, 28, 58, 0.84);
-  color: #eef6ff;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  box-shadow: 0 10px 24px -10px rgba(0, 0, 0, 0.68);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.32, 1), opacity 180ms ease;
-}
-.map-overview-fab::after { border: 0; }
-.map-overview-fab:active { transform: scale(0.94); }
-.map-overview-fab.is-overview {
-  background: var(--accent-gradient);
-  border-color: transparent;
-  color: var(--accent-contrast);
-}
-.map-overview-fab.is-shifted {
-  opacity: 0;
-  pointer-events: none;
-  transform: translate3d(0, 12px, 0);
-}
-.map-overview-text {
-  font-size: 12px;
-  font-weight: 740;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-/* 底部简洁图例条 */
+/* 底部简洁图例条（左下角轻量停靠，远离右侧悬浮球） */
 .starmap-legend {
   position: absolute;
-  left: 12px;
-  bottom: 12px;
+  left: 14px;
+  bottom: calc(16px + max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
   z-index: 14;
   display: inline-flex;
   align-items: center;
@@ -2090,9 +2187,7 @@ onUnload(() => {
   padding: 7px 13px;
   border-radius: 999px;
   border: 1px solid rgba(182, 208, 255, 0.22);
-  background: rgba(9, 17, 36, 0.78);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  background: rgba(9, 17, 36, 0.80);
   transition: opacity 220ms ease, transform 220ms ease;
 }
 .starmap-legend.is-hidden {
@@ -2125,7 +2220,17 @@ onUnload(() => {
   white-space: nowrap;
 }
 
-/* ════════════════════ 视图二：星辰玻璃星域卡片总览 ════════════════════ */
+/* ═══ 视图二：星辰玻璃星域卡片总览（保留完整不变） ═══ */
+.domains-shell {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  max-width: 1220px;
+  margin: 0 auto;
+  padding: 16rpx 24rpx 0;
+  display: flex;
+  flex-direction: column;
+}
 .domains-scroll {
   flex: 1;
   min-height: 0;
@@ -2178,7 +2283,6 @@ onUnload(() => {
   opacity: 0.9;
   pointer-events: none;
 }
-
 .domain-card-head {
   display: flex;
   align-items: flex-start;
@@ -2212,22 +2316,10 @@ onUnload(() => {
   background: rgba(148, 163, 184, 0.18);
   color: rgba(214, 228, 252, 0.88);
 }
-.domain-temp-badge.temp-burning {
-  background: rgba(249, 115, 22, 0.24);
-  color: #fed7aa;
-}
-.domain-temp-badge.temp-warm {
-  background: rgba(234, 179, 8, 0.20);
-  color: #fef08a;
-}
-.domain-temp-badge.temp-cool {
-  background: rgba(56, 189, 248, 0.22);
-  color: #bae6fd;
-}
-.domain-temp-badge.temp-frozen {
-  background: rgba(96, 165, 250, 0.28);
-  color: #dbeafe;
-}
+.domain-temp-badge.temp-burning { background: rgba(249, 115, 22, 0.24); color: #fed7aa; }
+.domain-temp-badge.temp-warm { background: rgba(234, 179, 8, 0.20); color: #fef08a; }
+.domain-temp-badge.temp-cool { background: rgba(56, 189, 248, 0.22); color: #bae6fd; }
+.domain-temp-badge.temp-frozen { background: rgba(96, 165, 250, 0.28); color: #dbeafe; }
 .domain-card-title {
   margin-top: 6rpx;
   font-size: 34rpx;
@@ -2260,7 +2352,6 @@ onUnload(() => {
   color: rgba(188, 210, 244, 0.76);
   font-variant-numeric: tabular-nums;
 }
-
 .domain-progress-track {
   width: 100%;
   height: 8rpx;
@@ -2277,8 +2368,6 @@ onUnload(() => {
   will-change: transform;
   transition: transform 280ms cubic-bezier(0.22, 1, 0.32, 1);
 }
-
-/* 2×2 课次卡片网格 */
 .domain-lessons-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2296,7 +2385,7 @@ onUnload(() => {
   flex-direction: column;
   gap: 10rpx;
   text-align: left;
-  transition: transform 140ms ease, background 160ms ease, border-color 160ms ease;
+  transition: transform 140ms ease, opacity 160ms ease;
   -webkit-tap-highlight-color: transparent;
 }
 .lesson-tile::after { border: 0; }
@@ -2316,7 +2405,6 @@ onUnload(() => {
   border-color: rgba(255, 255, 255, 0.86);
   background: rgba(255, 255, 255, 0.13);
 }
-
 .tile-top {
   display: flex;
   align-items: center;
@@ -2354,7 +2442,6 @@ onUnload(() => {
 .tile-temp-pill.temp-warm { background: rgba(234, 179, 8, 0.20); color: #fef08a; }
 .tile-temp-pill.temp-cool { background: rgba(56, 189, 248, 0.20); color: #bae6fd; }
 .tile-temp-pill.temp-frozen { background: rgba(96, 165, 250, 0.28); color: #dbeafe; }
-
 .tile-mid {
   display: flex;
   align-items: baseline;
@@ -2408,7 +2495,6 @@ onUnload(() => {
   font-weight: 720;
   color: #fda4af;
 }
-
 .domain-card-foot {
   margin-top: 16rpx;
   display: flex;
@@ -2434,7 +2520,7 @@ onUnload(() => {
 .domain-locate-btn::after { border: 0; }
 .domain-locate-btn:active { transform: scale(0.95); }
 
-/* ════════════════════ 底部详情抽屉（双视图共用） ════════════════════ */
+/* ═══ 底部详情抽屉（双视图共用） ═══ */
 .starmap-drawer-scrim {
   position: fixed;
   inset: 0;
@@ -2464,7 +2550,7 @@ onUnload(() => {
   padding: 12px 18px 18px;
   border-radius: 26px;
   border: 1px solid rgba(202, 222, 255, 0.30);
-  background: rgba(12, 22, 44, 0.88);
+  background: rgba(12, 22, 44, 0.90);
   color: #f2f6ff;
   box-shadow:
     0 24px 52px -14px rgba(2, 6, 18, 0.78),
@@ -2472,12 +2558,8 @@ onUnload(() => {
   -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(160%);
   backdrop-filter: blur(var(--glass-blur-strong)) saturate(160%);
 }
-.starmap-drawer.temp-burning {
-  border-color: rgba(251, 146, 60, 0.56);
-}
-.starmap-drawer.temp-frozen {
-  border-color: rgba(96, 165, 250, 0.62);
-}
+.starmap-drawer.temp-burning { border-color: rgba(251, 146, 60, 0.56); }
+.starmap-drawer.temp-frozen { border-color: rgba(96, 165, 250, 0.62); }
 .drawer-handle {
   width: 38px;
   height: 4px;
@@ -2539,10 +2621,7 @@ onUnload(() => {
   background: rgba(255, 255, 255, 0.62);
   transform: rotate(-28deg);
 }
-.drawer-title-copy {
-  flex: 1;
-  min-width: 0;
-}
+.drawer-title-copy { flex: 1; min-width: 0; }
 .drawer-domain-line {
   font-size: 12px;
   color: rgba(186, 212, 250, 0.80);
@@ -2591,7 +2670,6 @@ onUnload(() => {
 .drawer-close-btn::after { border: 0; }
 .drawer-close-btn:active { transform: scale(0.9); }
 
-/* 记忆温度提示条 */
 .drawer-temp-banner {
   margin-top: 12px;
   padding: 9px 12px;
@@ -2602,22 +2680,10 @@ onUnload(() => {
   align-items: center;
   gap: 8px;
 }
-.drawer-temp-banner.temp-burning {
-  border-color: rgba(251, 146, 60, 0.44);
-  background: rgba(249, 115, 22, 0.16);
-}
-.drawer-temp-banner.temp-warm {
-  border-color: rgba(234, 179, 8, 0.36);
-  background: rgba(234, 179, 8, 0.12);
-}
-.drawer-temp-banner.temp-cool {
-  border-color: rgba(56, 189, 248, 0.38);
-  background: rgba(56, 189, 248, 0.14);
-}
-.drawer-temp-banner.temp-frozen {
-  border-color: rgba(96, 165, 250, 0.56);
-  background: rgba(59, 130, 246, 0.20);
-}
+.drawer-temp-banner.temp-burning { border-color: rgba(251, 146, 60, 0.44); background: rgba(249, 115, 22, 0.16); }
+.drawer-temp-banner.temp-warm { border-color: rgba(234, 179, 8, 0.36); background: rgba(234, 179, 8, 0.12); }
+.drawer-temp-banner.temp-cool { border-color: rgba(56, 189, 248, 0.38); background: rgba(56, 189, 248, 0.14); }
+.drawer-temp-banner.temp-frozen { border-color: rgba(96, 165, 250, 0.56); background: rgba(59, 130, 246, 0.20); }
 .drawer-temp-icon { font-size: 16px; line-height: 1; }
 .drawer-temp-text {
   flex: 1;
@@ -2631,8 +2697,6 @@ onUnload(() => {
   font-size: 11px;
   color: rgba(202, 222, 255, 0.84);
 }
-
-/* 指标行 */
 .drawer-metrics {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -2649,25 +2713,11 @@ onUnload(() => {
   align-items: center;
   gap: 2px;
 }
-.metric-label {
-  font-size: 11px;
-  color: rgba(190, 208, 240, 0.72);
-}
-.metric-value {
-  font-size: 16px;
-  font-weight: 760;
-  color: #f4f8ff;
-  font-variant-numeric: tabular-nums;
-}
-.drawer-metric.has-mistake {
-  border-color: rgba(255, 112, 138, 0.36);
-  background: rgba(255, 92, 122, 0.12);
-}
-.drawer-metric.has-mistake .metric-value {
-  color: #ff9cb0;
-}
+.metric-label { font-size: 11px; color: rgba(190, 208, 240, 0.72); }
+.metric-value { font-size: 16px; font-weight: 760; color: #f4f8ff; font-variant-numeric: tabular-nums; }
+.drawer-metric.has-mistake { border-color: rgba(255, 112, 138, 0.36); background: rgba(255, 92, 122, 0.12); }
+.drawer-metric.has-mistake .metric-value { color: #ff9cb0; }
 
-/* 进度条 */
 .drawer-progress-wrap { margin-top: 12px; }
 .drawer-progress-head {
   display: flex;
@@ -2675,16 +2725,8 @@ onUnload(() => {
   justify-content: space-between;
   margin-bottom: 6px;
 }
-.progress-caption {
-  font-size: 11px;
-  color: rgba(196, 214, 244, 0.78);
-}
-.progress-pct {
-  font-size: 12px;
-  font-weight: 740;
-  color: #e4eeff;
-  font-variant-numeric: tabular-nums;
-}
+.progress-caption { font-size: 11px; color: rgba(196, 214, 244, 0.78); }
+.progress-pct { font-size: 12px; font-weight: 740; color: #e4eeff; font-variant-numeric: tabular-nums; }
 .drawer-progress-track {
   width: 100%;
   height: 7px;
@@ -2701,14 +2743,9 @@ onUnload(() => {
   background: linear-gradient(90deg, #60b8ff, #9a9df7);
   transition: transform 280ms cubic-bezier(0.22, 1, 0.32, 1);
 }
-.drawer-progress-fill.tier-purple {
-  background: linear-gradient(90deg, #7c8cff, #c084fc);
-}
-.drawer-progress-fill.tier-supernova {
-  background: linear-gradient(90deg, #ff7eb3, #ffd978);
-}
+.drawer-progress-fill.tier-purple { background: linear-gradient(90deg, #7c8cff, #c084fc); }
+.drawer-progress-fill.tier-supernova { background: linear-gradient(90deg, #ff7eb3, #ffd978); }
 
-/* 双按钮操作栏 */
 .drawer-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2743,21 +2780,12 @@ onUnload(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sf-twinkle,
-  .planet-temp-halo.temp-burning,
-  .planet-supernova-aura,
-  .planet-next-ring {
-    animation: none;
-  }
-  .starmap-canvas.is-animating,
   .mode-switch-thumb,
   .starmap-drawer-wrap,
   .starmap-legend,
   .drawer-progress-fill,
   .domain-progress-fill,
   .starmap-unit-pill,
-  .map-ctrl-btn,
-  .map-overview-fab,
   .drawer-btn {
     transition: none;
   }
@@ -2765,37 +2793,12 @@ onUnload(() => {
 </style>
 
 <style>
-/* 全局主题 / 壁纸 / 玻璃关闭 / 平板宽屏覆盖：放独立非 scoped 块并以 .starmap-page 限定作用域 */
-html[data-theme="dark"] .starmap-page .summary-supernova,
-html.has-photo.photo-dark .starmap-page .summary-supernova {
-  color: #ffb8cc;
+/* 全局主题 / 壁纸 / 玻璃关闭 / 平板宽屏覆盖：独立非 scoped 块并以 .starmap-page 限定作用域 */
+html.has-photo .starmap-page {
+  background: #040816;
 }
-html[data-theme="dark"] .starmap-page .summary-frozen,
-html.has-photo.photo-dark .starmap-page .summary-frozen {
-  color: #93c5fd;
-}
-
-html.has-photo .starmap-page .starmap-viewport {
-  background:
-    radial-gradient(ellipse 76% 58% at 18% 16%, rgba(62, 114, 232, 0.24), transparent 68%),
-    radial-gradient(ellipse 64% 52% at 86% 24%, rgba(162, 86, 224, 0.20), transparent 70%),
-    linear-gradient(162deg, rgba(6, 12, 28, 0.88) 0%, rgba(12, 22, 48, 0.84) 50%, rgba(5, 10, 22, 0.90) 100%);
-}
-
-html.glass-off .starmap-page .starmap-percent-chip,
-html.glass-off .starmap-page .starmap-mode-switch,
-html.glass-off .starmap-page .starmap-unit-pill:not(.is-active) {
-  background: var(--surface);
-  border-color: var(--line);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-html.glass-off .starmap-page .map-ctrl-btn,
-html.glass-off .starmap-page .map-overview-fab:not(.is-overview),
 html.glass-off .starmap-page .starmap-legend {
   background: #101e3a;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
 html.glass-off .starmap-page .starmap-drawer {
   background: #11203d;
@@ -2804,7 +2807,8 @@ html.glass-off .starmap-page .starmap-drawer {
   backdrop-filter: none;
 }
 
-html.is-wide .starmap-page .starmap-shell {
+html.is-wide .starmap-page .domains-shell,
+html.is-wide .starmap-page .starmap-header-inner {
   max-width: 1220px;
 }
 html.is-wide .starmap-page .domains-list {

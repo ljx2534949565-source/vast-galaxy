@@ -2,7 +2,7 @@
 
 一款尊重隐私、支持本地AI的考研单词记忆App
 
-![版本](https://img.shields.io/badge/version-6.1.0-blue)
+![版本](https://img.shields.io/badge/version-6.1.1-blue)
 ![许可证](https://img.shields.io/badge/License-MIT-yellow.svg)
 ![构建状态](https://github.com/ljx2534949565-source/vast-galaxy/actions/workflows/build-apk.yml/badge.svg)
 ![平台](https://img.shields.io/badge/Platform-Android-green)
@@ -10,7 +10,7 @@
 一个面向考研的单词记忆 App。单词、学习进度、错题、壁纸、歌单默认只存在手机本机；AI 助记和音乐播放是可选功能。
 
 - 技术栈：Vue 3 + uni-app（H5）+ Capacitor（安卓壳）
-- 版本：6.1.0（versionCode 60100）
+- 版本：6.1.1（versionCode 60101）
 - 词库：2192 考研核心高频词（10 Unit / 40 Lesson，支持 v1→v2 旧进度与错题无损迁移）
 - 包名：`com.kaoyan.memory`
 - 最低系统：Android 9（API 28）
@@ -75,6 +75,12 @@ android/            Capacitor 安卓壳
 
 ## 📝 更新日志
 
+- v6.1.1：
+  - **视口级 Canvas 星图升级**：重构为固定视口 DPR Canvas 渲染与相机边界限位，根治缩放撕裂与越界，精简缩放按钮并优化顶栏安全底托。
+  - **本地离线模型推荐换代瘦身**：精简保留 3 款通用稳定的 Qwen Q4_K_M 轻量应急备胎模型（1.5B / 3B / Qwen3-4B）。
+  - **AI 输出长度扩容与截断续写**：新增三档预设（1536 / 4096 / 8192）及自定义上限（512–16384），全链路接入截断检测与一键「继续生成 / 续写」。
+  - **切页与手势体验优化**：重构左右滑切页渐变过渡（纯 GPU 插值、消除落地反闪），上线轻量容器级橡皮筋并豁免星图/弹窗/悬浮球。
+  - **多套云端配置与 Gemini 预设**：置顶 Google Gemini 预设，支持多套配置增删改查/切换与老配置无损迁移（API Key 仅存本机绝不入备份包）；原生支持自动拉取 `/models`、关键词搜索与对话模型过滤。
 - v6.1.0：
   - 新增**英语二真题工坊**：首发阅读理解 Part A 插件底座、自定义出题与预设、可选联网查设与本地 LoreCard 设定卡、零 `v-html` 核心词 `Unit·Lesson` 定位与阅读错题/单题收藏闭环。
   - 新增**全局 AI 私教悬浮球**：全界面常驻、三档预设快切 + 深度自定义矩阵、0 工具彻底卸载铁律、可撤销工具执行回执卡，暗夜屏保自动隐身。

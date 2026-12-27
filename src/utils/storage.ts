@@ -23,14 +23,20 @@ import {
   type RadioPrefs
 } from './wordRadio';
 import {
+  AI_OUTPUT_LENGTH_PRESETS,
+  DEFAULT_AI_MAX_TOKENS,
+  DEFAULT_AI_OUTPUT_LENGTH,
   applyAiComplexityPreset,
   defaultAiFeatures,
   detectAiComplexityPreset,
   normalizeAiComplexityPreset,
   normalizeAiFeatures,
+  normalizeAiMaxTokens,
+  normalizeAiOutputLength,
   normalizeWebSearchProvider,
   type AiComplexityPreset,
   type AiFeatureFlags,
+  type AiOutputLengthPreset,
   type WebSearchProvider
 } from './aiComplexity';
 import {
@@ -240,6 +246,10 @@ export interface Settings {
   aiComplexityPreset: AiComplexityPreset;
   /** AI 细粒度能力开关与可卸载工具箱 */
   aiFeatures: AiFeatureFlags;
+  /** AI 输出长度档位：concise / standard / long / custom */
+  aiOutputLength: AiOutputLengthPreset;
+  /** AI 输出上限 token（512..16384） */
+  aiMaxTokens: number;
   /** 联网查设总开关（默认关闭） */
   webSearchEnabled: boolean;
   /** 联网查设服务商 */
@@ -296,6 +306,8 @@ const defaultSettings = (): Settings => ({
   aiOrbEnabled: true,
   aiComplexityPreset: 'standard',
   aiFeatures: defaultAiFeatures(),
+  aiOutputLength: DEFAULT_AI_OUTPUT_LENGTH,
+  aiMaxTokens: DEFAULT_AI_MAX_TOKENS,
   webSearchEnabled: false,
   webSearchProvider: 'tavily',
   webSearchEndpoint: '',
@@ -1003,11 +1015,21 @@ export function saveExamPresets(presets: ExamPreset[]): void {
   write(STORAGE_KEYS.examPresets, sanitizeExamPresets(presets));
 }
 
+function presetDefaultMaxTokens(preset: AiOutputLengthPreset, fallback = DEFAULT_AI_MAX_TOKENS): number {
+  const matched = AI_OUTPUT_LENGTH_PRESETS.find((item) => item.id === preset);
+  return matched ? matched.cloudMaxTokens : fallback;
+}
+
 export function getSettings(): Settings {
   const value = read<Partial<Settings>>(STORAGE_KEYS.settings, defaultSettings());
   const rawPreset = normalizeAiComplexityPreset(value.aiComplexityPreset);
   const aiFeatures = normalizeAiFeatures(value.aiFeatures, rawPreset);
   const aiComplexityPreset = detectAiComplexityPreset(aiFeatures);
+  const aiOutputLength = normalizeAiOutputLength(value.aiOutputLength);
+  const aiMaxTokens = normalizeAiMaxTokens(
+    value.aiMaxTokens,
+    presetDefaultMaxTokens(aiOutputLength, DEFAULT_AI_MAX_TOKENS)
+  );
   return {
     // v3.0.0：恢复手动开关，自动 / 浅色 / 深色三档；老存档里的值原样认，认不出就回到自动
     theme: normalizeTheme(value.theme),
@@ -1047,6 +1069,8 @@ export function getSettings(): Settings {
     aiOrbEnabled: value.aiOrbEnabled !== false,
     aiComplexityPreset,
     aiFeatures,
+    aiOutputLength,
+    aiMaxTokens,
     // 联网查设默认关闭
     webSearchEnabled: value.webSearchEnabled === true,
     webSearchProvider: normalizeWebSearchProvider(value.webSearchProvider),
@@ -1551,6 +1575,17 @@ export function importBackup(json: string): { progressCount: number; mistakeCoun
     nextAiFeatures = normalizeAiFeatures(current.aiFeatures, current.aiComplexityPreset);
   }
   const nextAiPreset = detectAiComplexityPreset(nextAiFeatures);
+  const nextAiOutputLength = incomingSettings?.aiOutputLength === undefined
+    ? current.aiOutputLength
+    : normalizeAiOutputLength(incomingSettings.aiOutputLength);
+  const nextAiMaxTokens = incomingSettings?.aiMaxTokens === undefined
+    ? (incomingSettings?.aiOutputLength !== undefined && nextAiOutputLength !== 'custom'
+      ? presetDefaultMaxTokens(nextAiOutputLength, current.aiMaxTokens)
+      : current.aiMaxTokens)
+    : normalizeAiMaxTokens(
+      incomingSettings.aiMaxTokens,
+      presetDefaultMaxTokens(nextAiOutputLength, current.aiMaxTokens)
+    );
   const rawWebSearchKey = incomingSettings?.webSearchKey;
   const nextWebSearchKey = typeof rawWebSearchKey === 'string' && rawWebSearchKey.trim()
     ? rawWebSearchKey.trim()
@@ -1606,6 +1641,8 @@ export function importBackup(json: string): { progressCount: number; mistakeCoun
       : incomingSettings.aiOrbEnabled !== false,
     aiComplexityPreset: nextAiPreset,
     aiFeatures: nextAiFeatures,
+    aiOutputLength: nextAiOutputLength,
+    aiMaxTokens: nextAiMaxTokens,
     webSearchEnabled: incomingSettings?.webSearchEnabled === undefined
       ? current.webSearchEnabled
       : incomingSettings.webSearchEnabled === true,

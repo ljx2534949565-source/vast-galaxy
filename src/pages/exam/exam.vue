@@ -90,10 +90,19 @@
 
       <view v-else-if="genError" class="exam-error-banner glass-card" role="alert">
         <view class="exam-error-main">
-          <text class="exam-error-title">本次命题未完成</text>
+          <text class="exam-error-title">{{ lastTruncated && lastRawOutput ? '输出因长度上限被截断' : '本次命题未完成' }}</text>
           <text class="exam-error-desc">{{ genError }}</text>
         </view>
         <view class="exam-error-actions">
+          <button
+            v-if="lastTruncated && lastRawOutput"
+            class="exam-mini-btn is-primary"
+            :disabled="generating"
+            @click="continueGenerate"
+          >
+            <AppIcon name="sparkles" :size="13" />
+            <text>继续生成 / 续写</text>
+          </button>
           <button class="exam-mini-btn is-accent" @click="openImportModal">
             <text>手动导入 JSON</text>
           </button>
@@ -708,6 +717,7 @@ import { useExamStore } from '@/stores/exam';
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
+import { buildContinuePrompt } from '@/utils/chat';
 import { cancelCloudStream, streamChat } from '@/utils/cloudStream';
 import {
   buildReadingPartAPrompt,
@@ -787,8 +797,45 @@ const genStatusText = ref('正在准备命题提示词…');
 const streamCharCount = ref(0);
 const genError = ref('');
 const currentPromptText = ref('');
+const lastRawOutput = ref('');
+const lastTruncated = ref(false);
+const lastPromptContext = ref<{
+  promptText: string;
+  config: ExamCustomConfig;
+  structureLabel: string;
+  embeddedWords: string[];
+  channel: 'cloud' | 'local';
+} | null>(null);
 let genRunToken = 0;
 let bgmSwitchedNotified = false;
+
+/** 判断输出文本是否像被长度上限截断的半截 JSON */
+function looksLikeTruncatedJson(raw: string): boolean {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return false;
+  const body = trimmed.replace(/^```(?:json|JSON)?\s*/i, '').trim();
+  if (!body.startsWith('{')) return false;
+  if (!body.endsWith('}') && !body.endsWith('```')) return true;
+  let brace = 0;
+  let bracket = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < body.length; i += 1) {
+    const ch = body[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{') brace += 1;
+    else if (ch === '}') brace -= 1;
+    else if (ch === '[') bracket += 1;
+    else if (ch === ']') bracket -= 1;
+  }
+  return inString || brace > 0 || bracket > 0;
+}
 
 const activePassage = computed<ReadingPassageRecord | null>(() => exam.activePassage);
 
@@ -1197,6 +1244,9 @@ async function runGenerate(rawConfig: ExamCustomConfig) {
   const token = ++genRunToken;
   generating.value = true;
   genError.value = '';
+  lastRawOutput.value = '';
+  lastTruncated.value = false;
+  lastPromptContext.value = null;
   streamCharCount.value = 0;
   activeGenChannel.value = '';
   genStatusText.value = '正在准备命题上下文…';
@@ -1258,6 +1308,15 @@ async function runGenerate(rawConfig: ExamCustomConfig) {
     let rawOutput = '';
     let ok = false;
     let errMsg = '';
+    let wasTruncated = false;
+
+    lastPromptContext.value = {
+      promptText,
+      config,
+      structureLabel: structure.label,
+      embeddedWords,
+      channel: selectedChannel
+    };
 
     if (selectedChannel === 'cloud') {
       const res = await streamChat(
@@ -1267,28 +1326,44 @@ async function runGenerate(rawConfig: ExamCustomConfig) {
         (_piece, full) => {
           if (token !== genRunToken) return;
           streamCharCount.value = full.length;
-        }
+        },
+        { maxTokens: settings.resolvedCloudMaxTokens('exam') }
       );
       ok = res.ok;
       rawOutput = res.text;
+      wasTruncated = res.truncated === true;
       errMsg = res.error || '';
     } else {
       const localPrompt = `${EXAM_SYSTEM_PROMPT}\n\n${promptText}`;
       const res = await runLocalExclusive(() =>
-        localGenerateStream(localPrompt, (_piece, full) => {
-          if (token !== genRunToken) return;
-          streamCharCount.value = full.length;
-        })
+        localGenerateStream(
+          localPrompt,
+          (_piece, full) => {
+            if (token !== genRunToken) return;
+            streamCharCount.value = full.length;
+          },
+          { maxTokens: settings.resolvedLocalPredict }
+        )
       );
       ok = res.ok;
       rawOutput = res.text;
+      wasTruncated = res.truncated === true;
       errMsg = res.error || '';
     }
 
     if (token !== genRunToken) return;
 
     if (!ok) {
-      genError.value = errMsg || '模型调用失败，你可点击下方「手动导入 JSON」兜底。';
+      if (rawOutput.trim()) {
+        lastRawOutput.value = rawOutput;
+        const truncatedGuess = wasTruncated || looksLikeTruncatedJson(rawOutput);
+        lastTruncated.value = truncatedGuess;
+        genError.value = truncatedGuess
+          ? '输出因长度上限被截断，可一键续写补全剩余内容（也可手动导入 JSON）。'
+          : (errMsg || '模型调用失败，你可点击下方「手动导入 JSON」兜底。');
+      } else {
+        genError.value = errMsg || '模型调用失败，你可点击下方「手动导入 JSON」兜底。';
+      }
       return;
     }
 
@@ -1301,16 +1376,147 @@ async function runGenerate(rawConfig: ExamCustomConfig) {
         customConfig: config,
         examType: 'reading_part_a'
       });
+      lastRawOutput.value = '';
+      lastTruncated.value = false;
+      lastPromptContext.value = null;
       exam.addPassage(record);
       activeTab.value = 'practice';
       resetPassageViewState(record);
       uni.showToast({ title: '新阅读已生成', icon: 'success' });
     } catch (parseErr) {
-      genError.value = `解析失败：${(parseErr as Error)?.message || 'JSON 格式不合规'}。可点击下方手动导入或复制 Prompt 重试。`;
+      const isTruncated = wasTruncated || looksLikeTruncatedJson(rawOutput);
+      lastRawOutput.value = rawOutput;
+      lastTruncated.value = isTruncated;
+      if (isTruncated) {
+        genError.value = '输出因长度上限被截断，可一键续写补全剩余内容（已保留已生成部分，也可手动导入 JSON）。';
+      } else {
+        genError.value = `解析失败：${(parseErr as Error)?.message || 'JSON 格式不合规'}。可点击下方手动导入或复制 Prompt 重试。`;
+      }
     }
   } catch (err) {
     if (token !== genRunToken) return;
     genError.value = (err as Error)?.message || '生成过程中出现未知错误。';
+  } finally {
+    if (token === genRunToken) {
+      generating.value = false;
+      activeGenChannel.value = '';
+    }
+  }
+}
+
+async function continueGenerate() {
+  if (generating.value || !lastRawOutput.value.trim() || !lastPromptContext.value) return;
+
+  const ctx = lastPromptContext.value;
+  const baseRaw = lastRawOutput.value;
+  const cloudAvailable = lab.cloudReady && lab.ai.network === true;
+  const localAvailable = lab.localLoaded;
+
+  let selectedChannel: 'cloud' | 'local' | '' = '';
+  if (ctx.channel === 'cloud' && cloudAvailable) selectedChannel = 'cloud';
+  else if (ctx.channel === 'local' && localAvailable) selectedChannel = 'local';
+  else if (cloudAvailable) selectedChannel = 'cloud';
+  else if (localAvailable) selectedChannel = 'local';
+
+  if (!selectedChannel) {
+    importModalOpen.value = true;
+    uni.showToast({ title: '暂无可用 AI 引擎，已打开 Prompt 导入兜底', icon: 'none' });
+    return;
+  }
+
+  const token = ++genRunToken;
+  const continuePrompt = buildContinuePrompt(baseRaw);
+  generating.value = true;
+  genError.value = '';
+  activeGenChannel.value = selectedChannel;
+  streamCharCount.value = baseRaw.length;
+  genStatusText.value = selectedChannel === 'cloud'
+    ? '云端正在续写补全阅读 JSON…'
+    : '本地模型正在续写补全阅读 JSON…';
+
+  try {
+    let appended = '';
+    let ok = false;
+    let wasTruncated = false;
+    let errMsg = '';
+
+    if (selectedChannel === 'cloud') {
+      const res = await streamChat(
+        lab.ai,
+        [
+          { role: 'user', content: ctx.promptText, at: Date.now() },
+          { role: 'assistant', content: baseRaw, at: Date.now() },
+          { role: 'user', content: continuePrompt, at: Date.now() }
+        ],
+        EXAM_SYSTEM_PROMPT,
+        (_piece, full) => {
+          if (token !== genRunToken) return;
+          streamCharCount.value = baseRaw.length + full.length;
+        },
+        { maxTokens: settings.resolvedCloudMaxTokens('exam') }
+      );
+      ok = res.ok;
+      appended = res.text;
+      wasTruncated = res.truncated === true;
+      errMsg = res.error || '';
+    } else {
+      const localPrompt = `${EXAM_SYSTEM_PROMPT}\n\n${ctx.promptText}\n\n已生成：\n${baseRaw}\n\n${continuePrompt}`;
+      const res = await runLocalExclusive(() =>
+        localGenerateStream(
+          localPrompt,
+          (_piece, full) => {
+            if (token !== genRunToken) return;
+            streamCharCount.value = baseRaw.length + full.length;
+          },
+          { maxTokens: settings.resolvedLocalPredict }
+        )
+      );
+      ok = res.ok;
+      appended = res.text;
+      wasTruncated = res.truncated === true;
+      errMsg = res.error || '';
+    }
+
+    if (token !== genRunToken) return;
+
+    if (!ok && !appended.trim()) {
+      lastRawOutput.value = baseRaw;
+      lastTruncated.value = true;
+      genError.value = errMsg || '续写失败，可重试续写或手动导入 JSON。';
+      return;
+    }
+
+    const merged = baseRaw + appended;
+    lastRawOutput.value = merged;
+
+    try {
+      const record = parseReadingJson(merged, {
+        topic: ctx.config.topic,
+        structure: ctx.structureLabel,
+        embeddedWords: ctx.embeddedWords,
+        customConfig: ctx.config,
+        examType: 'reading_part_a'
+      });
+      lastRawOutput.value = '';
+      lastTruncated.value = false;
+      lastPromptContext.value = null;
+      exam.addPassage(record);
+      activeTab.value = 'practice';
+      resetPassageViewState(record);
+      uni.showToast({ title: '续写补全成功，新阅读已入库', icon: 'success' });
+    } catch (parseErr) {
+      const stillTruncated = wasTruncated || looksLikeTruncatedJson(merged);
+      lastTruncated.value = stillTruncated;
+      if (stillTruncated) {
+        genError.value = '续写后输出仍因长度上限被截断，可继续点击「继续生成 / 续写」补全剩余内容。';
+      } else {
+        genError.value = `续写后解析仍失败：${(parseErr as Error)?.message || 'JSON 格式不合规'}。可点击「手动导入 JSON」兜底。`;
+      }
+    }
+  } catch (err) {
+    if (token !== genRunToken) return;
+    lastTruncated.value = true;
+    genError.value = (err as Error)?.message || '续写过程中出现未知错误。';
   } finally {
     if (token === genRunToken) {
       generating.value = false;
@@ -2525,6 +2731,14 @@ onBeforeUnmount(() => {
   border-color: rgba(var(--accent-rgb), 0.34);
   background: rgba(var(--accent-rgb), 0.12);
   color: var(--accent-ink);
+}
+.exam-mini-btn.is-primary {
+  border-color: transparent;
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+}
+.exam-mini-btn[disabled] {
+  opacity: 0.5;
 }
 
 .exam-submit-wrap {
