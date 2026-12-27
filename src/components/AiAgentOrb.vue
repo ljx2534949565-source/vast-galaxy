@@ -1,5 +1,5 @@
 <template>
-  <view v-if="settings.aiOrbEnabled" class="ai-agent-orb-root">
+  <view v-if="settings.aiOrbEnabled && aiRuntime.orbVisibleToUser" class="ai-agent-orb-root">
     <!-- 悬浮球：纯 transform: translate3d 定位与缩放，绝不动 backdrop-filter / border-radius / blur -->
     <view
       ref="orbEl"
@@ -7,17 +7,28 @@
       :class="{
         'is-dragging': isDragging,
         'is-snapping': isSnapping,
-        'is-hidden': aiContext.orbOpen
+        'is-hidden': aiRuntime.orbOpen
       }"
       :style="orbAnchorStyle"
       role="button"
       aria-label="AI 助教悬浮球：轻点打开半屏抽屉，按住可拖动贴边"
       @click="onClickOrb"
     >
-      <view class="aao-orb-body" :class="{ 'is-busy': generating }">
+      <view class="aao-orb-body" :class="{ 'is-busy': aiRuntime.hasBackgroundActivity }">
         <view class="aao-orb-ring" aria-hidden="true" />
         <AppIcon class="aao-orb-icon" name="sparkles" :size="22" />
-        <view v-if="activeToolCount > 0" class="aao-orb-dot" aria-hidden="true" />
+        <!-- 运行态：微型呼吸指示点（仅 opacity/transform） -->
+        <view
+          v-if="aiRuntime.hasBackgroundActivity"
+          class="aao-orb-dot is-running"
+          aria-hidden="true"
+        />
+        <!-- 未读完成态：仅在后台任务完成且用户未查看时亮起绿点，点开即清零 -->
+        <view
+          v-else-if="aiRuntime.hasUnread"
+          class="aao-orb-dot is-unread"
+          aria-hidden="true"
+        />
       </view>
     </view>
 
@@ -30,46 +41,115 @@
     >
       <view
         class="aao-drawer glass-card"
-        :class="{ 'is-open': drawerOpen }"
+        :class="{ 'is-open': drawerOpen, 'is-handle-dragging': drawerDragging }"
+        :style="drawerDynamicStyle"
         role="dialog"
         aria-modal="true"
         aria-label="AI 助教悬浮抽屉"
         @click.stop
       >
-        <view class="aao-handle" aria-hidden="true" />
+        <view
+          ref="handleBarEl"
+          class="aao-handle-bar"
+          role="slider"
+          aria-label="上下拖动调整抽屉高度，向下拖可最小化为悬浮球"
+        >
+          <view class="aao-handle" aria-hidden="true" />
+        </view>
 
-        <!-- 顶栏：上下文徽标 + 工具数小标 + 清空 + 关闭 -->
+        <!-- 顶栏：模式切换胶囊 + 状态徽标 + 全屏展开 + 清空 + 关闭 -->
         <view class="aao-head">
           <view class="aao-head-left">
-            <view class="aao-badge-row">
+            <view class="aao-mode-row">
+              <view class="aao-mode-switch" role="tablist" aria-label="悬浮抽屉模式切换">
+                <button
+                  class="aao-mode-btn"
+                  :class="{ on: aiRuntime.orbMode === 'chat' }"
+                  role="tab"
+                  :aria-selected="aiRuntime.orbMode === 'chat'"
+                  @click="switchMode('chat')"
+                >
+                  <text>AI 对话</text>
+                  <view
+                    v-if="aiRuntime.unreadChatCount > 0 && aiRuntime.orbMode !== 'chat'"
+                    class="aao-mode-unread-dot"
+                  />
+                </button>
+                <button
+                  class="aao-mode-btn"
+                  :class="{ on: aiRuntime.orbMode === 'story' }"
+                  role="tab"
+                  :aria-selected="aiRuntime.orbMode === 'story'"
+                  @click="switchMode('story')"
+                >
+                  <text>小剧场</text>
+                  <view
+                    v-if="aiRuntime.unreadStoryCount > 0 && aiRuntime.orbMode !== 'story'"
+                    class="aao-mode-unread-dot"
+                  />
+                </button>
+              </view>
               <text
-                class="aao-ctx-badge"
-                :class="{ 'is-pure': !contextEnabled }"
-              >{{ contextBadgeText }}</text>
-              <text
+                v-if="aiRuntime.orbMode === 'chat'"
                 class="aao-tool-badge"
                 :class="{ 'is-lite': activeToolCount === 0 }"
               >{{ toolBadgeText }}</text>
             </view>
-            <view v-if="canSwitchEngine" class="aao-engine-row">
-              <button
-                class="aao-engine-pill"
-                :class="{ on: activeEngine === 'cloud' }"
-                :disabled="generating"
-                @click="preferredEngine = 'cloud'"
-              >云端</button>
-              <button
-                class="aao-engine-pill"
-                :class="{ on: activeEngine === 'local' }"
-                :disabled="generating"
-                @click="preferredEngine = 'local'"
-              >本地</button>
+
+            <view v-if="aiRuntime.orbMode === 'chat'" class="aao-badge-row">
+              <text
+                class="aao-ctx-badge"
+                :class="{ 'is-pure': !contextEnabled }"
+              >{{ contextBadgeText }}</text>
+              <view v-if="canSwitchEngine" class="aao-engine-row">
+                <button
+                  class="aao-engine-pill"
+                  :class="{ on: activeEngine === 'cloud' }"
+                  :disabled="generating"
+                  @click="aiRuntime.setPreferredEngine('cloud')"
+                >云端</button>
+                <button
+                  class="aao-engine-pill"
+                  :class="{ on: activeEngine === 'local' }"
+                  :disabled="generating"
+                  @click="aiRuntime.setPreferredEngine('local')"
+                >本地</button>
+              </view>
+              <text v-else class="aao-engine-hint">{{ engineStatusText }}</text>
             </view>
-            <text v-else class="aao-engine-hint">{{ engineStatusText }}</text>
+
+            <view v-else class="aao-badge-row">
+              <text class="aao-ctx-badge">
+                {{ aiRuntime.storyRunning ? '正在后台创作…' : `已存 ${aiRuntime.storyHistory.length} 篇短剧` }}
+              </text>
+              <view v-if="canSwitchEngine" class="aao-engine-row">
+                <button
+                  class="aao-engine-pill"
+                  :class="{ on: activeStoryEngine === 'cloud' }"
+                  :disabled="aiRuntime.storyRunning"
+                  @click="aiRuntime.setStoryPreferredEngine('cloud')"
+                >云端</button>
+                <button
+                  class="aao-engine-pill"
+                  :class="{ on: activeStoryEngine === 'local' }"
+                  :disabled="aiRuntime.storyRunning"
+                  @click="aiRuntime.setStoryPreferredEngine('local')"
+                >本地</button>
+              </view>
+            </view>
           </view>
 
           <view class="aao-head-actions">
             <button
+              v-if="aiRuntime.orbMode === 'story' || settings.experimental"
+              class="aao-icon-btn aao-expand-btn"
+              :aria-label="aiRuntime.orbMode === 'chat' ? '全屏展开 AI 对话' : '展开小剧场'"
+              @click="expandActiveMode"
+            >
+              <text class="aao-expand-text">全屏</text>
+            </button>
+            <button
+              v-if="aiRuntime.orbMode === 'chat'"
               class="aao-icon-btn"
               aria-label="清空会话"
               :disabled="messages.length === 0 && !generating"
@@ -87,184 +167,446 @@
           </view>
         </view>
 
-        <!-- 快捷提问气泡 -->
-        <view class="aao-quick-row">
-          <button
-            v-for="q in quickPrompts"
-            :key="q"
-            class="aao-quick-chip"
-            :disabled="generating"
-            @click="onQuickPrompt(q)"
-          >{{ q }}</button>
-        </view>
-
-        <!-- 消息列表（零 v-html / innerHTML；启用 content-visibility: auto） -->
-        <view ref="msgListEl" class="aao-msg-list">
-          <view v-if="messages.length === 0" class="aao-empty">
-            <view class="aao-empty-icon">
-              <AppIcon name="sparkles" :size="20" />
-            </view>
-            <text class="aao-empty-title">
-              {{ hasAnyEngine ? '随时问我，不打断当前学习' : '还未连接可用 AI 引擎' }}
-            </text>
-            <text class="aao-empty-sub">
-              {{
-                hasAnyEngine
-                  ? (contextEnabled ? '已自动挂载上方页面视野，可直接点快捷提问。' : '当前为纯净对话模式，不会读取当前页面或题干。')
-                  : '请先在「AI」页开启联网总开关并配置云端 API，或加载离线 GGUF 本地模型。'
-              }}
-            </text>
+        <!-- ═══ 模式 1：AI 对话 ═══ -->
+        <template v-if="aiRuntime.orbMode === 'chat'">
+          <!-- 快捷提问气泡 -->
+          <view class="aao-quick-row">
+            <button
+              v-for="q in quickPrompts"
+              :key="q"
+              class="aao-quick-chip"
+              :disabled="generating"
+              @click="onQuickPrompt(q)"
+            >{{ q }}</button>
           </view>
 
-          <view
-            v-for="msg in messages"
-            :key="msg.id"
-            class="aao-msg-item"
-            :class="`is-${msg.role}`"
-          >
-            <view class="aao-bubble" :class="{ 'is-error': msg.error }">
-              <view v-if="msg.role === 'assistant' && msg.pending && !msg.content" class="aao-thinking">
-                <text class="aao-thinking-text">思考中</text>
+          <!-- 消息列表（零 v-html / innerHTML；启用 content-visibility: auto） -->
+          <view ref="msgListEl" class="aao-msg-list">
+            <view v-if="messages.length === 0" class="aao-empty">
+              <view class="aao-empty-icon">
+                <AppIcon name="sparkles" :size="20" />
+              </view>
+              <text class="aao-empty-title">
+                {{ hasAnyEngine ? '随时问我，与全屏对话实时同步' : '还未连接可用 AI 引擎' }}
+              </text>
+              <text class="aao-empty-sub">
+                {{
+                  hasAnyEngine
+                    ? (contextEnabled ? '已自动挂载上方页面视野，收起抽屉后台仍继续回复。' : '当前为纯净对话模式，不会读取当前页面或题干。')
+                    : '请先在「AI」页开启联网总开关并配置云端 API，或加载离线 GGUF 本地模型。'
+                }}
+              </text>
+            </view>
+
+            <view
+              v-for="msg in messages"
+              :key="msg.id"
+              class="aao-msg-item"
+              :class="`is-${msg.role}`"
+            >
+              <text
+                v-if="msg.role === 'user' && msg.contextLabel"
+                class="aao-msg-ctx-tag"
+              >{{ msg.contextLabel }}</text>
+
+              <view class="aao-bubble" :class="{ 'is-error': msg.failed }">
+                <view v-if="msg.role === 'assistant' && msg.pending && !msg.content" class="aao-thinking">
+                  <text class="aao-thinking-text">{{ aiRuntime.chatStatusText || '思考中…' }}</text>
+                  <view class="aao-dot" />
+                  <view class="aao-dot aao-dot-2" />
+                  <view class="aao-dot aao-dot-3" />
+                </view>
+
+                <view v-else class="aao-rich-body">
+                  <template v-for="(block, bIdx) in parseMessageBlocks(msg.content)" :key="bIdx">
+                    <view v-if="block.kind === 'code'" class="aao-code-block">
+                      <text class="aao-code-text">{{ block.text }}</text>
+                    </view>
+                    <view v-else-if="block.kind === 'empty'" class="aao-line-gap" />
+                    <view v-else class="aao-line">
+                      <template v-for="(seg, sIdx) in block.segments" :key="sIdx">
+                        <text v-if="seg.kind === 'bold'" class="aao-seg-bold">{{ seg.text }}</text>
+                        <text v-else-if="seg.kind === 'code'" class="aao-seg-code">{{ seg.text }}</text>
+                        <text v-else class="aao-seg-text">{{ seg.text }}</text>
+                      </template>
+                      <text
+                        v-if="msg.pending && bIdx === parseMessageBlocks(msg.content).length - 1"
+                        class="aao-cursor"
+                        aria-hidden="true"
+                      >▍</text>
+                    </view>
+                  </template>
+                </view>
+              </view>
+
+              <!-- AI 工具执行回执卡（零重复动词前缀；写操作带一键撤销按钮） -->
+              <view
+                v-for="rc in msg.receipts || []"
+                :key="rc.id"
+                class="aao-receipt-card"
+                :class="{
+                  'is-write': rc.group === 'write' && rc.ok,
+                  'is-fail': !rc.ok,
+                  'is-undone': rc.undone
+                }"
+              >
+                <view class="aao-receipt-main">
+                  <AppIcon
+                    v-if="receiptDisplay(rc).showReadIcon"
+                    class="aao-receipt-icon"
+                    name="check"
+                    :size="12"
+                  />
+                  <text
+                    v-if="receiptDisplay(rc).tag"
+                    class="aao-receipt-tag"
+                  >{{ receiptDisplay(rc).tag }}</text>
+                  <text class="aao-receipt-text">{{ receiptDisplay(rc).text }}</text>
+                </view>
+                <button
+                  v-if="rc.group === 'write' && rc.ok && rc.undoPayload"
+                  class="aao-undo-btn"
+                  :disabled="rc.undone"
+                  @click="onUndoReceipt(msg.id, rc.id)"
+                >{{ rc.undone ? '已撤销' : '撤销' }}</button>
+              </view>
+
+              <!-- 联网搜索参考来源（零 v-html） -->
+              <view
+                v-if="msg.role === 'assistant' && msg.sources && msg.sources.length"
+                class="aao-sources-box"
+              >
+                <text class="aao-sources-head">参考来源（{{ msg.sources.length }}）</text>
+                <view class="aao-sources-list">
+                  <button
+                    v-for="(src, sIdx) in msg.sources"
+                    :key="`${msg.id}_src_${sIdx}`"
+                    class="aao-source-chip"
+                    @click="openOrCopySource(src)"
+                  >
+                    <text class="aao-source-title">{{ src.title || src.url || '参考链接' }}</text>
+                    <text v-if="src.url" class="aao-source-host">{{ formatSourceHost(src.url) }}</text>
+                  </button>
+                </view>
+              </view>
+
+              <!-- 失败气泡重试按钮 -->
+              <view
+                v-if="msg.role === 'assistant' && msg.failed && !msg.pending"
+                class="aao-msg-actions"
+              >
+                <button
+                  class="aao-retry-btn"
+                  :disabled="generating"
+                  @click="retryLastFailed"
+                >重试</button>
+              </view>
+
+              <!-- 助手回复操作栏：收藏 / 朗读 / 复制 -->
+              <view
+                v-if="msg.role === 'assistant' && !msg.pending && !msg.failed && msg.content.trim()"
+                class="aao-msg-actions"
+              >
+                <button
+                  class="aao-msg-act-btn"
+                  :class="{ 'is-fav': isReplyFavorited(msg) }"
+                  :aria-label="isReplyFavorited(msg) ? '取消收藏这条回复' : '收藏这条回复'"
+                  @click="toggleFavoriteReply(msg)"
+                >
+                  <text>{{ isReplyFavorited(msg) ? '★ 已收藏' : '☆ 收藏' }}</text>
+                </button>
+                <button
+                  class="aao-msg-act-btn"
+                  :class="{ 'is-active': speakingId === msg.id }"
+                  :aria-label="speakingId === msg.id ? '停止朗读' : '朗读这条回复'"
+                  @click="toggleSpeakReply(msg)"
+                >
+                  <AppIcon name="volume" :size="12" />
+                  <text>{{ speakingId === msg.id ? '停止' : '朗读' }}</text>
+                </button>
+                <button
+                  class="aao-msg-act-btn"
+                  @click="copyPlainText(msg.content, '已复制回复')"
+                >复制</button>
+              </view>
+
+              <!-- 截断一键续写提示条 -->
+              <view
+                v-if="msg.role === 'assistant' && msg.truncated && !msg.pending && !generating && msg.content"
+                class="aao-continue-row"
+              >
+                <text class="aao-continue-hint">回复因长度上限截断</text>
+                <button
+                  class="aao-continue-btn"
+                  @click="continueMessage(msg.id)"
+                >继续生成 / 续写</button>
+              </view>
+            </view>
+          </view>
+
+          <!-- 输入区上方轻量联网搜索开关 + 运行态提示 -->
+          <view class="aao-compose-meta">
+            <button
+              class="aao-web-pill"
+              :class="{ 'is-on': webSearchActive, 'is-unready': !webSearchConfigured }"
+              :aria-pressed="webSearchActive"
+              @click="toggleWebSearch"
+            >
+              <text class="aao-web-dot" aria-hidden="true" />
+              <text>🌐 联网搜索</text>
+              <text class="aao-web-state">{{ webSearchActive ? '开' : (webSearchConfigured ? '关' : '未配') }}</text>
+            </button>
+            <button
+              v-if="generating"
+              class="aao-stop-pill"
+              aria-label="停止生成"
+              @click="stopGeneration"
+            >停止生成</button>
+          </view>
+
+          <!-- 输入区 -->
+          <view class="aao-input-bar">
+            <textarea
+              v-model="inputText"
+              class="aao-input"
+              :maxlength="800"
+              :auto-height="true"
+              confirm-type="send"
+              placeholder="问难句、问选哪题，或说“帮我收藏这个词”…"
+              aria-label="向 AI 助教提问"
+              @confirm="onSend"
+            />
+            <button
+              v-if="generating"
+              class="aao-send-btn is-stop"
+              aria-label="停止生成"
+              @click="stopGeneration"
+            >
+              <text class="aao-stop-square" />
+            </button>
+            <button
+              v-else
+              class="aao-send-btn"
+              :disabled="!inputText.trim()"
+              aria-label="发送消息"
+              @click="onSend"
+            >
+              <AppIcon name="send" :size="17" />
+            </button>
+          </view>
+        </template>
+
+        <!-- ═══ 模式 2：内嵌魔性串词小剧场 ═══ -->
+        <template v-else>
+          <view class="aao-story-scroll">
+            <!-- 画风切换 -->
+            <view class="aao-story-style-row">
+              <button
+                v-for="opt in styleOptions"
+                :key="opt.value"
+                class="aao-story-style-pill"
+                :class="{ on: aiRuntime.storyStyle === opt.value }"
+                @click="aiRuntime.setStoryStyle(opt.value)"
+              >{{ opt.label }}</button>
+            </view>
+
+            <!-- 本场主角词 -->
+            <view class="aao-story-words-head">
+              <text class="aao-story-label">本场主角词（{{ aiRuntime.storyWordPool.length }}）</text>
+              <button
+                class="aao-story-swap"
+                :disabled="aiRuntime.storyRunning"
+                @click="refreshStoryBatch"
+              >
+                <AppIcon name="shuffle" :size="12" />
+                <text>换一批</text>
+              </button>
+            </view>
+            <view v-if="aiRuntime.storyWordPool.length > 0" class="aao-story-word-bar">
+              <button
+                v-for="item in aiRuntime.storyWordPool"
+                :key="item.id"
+                class="aao-story-word-chip"
+                :class="{ 'is-selected': isStoryWordSelected(item.id) }"
+                @click="toggleStoryWord(item)"
+              >{{ item.word }}</button>
+            </view>
+
+            <view v-if="aiRuntime.storyError" class="aao-story-err">
+              <text class="aao-story-err-text">{{ aiRuntime.storyError }}</text>
+            </view>
+
+            <!-- 当前生成/已生成短文 -->
+            <view v-if="activeStoryText || aiRuntime.storyRunning" class="aao-story-card">
+              <view class="aao-story-card-head">
+                <text class="aao-story-style-tag">{{ storyStyleLabel(aiRuntime.storyStyle) }}</text>
+                <text v-if="aiRuntime.storyRunning" class="aao-story-streaming">创作中…</text>
+                <view v-else-if="activeStoryText" class="aao-story-card-acts">
+                  <button
+                    class="aao-msg-act-btn"
+                    :class="{ 'is-fav': isStoryCardFavorited(currentStoryRecord) }"
+                    @click="toggleFavoriteStoryCard(currentStoryRecord)"
+                  >{{ isStoryCardFavorited(currentStoryRecord) ? '★ 已收藏' : '☆ 收藏' }}</button>
+                  <button
+                    class="aao-msg-act-btn"
+                    :class="{ 'is-active': speakingId === 'story_cur' }"
+                    @click="toggleReadStoryText(activeStoryText, 'story_cur')"
+                  >{{ speakingId === 'story_cur' ? '停止' : '朗读' }}</button>
+                  <button
+                    class="aao-msg-act-btn"
+                    @click="copyPlainText(activeStoryText, '短剧已复制')"
+                  >复制</button>
+                </view>
+              </view>
+
+              <view v-if="aiRuntime.storyRunning && !activeStoryText" class="aao-thinking">
+                <text class="aao-thinking-text">正在构思魔性剧情</text>
                 <view class="aao-dot" />
                 <view class="aao-dot aao-dot-2" />
                 <view class="aao-dot aao-dot-3" />
               </view>
-
-              <view v-else class="aao-rich-body">
-                <template v-for="(block, bIdx) in parseMessageBlocks(msg.content)" :key="bIdx">
-                  <view v-if="block.kind === 'code'" class="aao-code-block">
-                    <text class="aao-code-text">{{ block.text }}</text>
-                  </view>
-                  <view v-else-if="block.kind === 'empty'" class="aao-line-gap" />
-                  <view v-else class="aao-line">
-                    <template v-for="(seg, sIdx) in block.segments" :key="sIdx">
-                      <text v-if="seg.kind === 'bold'" class="aao-seg-bold">{{ seg.text }}</text>
-                      <text v-else-if="seg.kind === 'code'" class="aao-seg-code">{{ seg.text }}</text>
-                      <text v-else class="aao-seg-text">{{ seg.text }}</text>
-                    </template>
-                    <text
-                      v-if="msg.pending && bIdx === parseMessageBlocks(msg.content).length - 1"
-                      class="aao-cursor"
-                      aria-hidden="true"
-                    >▍</text>
-                  </view>
+              <view v-else class="aao-story-body">
+                <template v-for="(seg, sIdx) in storySegments" :key="sIdx">
+                  <button
+                    v-if="seg.word"
+                    class="aao-inline-word"
+                    :class="{ 'is-active': isStoryWordSelected(seg.word.id) }"
+                    @click="toggleStoryWord(seg.word)"
+                  >{{ seg.text }}</button>
+                  <text v-else class="aao-inline-text">{{ seg.text }}</text>
                 </template>
+                <text v-if="aiRuntime.storyRunning" class="aao-cursor" aria-hidden="true">▍</text>
               </view>
             </view>
 
-            <!-- 截断一键续写提示条（零工具流式 / 工具非流式 / 本地均适用） -->
-            <view
-              v-if="msg.role === 'assistant' && msg.truncated && !msg.pending && !generating && msg.content"
-              class="aao-continue-row"
-            >
-              <text class="aao-continue-hint">回复因长度上限截断</text>
-              <button
-                class="aao-continue-btn"
-                @click="continueMessage(msg)"
-              >继续生成 / 续写</button>
+            <view v-else class="aao-empty aao-story-empty">
+              <text class="aao-empty-title">边刷词边听魔性小剧场</text>
+              <text class="aao-empty-sub">点击下方「开始生成」，收起抽屉也能在后台继续写完。</text>
             </view>
 
-            <!-- AI 工具执行回执卡（写操作带一键撤销按钮） -->
-            <view
-              v-for="(rc, rIdx) in msg.receipts || []"
-              :key="`${msg.id}_rc_${rIdx}`"
-              class="aao-receipt-card"
-              :class="{
-                'is-write': rc.group === 'write' && rc.ok,
-                'is-fail': !rc.ok,
-                'is-undone': rc.undone
-              }"
-            >
-              <view class="aao-receipt-main">
-                <text class="aao-receipt-tag">
-                  {{ rc.undone ? '已撤销' : (rc.group === 'write' ? '已执行写入' : (rc.ok ? '已读取' : '已拦截')) }}
+            <!-- 点词展开词卡 -->
+            <view v-if="selectedStoryWords.length > 0" class="aao-story-detail-list">
+              <view
+                v-for="w in selectedStoryWords"
+                :key="w.id"
+                class="aao-story-detail-card"
+              >
+                <view class="aao-story-detail-top">
+                  <view class="aao-story-detail-info">
+                    <text class="aao-story-detail-word">{{ w.word }}</text>
+                    <text v-if="w.phonetic" class="aao-story-detail-ph">{{ w.phonetic }}</text>
+                  </view>
+                  <view class="aao-story-detail-btns">
+                    <button
+                      class="aao-msg-act-btn"
+                      :class="{ 'is-active': speakingId === `w_${w.id}` }"
+                      @click="playSingleWord(w)"
+                    >
+                      <AppIcon name="volume" :size="12" />
+                    </button>
+                    <button
+                      class="aao-msg-act-btn"
+                      @click="removeStoryWord(w.id)"
+                    >
+                      <AppIcon name="close" :size="12" />
+                    </button>
+                  </view>
+                </view>
+                <text class="aao-story-detail-mean">{{ w.pos ? `${w.pos} ` : '' }}{{ w.meaning }}</text>
+                <text v-if="rareInfoFor(w.word)" class="aao-story-rare">
+                  僻义：{{ rareInfoFor(w.word)!.highlight }}（{{ rareInfoFor(w.word)!.tip }}）
                 </text>
-                <text class="aao-receipt-text">{{ rc.summary }}</text>
               </view>
-              <button
-                v-if="rc.group === 'write' && rc.ok && rc.undoPayload"
-                class="aao-undo-btn"
-                :disabled="rc.undone"
-                @click="onUndoReceipt(rc)"
-              >{{ rc.undone ? '已撤销' : '撤销' }}</button>
+            </view>
+
+            <!-- 往期短剧切换 -->
+            <view v-if="aiRuntime.storyHistory.length > 0" class="aao-story-history">
+              <view class="aao-story-words-head">
+                <text class="aao-story-label">往期短剧（{{ aiRuntime.storyHistory.length }}）</text>
+              </view>
+              <view
+                v-for="rec in aiRuntime.storyHistory"
+                :key="rec.id"
+                class="aao-hist-item"
+              >
+                <view class="aao-hist-head" @click="toggleHistoryItem(rec.id)">
+                  <text class="aao-story-style-tag">{{ storyStyleLabel(rec.style) }}</text>
+                  <text class="aao-hist-preview">{{ previewStory(rec.content) }}</text>
+                </view>
+                <view v-if="expandedHistoryId === rec.id" class="aao-hist-body">
+                  <text class="aao-hist-full">{{ rec.content }}</text>
+                  <view class="aao-story-card-acts">
+                    <button
+                      class="aao-msg-act-btn"
+                      :class="{ 'is-fav': isStoryCardFavorited(rec) }"
+                      @click.stop="toggleFavoriteStoryCard(rec)"
+                    >{{ isStoryCardFavorited(rec) ? '★ 已收藏' : '☆ 收藏' }}</button>
+                    <button
+                      class="aao-msg-act-btn"
+                      :class="{ 'is-active': speakingId === `hist_${rec.id}` }"
+                      @click.stop="toggleReadStoryText(rec.content, `hist_${rec.id}`)"
+                    >{{ speakingId === `hist_${rec.id}` ? '停止' : '朗读' }}</button>
+                    <button
+                      class="aao-msg-act-btn"
+                      @click.stop="copyPlainText(rec.content, '短剧已复制')"
+                    >复制</button>
+                  </view>
+                </view>
+              </view>
             </view>
           </view>
-        </view>
 
-        <!-- 输入区（兼容软键盘 --keyboard-height） -->
-        <view class="aao-input-bar">
-          <textarea
-            v-model="inputText"
-            class="aao-input"
-            :maxlength="800"
-            :auto-height="true"
-            confirm-type="send"
-            placeholder="问难句、问选哪题，或说“帮我收藏这个词”…"
-            aria-label="向 AI 助教提问"
-            @confirm="onSend"
-          />
-          <button
-            v-if="generating"
-            class="aao-send-btn is-stop"
-            aria-label="停止生成"
-            @click="stopGeneration"
-          >
-            <text class="aao-stop-square" />
-          </button>
-          <button
-            v-else
-            class="aao-send-btn"
-            :disabled="!inputText.trim()"
-            aria-label="发送消息"
-            @click="onSend"
-          >
-            <AppIcon name="send" :size="17" />
-          </button>
-        </view>
+          <!-- 小剧场底部动作条 -->
+          <view class="aao-story-footer">
+            <button
+              v-if="aiRuntime.storyRunning"
+              class="aao-story-main-btn is-stop"
+              @click="aiRuntime.stopStoryGeneration()"
+            >停止生成</button>
+            <template v-else>
+              <button
+                class="aao-story-sec-btn"
+                :disabled="!aiRuntime.storyWordPool.length"
+                @click="copyStoryPrompt"
+              >复制 Prompt</button>
+              <button
+                class="aao-story-main-btn"
+                :disabled="!aiRuntime.storyWordPool.length || !hasAnyEngine"
+                @click="startStoryGen"
+              >{{ activeStoryText ? '再来一篇' : '开始生成' }}</button>
+            </template>
+          </view>
+        </template>
       </view>
     </view>
   </view>
+  <!-- 全局常驻小剧场弹窗：置于悬浮球显隐之外，确保任意 Tab/子页与 AI 页均可弹出 -->
+  <StoryTheaterModal :open="aiRuntime.storyGlobalOpen" @close="aiRuntime.closeStoryModal()" />
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
+import StoryTheaterModal from '@/components/StoryTheaterModal.vue';
+import { useTTS } from '@/composables/useTTS';
 import { getRareMeaning } from '@/data/rareMeanings';
 import { useAiContextStore } from '@/stores/aiContext';
+import { useAiRuntimeStore, type AiChatReceiptItem, type AiRuntimeMessage, type AiRuntimeSource } from '@/stores/aiRuntime';
 import { useExamStore } from '@/stores/exam';
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
-import {
-  buildAgentRequestBody,
-  buildAgentSystemPrompt,
-  executeAiToolCall,
-  getActiveAiTools,
-  parseToolCallsFromResponse,
-  type AgentMessage,
-  type AiToolRuntime,
-  type ToolExecutionReceipt
-} from '@/utils/aiAgentTools';
+import { formatToolReceiptDisplay } from '@/utils/aiAgentTools';
 import { AI_TOOL_META, getActiveAiToolIds } from '@/utils/aiComplexity';
-import { buildContinuePrompt, resolveEndpoint, translateNetworkError, describeHttpError } from '@/utils/chat';
-import { cancelCloudStream, streamChat } from '@/utils/cloudStream';
-import { lookupCoreWord } from '@/utils/examPlugins/readingPartA';
-import { localDateKey } from '@/utils/heatmap';
-import { generateStream as localGenerateStream, runLocalExclusive } from '@/utils/localModel';
-
-interface UiReceipt extends ToolExecutionReceipt {
-  undone?: boolean;
-}
-
-interface UiMessage {
-  id: string;
-  role: 'user' | 'assistant';
-  content: string;
-  pending?: boolean;
-  error?: boolean;
-  truncated?: boolean;
-  receipts?: UiReceipt[];
-}
+import { resolveWebSearchEndpoint } from '@/utils/webSearch';
+import type { WordItem } from '@/utils/quiz';
+import {
+  STORY_STYLE_OPTIONS,
+  buildStoryPrompt,
+  parseStorySegments,
+  type StoryRecord,
+  type StoryStyle
+} from '@/utils/storyTheater';
 
 interface TextSeg {
   kind: 'text' | 'bold' | 'code';
@@ -287,7 +629,7 @@ const ORB_SIZE = 48;
 const EDGE_MARGIN = 10;
 const DRAG_THRESHOLD_PX = 7;
 const TOP_SAFE_GAP = 72;
-const BOTTOM_SAFE_GAP = 140; // 避开底部导航栏与右下 MusicOrb
+const BOTTOM_SAFE_GAP = 140;
 const TOTAL_TOOL_COUNT = Object.keys(AI_TOOL_META).length;
 
 const quickPrompts = [
@@ -297,7 +639,6 @@ const quickPrompts = [
   '帮我收藏重点词'
 ];
 
-// 跨页面共享悬浮球位置（避免切页时闪烁回默认点）
 const sharedPos = ref<OrbPoint | null>(null);
 
 const settings = useSettingsStore();
@@ -305,8 +646,11 @@ const lab = useLabStore();
 const progress = useProgressStore();
 const exam = useExamStore();
 const aiContext = useAiContextStore();
+const aiRuntime = useAiRuntimeStore();
+const { speak, stop: stopTTS } = useTTS();
 
 const orbEl = ref<HTMLElement | null>(null);
+const handleBarEl = ref<HTMLElement | null>(null);
 const msgListEl = ref<HTMLElement | null>(null);
 
 const isDragging = ref(false);
@@ -314,26 +658,51 @@ const isSnapping = ref(false);
 const drawerMounted = ref(false);
 const drawerOpen = ref(false);
 
-const preferredEngine = ref<'cloud' | 'local'>('cloud');
-const messages = ref<UiMessage[]>([]);
-const inputText = ref('');
-const generating = ref(false);
+/* ── 抽屉顶部拖动杠：三档吸附（56vh / 82vh / 92vh）+ 下滑最小化 ── */
+type DrawerHeightTier = 'half' | 'tall' | 'full';
+const DRAWER_TIER_VH: Record<DrawerHeightTier, number> = {
+  half: 56,
+  tall: 82,
+  full: 92
+};
+const DISMISS_DRAG_PX = 88;
+const drawerTier = ref<DrawerHeightTier>('half');
+const drawerDragging = ref(false);
+const drawerDragHeightPx = ref<number | null>(null);
+const drawerDragTranslateY = ref(0);
 
-let runId = 0;
+const drawerDynamicStyle = computed<Record<string, string>>(() => {
+  const style: Record<string, string> = {
+    height: drawerDragHeightPx.value !== null
+      ? `${Math.round(drawerDragHeightPx.value)}px`
+      : `${DRAWER_TIER_VH[drawerTier.value]}vh`
+  };
+  if (drawerDragging.value && drawerDragTranslateY.value > 0) {
+    style.transform = `translate3d(0, ${Math.round(drawerDragTranslateY.value)}px, 0)`;
+  }
+  return style;
+});
+
+const inputText = ref('');
+const speakingId = ref('');
+const selectedStoryWords = ref<WordItem[]>([]);
+const expandedHistoryId = ref('');
+
+let ttsToken = 0;
 let drawerUnmountTimer: ReturnType<typeof setTimeout> | null = null;
 let snapTimer: ReturnType<typeof setTimeout> | null = null;
 let rafOpenId = 0;
 
-/* ── 引擎与能力状态 ── */
+/* ── 统一状态映射 ── */
+const styleOptions = STORY_STYLE_OPTIONS;
+const messages = computed(() => aiRuntime.messages);
+const generating = computed(() => aiRuntime.chatRunning);
 const hasCloud = computed(() => lab.cloudReady && lab.ai.network === true);
 const hasLocal = computed(() => lab.localLoaded);
 const hasAnyEngine = computed(() => hasCloud.value || hasLocal.value);
 const canSwitchEngine = computed(() => hasCloud.value && hasLocal.value);
-const activeEngine = computed<'cloud' | 'local'>(() => {
-  if (hasCloud.value && hasLocal.value) return preferredEngine.value;
-  if (hasCloud.value) return 'cloud';
-  return 'local';
-});
+const activeEngine = computed(() => aiRuntime.activeChatEngine);
+const activeStoryEngine = computed(() => aiRuntime.activeStoryEngine);
 
 const engineStatusText = computed(() => {
   if (hasCloud.value) return '云端通道就绪';
@@ -352,12 +721,309 @@ const toolBadgeText = computed(() =>
   activeToolCount.value === 0 ? '零工具极简' : `${activeToolCount.value}/${TOTAL_TOOL_COUNT} 工具`
 );
 
+const webSearchConfigured = computed(() => {
+  if (!lab.ai.network) return false;
+  const endpoint = resolveWebSearchEndpoint(settings.webSearchProvider, settings.webSearchEndpoint);
+  if (!/^https?:\/\/[^\s/]+/i.test(endpoint)) return false;
+  if (settings.webSearchProvider !== 'custom' && !settings.webSearchKey.trim()) return false;
+  return true;
+});
+const webSearchActive = computed(() => settings.webSearchEnabled && webSearchConfigured.value);
+
+function toggleWebSearch() {
+  if (!lab.ai.network) {
+    uni.showToast({ title: '请先在设置中开启「联网」总开关', icon: 'none', duration: 1800 });
+    return;
+  }
+  if (!webSearchConfigured.value) {
+    uni.showToast({ title: '请先前往「设置 → AI 私教 → 联网搜索 API」配置密钥', icon: 'none', duration: 2200 });
+    return;
+  }
+  const next = !settings.webSearchEnabled;
+  settings.setWebSearchConfig({ webSearchEnabled: next });
+  uni.showToast({ title: next ? '已开启联网搜索' : '已关闭联网搜索', icon: 'none', duration: 1200 });
+}
+
+function formatSourceHost(url?: string): string {
+  if (!url) return '';
+  try {
+    return new URL(url).host.replace(/^www\./i, '');
+  } catch {
+    return url.slice(0, 28);
+  }
+}
+
+function openOrCopySource(src: AiRuntimeSource) {
+  const target = src.url || src.title;
+  if (!target) return;
+  copyPlainText(target, src.url ? '已复制来源链接' : '已复制来源标题');
+}
+
 const orbAnchorStyle = computed<Record<string, string>>(() => {
   const pos = sharedPos.value ?? computeDefaultPosition();
   return {
     transform: `translate3d(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px, 0)`
   };
 });
+
+/* ── 内嵌小剧场衍生状态 ── */
+const activeStoryText = computed(() =>
+  aiRuntime.storyStreamText || aiRuntime.storyCurrent?.content || ''
+);
+
+const currentStoryRecord = computed<StoryRecord | null>(() => {
+  const content = activeStoryText.value.trim();
+  if (!content) return null;
+  if (aiRuntime.storyCurrent && aiRuntime.storyCurrent.content.trim() === content) {
+    return aiRuntime.storyCurrent;
+  }
+  return {
+    id: aiRuntime.storyCurrent?.id || `story_orb_${aiRuntime.storyStyle}_${content.length}`,
+    createdAt: aiRuntime.storyCurrent?.createdAt || Date.now(),
+    style: aiRuntime.storyStyle,
+    wordIds: aiRuntime.storyWordPool.map((w) => w.id),
+    words: aiRuntime.storyWordPool.map((w) => w.word),
+    content
+  };
+});
+
+const storySegments = computed(() =>
+  parseStorySegments(activeStoryText.value, aiRuntime.storyWordPool)
+);
+
+function storyStyleLabel(style: StoryStyle): string {
+  return styleOptions.find((item) => item.value === style)?.label ?? '魔性剧场';
+}
+
+function previewStory(content: string): string {
+  const flat = String(content || '').replace(/\s+/g, ' ').trim();
+  return flat.length > 28 ? `${flat.slice(0, 28)}…` : flat;
+}
+
+function isStoryWordSelected(id: number): boolean {
+  return selectedStoryWords.value.some((w) => w.id === id);
+}
+
+function toggleStoryWord(word: WordItem) {
+  const idx = selectedStoryWords.value.findIndex((w) => w.id === word.id);
+  if (idx >= 0) selectedStoryWords.value.splice(idx, 1);
+  else selectedStoryWords.value.push(word);
+}
+
+function removeStoryWord(id: number) {
+  selectedStoryWords.value = selectedStoryWords.value.filter((w) => w.id !== id);
+}
+
+function rareInfoFor(word: string) {
+  return getRareMeaning(word);
+}
+
+function refreshStoryBatch() {
+  selectedStoryWords.value = [];
+  aiRuntime.refreshStoryWords();
+}
+
+function startStoryGen() {
+  selectedStoryWords.value = [];
+  void aiRuntime.generateStory([...aiRuntime.storyWordPool], aiRuntime.storyStyle, {
+    engine: activeStoryEngine.value
+  });
+}
+
+function copyStoryPrompt() {
+  if (!aiRuntime.storyWordPool.length) return;
+  const built = buildStoryPrompt(aiRuntime.storyWordPool, aiRuntime.storyStyle);
+  copyPlainText(built.combinedPrompt, 'Prompt 已复制');
+}
+
+function toggleHistoryItem(id: string) {
+  expandedHistoryId.value = expandedHistoryId.value === id ? '' : id;
+}
+
+/* ── 工具回执去重展示 ── */
+function receiptDisplay(rc: AiChatReceiptItem) {
+  return formatToolReceiptDisplay(rc);
+}
+
+function onUndoReceipt(msgId: string, receiptId: string) {
+  aiRuntime.undoReceipt(msgId, receiptId);
+}
+
+/* ── 收藏 AI 回复 / 小剧场短剧 ── */
+function isReplyFavorited(msg: AiRuntimeMessage): boolean {
+  return progress.isAiReplyFavorite(msg.id) || progress.isAiReplyFavorite(msg.content);
+}
+
+function toggleFavoriteReply(msg: AiRuntimeMessage) {
+  if (!progress.loaded) progress.init();
+  const added = progress.toggleFavoriteAiReply({
+    id: msg.id,
+    content: msg.content,
+    createdAt: msg.at,
+    contextLabel: msg.contextLabel,
+    model: msg.model,
+    source: 'orb'
+  });
+  uni.showToast({ title: added ? '已收藏回复' : '已取消收藏', icon: 'none', duration: 1200 });
+}
+
+function isStoryCardFavorited(rec: StoryRecord | null): boolean {
+  if (!rec) return false;
+  return progress.isStoryFavorite(rec.id) || progress.isStoryFavorite(rec.content);
+}
+
+function toggleFavoriteStoryCard(rec: StoryRecord | null) {
+  if (!rec) return;
+  if (!progress.loaded) progress.init();
+  const added = progress.toggleFavoriteStory(rec);
+  uni.showToast({ title: added ? '已收藏短剧' : '已取消收藏', icon: 'none', duration: 1200 });
+}
+
+/* ── 朗读与复制 ── */
+function stripForSpeech(raw: string): string {
+  return String(raw || '')
+    .replace(/```[a-zA-Z]*\n?/g, '')
+    .replace(/\*\*/g, '')
+    .replace(/[`#>*]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stopSpeaking() {
+  ttsToken += 1;
+  speakingId.value = '';
+  stopTTS();
+}
+
+function toggleSpeakReply(msg: AiRuntimeMessage) {
+  if (speakingId.value === msg.id) {
+    stopSpeaking();
+    return;
+  }
+  const text = stripForSpeech(msg.content);
+  if (!text) return;
+  const token = ++ttsToken;
+  speakingId.value = msg.id;
+  void speak(text, { lang: 'zh', awaitEnd: true, silent: false })
+    .catch(() => undefined)
+    .finally(() => {
+      if (token === ttsToken && speakingId.value === msg.id) speakingId.value = '';
+    });
+}
+
+function toggleReadStoryText(rawText: string, key: string) {
+  if (speakingId.value === key) {
+    stopSpeaking();
+    return;
+  }
+  const text = stripForSpeech(rawText);
+  if (!text) return;
+  const token = ++ttsToken;
+  speakingId.value = key;
+  void speak(text, { lang: 'zh', awaitEnd: true, silent: false })
+    .catch(() => undefined)
+    .finally(() => {
+      if (token === ttsToken && speakingId.value === key) speakingId.value = '';
+    });
+}
+
+function playSingleWord(w: WordItem) {
+  const key = `w_${w.id}`;
+  const token = ++ttsToken;
+  speakingId.value = key;
+  void speak(w.word, { lang: 'en', silent: false })
+    .catch(() => undefined)
+    .finally(() => {
+      if (token === ttsToken && speakingId.value === key) speakingId.value = '';
+    });
+}
+
+function copyPlainText(text: string, toastTitle: string) {
+  if (!text) return;
+  uni.setClipboardData({
+    data: text,
+    success: () => uni.showToast({ title: toastTitle, icon: 'none', duration: 1200 })
+  });
+}
+
+/* ── 模式切换 & 形态无损切换 ── */
+function switchMode(mode: 'chat' | 'story') {
+  aiRuntime.setOrbMode(mode);
+  if (mode === 'story' && aiRuntime.storyWordPool.length === 0) {
+    aiRuntime.refreshStoryWords();
+  }
+  if (mode === 'chat') scrollToBottom();
+}
+
+function expandActiveMode() {
+  stopSpeaking();
+  if (aiRuntime.orbMode === 'story') {
+    aiRuntime.closeOrb();
+    aiRuntime.openStoryModal();
+    return;
+  }
+  aiRuntime.expandOrbToFullScreenAi();
+}
+
+function openDrawer() {
+  aiRuntime.openOrb();
+}
+
+function closeDrawer() {
+  stopSpeaking();
+  // 仅关闭抽屉视图，绝不中断后台对话或小剧场生成
+  aiRuntime.closeOrb();
+}
+
+function clearConversation() {
+  stopSpeaking();
+  aiRuntime.clearConversation();
+}
+
+function stopGeneration() {
+  aiRuntime.stopChat();
+}
+
+function onQuickPrompt(text: string) {
+  inputText.value = text;
+  if (hasAnyEngine.value) {
+    void onSend();
+  }
+}
+
+async function onSend(arg?: unknown) {
+  const forceInterrupt = arg === true;
+  const prompt = inputText.value.trim();
+  if (!prompt) return;
+  if (generating.value && !forceInterrupt) return;
+  inputText.value = '';
+  scrollToBottom();
+  await aiRuntime.sendMessage(prompt, {
+    engine: activeEngine.value,
+    source: 'orb',
+    forceInterrupt
+  });
+  scrollToBottom();
+}
+
+async function retryLastFailed() {
+  if (generating.value) return;
+  scrollToBottom();
+  await aiRuntime.retryLastFailed({
+    engine: activeEngine.value,
+    source: 'orb'
+  });
+  scrollToBottom();
+}
+
+async function continueMessage(msgId: string) {
+  if (generating.value) return;
+  await aiRuntime.continueMessage(msgId, {
+    engine: activeEngine.value,
+    source: 'orb'
+  });
+  scrollToBottom();
+}
 
 /* ── 纯 GPU 拖动与边缘吸附 ── */
 function readInsetPx(varName: string): number {
@@ -418,7 +1084,7 @@ function restorePosition() {
       return;
     }
   } catch {
-    // 忽略读取异常，回落到默认右侧中上停靠
+    // 忽略异常
   }
   sharedPos.value = computeDefaultPosition();
 }
@@ -427,7 +1093,7 @@ function persistPosition(p: OrbPoint) {
   try {
     uni.setStorageSync(POSITION_KEY, { x: Math.round(p.x), y: Math.round(p.y) });
   } catch {
-    // 忽略写入异常
+    // 忽略异常
   }
 }
 
@@ -597,13 +1263,204 @@ function onViewportResize() {
   }
 }
 
-/* ── 抽屉开合（仅 transform / opacity） ── */
-function openDrawer() {
-  aiContext.orbOpen = true;
+/* ── 抽屉顶部拖动杠纵向手势（隔离内部列表滚动；纯高度/translate3d 调整） ── */
+let boundHandleEl: HTMLElement | null = null;
+let handleTouchId: number | null = null;
+let handleMouseActive = false;
+let handleStartY = 0;
+let handleStartHeightPx = 0;
+let handleLastY = 0;
+let handleLastTime = 0;
+let handleVelocityY = 0;
+
+function resolveHandleEl(): HTMLElement | null {
+  const raw = handleBarEl.value as unknown as { $el?: unknown } | null;
+  if (raw instanceof HTMLElement) return raw;
+  if (raw?.$el instanceof HTMLElement) return raw.$el;
+  return typeof document !== 'undefined'
+    ? (document.querySelector('.aao-handle-bar') as HTMLElement | null)
+    : null;
 }
 
-function closeDrawer() {
-  aiContext.closeOrb();
+function tierHeightPx(tier: DrawerHeightTier): number {
+  const { vh } = viewportSize();
+  return (DRAWER_TIER_VH[tier] / 100) * vh;
+}
+
+function beginHandleDrag(clientY: number) {
+  handleStartY = clientY;
+  handleLastY = clientY;
+  handleLastTime = Date.now();
+  handleVelocityY = 0;
+  handleStartHeightPx = tierHeightPx(drawerTier.value);
+  drawerDragging.value = true;
+  drawerDragHeightPx.value = handleStartHeightPx;
+  drawerDragTranslateY.value = 0;
+}
+
+function moveHandleDrag(clientY: number) {
+  if (!drawerDragging.value) return;
+  const now = Date.now();
+  const dt = Math.max(1, now - handleLastTime);
+  handleVelocityY = (clientY - handleLastY) / dt;
+  handleLastY = clientY;
+  handleLastTime = now;
+
+  const dy = clientY - handleStartY;
+  const halfPx = tierHeightPx('half');
+  const fullPx = tierHeightPx('full');
+  const candidate = handleStartHeightPx - dy;
+
+  if (candidate >= halfPx) {
+    drawerDragHeightPx.value = Math.min(fullPx, candidate);
+    drawerDragTranslateY.value = 0;
+  } else {
+    drawerDragHeightPx.value = halfPx;
+    drawerDragTranslateY.value = Math.max(0, halfPx - candidate);
+  }
+}
+
+function finishHandleDrag(cancelled: boolean) {
+  if (!drawerDragging.value) return;
+  const curHeight = drawerDragHeightPx.value ?? handleStartHeightPx;
+  const pullDown = drawerDragTranslateY.value;
+  const vy = handleVelocityY;
+  drawerDragging.value = false;
+  drawerDragHeightPx.value = null;
+  drawerDragTranslateY.value = 0;
+
+  if (cancelled) return;
+
+  // 下滑超过 88px 或快速下甩 -> 平滑最小化为悬浮球，绝不打断后台任务
+  if (pullDown >= DISMISS_DRAG_PX || (pullDown > 28 && vy > 0.55)) {
+    drawerTier.value = 'half';
+    closeDrawer();
+    return;
+  }
+
+  // 快速上甩 / 下甩优先切档
+  if (vy < -0.55) {
+    drawerTier.value = drawerTier.value === 'half' ? 'tall' : 'full';
+    return;
+  }
+  if (vy > 0.55) {
+    if (drawerTier.value === 'full') drawerTier.value = 'tall';
+    else if (drawerTier.value === 'tall') drawerTier.value = 'half';
+    else {
+      drawerTier.value = 'half';
+      closeDrawer();
+    }
+    return;
+  }
+
+  // 慢速释放：吸附至最近的高度档位（half 56vh / tall 82vh / full 92vh）
+  const tiers: DrawerHeightTier[] = ['half', 'tall', 'full'];
+  let best: DrawerHeightTier = 'half';
+  let minDiff = Infinity;
+  for (const t of tiers) {
+    const diff = Math.abs(curHeight - tierHeightPx(t));
+    if (diff < minDiff) {
+      minDiff = diff;
+      best = t;
+    }
+  }
+  drawerTier.value = best;
+}
+
+function findHandleTouch(ev: TouchEvent): Touch | null {
+  if (handleTouchId === null) return null;
+  for (const list of [ev.touches, ev.changedTouches]) {
+    for (let i = 0; i < list.length; i += 1) {
+      if (list[i].identifier === handleTouchId) return list[i];
+    }
+  }
+  return null;
+}
+
+function onHandleTouchStart(ev: TouchEvent) {
+  ev.stopPropagation();
+  if (ev.cancelable) ev.preventDefault();
+  if (handleTouchId !== null) return;
+  const t = ev.touches[0] || ev.changedTouches[0];
+  if (!t) return;
+  handleTouchId = t.identifier;
+  beginHandleDrag(t.clientY);
+}
+
+function onHandleTouchMove(ev: TouchEvent) {
+  ev.stopPropagation();
+  if (ev.cancelable) ev.preventDefault();
+  const t = findHandleTouch(ev);
+  if (!t) return;
+  moveHandleDrag(t.clientY);
+}
+
+function onHandleTouchEnd(ev: TouchEvent) {
+  ev.stopPropagation();
+  if (ev.cancelable) ev.preventDefault();
+  if (handleTouchId === null || !findHandleTouch(ev)) return;
+  handleTouchId = null;
+  finishHandleDrag(false);
+}
+
+function onHandleTouchCancel(ev: TouchEvent) {
+  ev.stopPropagation();
+  if (ev.cancelable) ev.preventDefault();
+  if (handleTouchId === null || !findHandleTouch(ev)) return;
+  handleTouchId = null;
+  finishHandleDrag(true);
+}
+
+function onHandleMouseDown(ev: MouseEvent) {
+  if (ev.button !== 0) return;
+  ev.stopPropagation();
+  ev.preventDefault();
+  handleMouseActive = true;
+  beginHandleDrag(ev.clientY);
+  window.addEventListener('mousemove', onHandleMouseMove);
+  window.addEventListener('mouseup', onHandleMouseUp);
+}
+
+function onHandleMouseMove(ev: MouseEvent) {
+  if (!handleMouseActive) return;
+  moveHandleDrag(ev.clientY);
+}
+
+function onHandleMouseUp() {
+  if (!handleMouseActive) return;
+  handleMouseActive = false;
+  window.removeEventListener('mousemove', onHandleMouseMove);
+  window.removeEventListener('mouseup', onHandleMouseUp);
+  finishHandleDrag(false);
+}
+
+function bindHandleListeners() {
+  const el = resolveHandleEl();
+  if (!el || el === boundHandleEl) return;
+  unbindHandleListeners();
+  boundHandleEl = el;
+  el.addEventListener('touchstart', onHandleTouchStart, { passive: false });
+  el.addEventListener('touchmove', onHandleTouchMove, { passive: false });
+  el.addEventListener('touchend', onHandleTouchEnd, { passive: false });
+  el.addEventListener('touchcancel', onHandleTouchCancel, { passive: false });
+  el.addEventListener('mousedown', onHandleMouseDown);
+}
+
+function unbindHandleListeners() {
+  if (boundHandleEl) {
+    boundHandleEl.removeEventListener('touchstart', onHandleTouchStart);
+    boundHandleEl.removeEventListener('touchmove', onHandleTouchMove);
+    boundHandleEl.removeEventListener('touchend', onHandleTouchEnd);
+    boundHandleEl.removeEventListener('touchcancel', onHandleTouchCancel);
+    boundHandleEl.removeEventListener('mousedown', onHandleMouseDown);
+    boundHandleEl = null;
+  }
+  handleTouchId = null;
+  if (handleMouseActive && typeof window !== 'undefined') {
+    handleMouseActive = false;
+    window.removeEventListener('mousemove', onHandleMouseMove);
+    window.removeEventListener('mouseup', onHandleMouseUp);
+  }
 }
 
 function mountDrawerAnim() {
@@ -611,7 +1468,13 @@ function mountDrawerAnim() {
     clearTimeout(drawerUnmountTimer);
     drawerUnmountTimer = null;
   }
+  drawerDragging.value = false;
+  drawerDragHeightPx.value = null;
+  drawerDragTranslateY.value = 0;
   drawerMounted.value = true;
+  void nextTick(() => {
+    bindHandleListeners();
+  });
   if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
     if (rafOpenId) window.cancelAnimationFrame(rafOpenId);
     rafOpenId = window.requestAnimationFrame(() => {
@@ -631,6 +1494,10 @@ function unmountDrawerAnim() {
     window.cancelAnimationFrame(rafOpenId);
     rafOpenId = 0;
   }
+  unbindHandleListeners();
+  drawerDragging.value = false;
+  drawerDragHeightPx.value = null;
+  drawerDragTranslateY.value = 0;
   drawerOpen.value = false;
   if (drawerUnmountTimer !== null) clearTimeout(drawerUnmountTimer);
   drawerUnmountTimer = setTimeout(() => {
@@ -647,7 +1514,7 @@ function scrollToBottom() {
   });
 }
 
-/* ── 零 v-html 安全分段解析（支持代码块 / **加粗** / `行内代码`） ── */
+/* ── 零 v-html 安全分段解析 ── */
 function parseInlineSegments(line: string): TextSeg[] {
   const segs: TextSeg[] = [];
   const pattern = /(\*\*[^*]+\*\*|`[^`]+`)/g;
@@ -710,662 +1577,67 @@ function parseMessageBlocks(raw: string): ParsedBlock[] {
   return blocks;
 }
 
-/* ── AI 工具运行时 & 一键撤销 ── */
-function buildToolRuntime(): AiToolRuntime {
-  return {
-    getStudySummary: () => {
-      if (!progress.loaded) progress.init();
-      if (!exam.loaded) exam.init();
-      const todayKey = localDateKey();
-      const todayLog = progress.dailyLog[todayKey];
-      const wanted = progress.wantedWords(8).map((w) => ({
-        word: w.word,
-        meaning: w.meaning,
-        wrongCount: progress.wrongCountOf(w.id)
-      }));
-      return {
-        totalWords: progress.total,
-        mastered: progress.mastered,
-        learning: progress.learning,
-        dueCount: progress.dueCount,
-        mistakeCount: progress.mistakes.length,
-        todayStudied: todayLog?.studied ?? 0,
-        todayCorrect: todayLog?.correct ?? 0,
-        topWeakWords: wanted,
-        examArchiveCount: exam.archive.length,
-        examWrongCount: exam.wrongQuestions.length
-      };
-    },
-    getCurrentContext: () => {
-      if (!contextEnabled.value) {
-        return { disabled: true, note: '用户已关闭当前上下文读取开关。' };
-      }
-      return {
-        context: aiContext.current,
-        summary: aiContext.formatContextSummary()
-      };
-    },
-    lookupWordLocation: ({ word }) => {
-      const hit = lookupCoreWord(word);
-      const rare = getRareMeaning(word);
-      if (!hit) {
-        return { found: false, word, message: '未在核心 2192 词库中找到该词。', rare };
-      }
-      return {
-        found: true,
-        wordId: hit.id,
-        word: hit.word,
-        phonetic: hit.phonetic,
-        pos: hit.pos,
-        meaning: hit.meaning,
-        unit: hit.unit,
-        lesson: hit.lesson ?? null,
-        wrongCount: progress.wrongCountOf(hit.id),
-        favorite: progress.isWordFavorite(hit.id),
-        note: progress.getWordNote(hit.id) || '',
-        rare
-      };
-    },
-    getExamMistakes: ({ limit = 5 }) => {
-      const cap = Math.max(1, Math.min(15, Math.floor(limit)));
-      return exam.wrongQuestions.slice(0, cap);
-    },
-    favoriteWord: ({ word, note }) => {
-      const hit = lookupCoreWord(word);
-      if (!hit) {
-        throw new Error(`未在核心词库中找到单词「${word}」`);
-      }
-      const prevFav = progress.isWordFavorite(hit.id);
-      const prevNote = progress.getWordNote(hit.id) || '';
-      progress.setWordFavorite(hit.id, true, note || prevNote || undefined);
-      return {
-        summary: `已收藏核心词「${hit.word}」${note ? `（笔记：${note}）` : ''}。`,
-        data: { wordId: hit.id, word: hit.word, unit: hit.unit, lesson: hit.lesson },
-        undoLabel: `撤销收藏「${hit.word}」`,
-        undoPayload: {
-          action: 'unfavorite_word',
-          wordId: hit.id,
-          word: hit.word,
-          prevFav,
-          prevNote
-        }
-      };
-    },
-    addWordMistake: ({ word, reason }) => {
-      const hit = lookupCoreWord(word);
-      if (!hit) {
-        throw new Error(`未在核心词库中找到单词「${word}」`);
-      }
-      const wasPresent = progress.mistakes.some((item) => item.wordId === hit.id);
-      progress.recordMistake(hit.id, 'study');
-      return {
-        summary: `已将「${hit.word}」加入错题本${reason ? `（${reason}）` : ''}。`,
-        data: { wordId: hit.id, word: hit.word },
-        undoLabel: `撤回错词「${hit.word}」`,
-        undoPayload: {
-          action: 'remove_word_mistake',
-          wordId: hit.id,
-          word: hit.word,
-          wasPresent
-        }
-      };
-    },
-    favoriteQuestion: ({ passageId, questionId }) => {
-      const targetPassageId = passageId || aiContext.current?.passageId || exam.activePassage?.id || '';
-      if (!targetPassageId) {
-        throw new Error('缺少篇章 ID，请先打开一篇阅读真题。');
-      }
-      const record = exam.archive.find((p) => p.id === targetPassageId);
-      const prevFav = Boolean(record?.favoriteQuestionIds?.includes(questionId));
-      exam.setQuestionFavorite(targetPassageId, questionId, true);
-      return {
-        summary: '已收藏当前阅读题目（防存档淘汰）。',
-        data: { passageId: targetPassageId, questionId },
-        undoLabel: '撤销收藏题目',
-        undoPayload: {
-          action: 'unfavorite_question',
-          passageId: targetPassageId,
-          questionId,
-          prevFav
-        }
-      };
-    },
-    favoritePassage: ({ passageId }) => {
-      const targetPassageId = passageId || aiContext.current?.passageId || exam.activePassage?.id || '';
-      if (!targetPassageId) {
-        throw new Error('缺少篇章 ID。');
-      }
-      const record = exam.archive.find((p) => p.id === targetPassageId);
-      const prevFav = Boolean(record?.favorite);
-      exam.setPassageFavorite(targetPassageId, true);
-      return {
-        summary: `已收藏阅读篇章「${record?.title || targetPassageId}」。`,
-        data: { passageId: targetPassageId },
-        undoLabel: '撤销收藏篇章',
-        undoPayload: {
-          action: 'unfavorite_passage',
-          passageId: targetPassageId,
-          prevFav
-        }
-      };
-    }
-  };
-}
+/* ── 兼容旧页面通过 aiContext.openOrbWithPrompt() 唤起悬浮球 ── */
+watch(
+  () => aiContext.orbOpen,
+  (isOpen) => {
+    if (!isOpen) return;
+    const prompt = aiContext.consumePendingPrompt();
+    aiContext.closeOrb();
+    aiRuntime.openOrb('chat', prompt || undefined);
+  }
+);
 
-function onUndoReceipt(rc: UiReceipt) {
-  if (rc.undone || !rc.undoPayload) return;
-  const payload = rc.undoPayload;
-  const action = String(payload.action || '');
-
-  try {
-    if (action === 'unfavorite_word') {
-      const wordId = Number(payload.wordId) || lookupCoreWord(String(payload.word || ''))?.id;
-      if (wordId) {
-        const prevFav = Boolean(payload.prevFav);
-        const prevNote = typeof payload.prevNote === 'string' ? payload.prevNote : '';
-        progress.setWordFavorite(wordId, prevFav, prevNote || undefined);
-        if (prevFav) progress.setWordNote(wordId, prevNote);
-      }
-    } else if (action === 'remove_word_mistake') {
-      const wordId = Number(payload.wordId) || lookupCoreWord(String(payload.word || ''))?.id;
-      if (wordId && !payload.wasPresent) {
-        progress.removeMistake(wordId);
-      }
-    } else if (action === 'unfavorite_question') {
-      const passageId = String(payload.passageId || '');
-      const questionId = String(payload.questionId || '');
-      if (passageId && questionId) {
-        exam.setQuestionFavorite(passageId, questionId, Boolean(payload.prevFav));
-      }
-    } else if (action === 'unfavorite_passage') {
-      const passageId = String(payload.passageId || '');
-      if (passageId) {
-        exam.setPassageFavorite(passageId, Boolean(payload.prevFav));
-      }
-    }
-    rc.undone = true;
-    uni.showToast({ title: '已撤销该操作', icon: 'success' });
-  } catch (err) {
-    uni.showToast({
-      title: (err as Error)?.message || '撤销失败',
-      icon: 'none'
+/* ── 消费并立即发送外部注入的 pendingDraft（如阅读页「问 AI 精讲」或查词卡片） ── */
+function triggerPendingDraft() {
+  const draft = aiRuntime.consumePendingDraft();
+  if (!draft) return;
+  lab.init();
+  aiRuntime.initFromLab();
+  if (!progress.loaded) progress.init();
+  if (!exam.loaded) exam.init();
+  if (aiRuntime.orbMode !== 'chat') {
+    aiRuntime.setOrbMode('chat');
+  }
+  if (!aiRuntime.orbOpen) {
+    aiRuntime.openOrb('chat');
+  }
+  inputText.value = draft;
+  if (hasAnyEngine.value) {
+    void nextTick(() => {
+      // 若旧请求仍在运行/卡住，先停止旧请求再立刻发送新精讲请求，确保绝不失灵
+      void onSend(true);
     });
   }
 }
 
-function isFinishReasonLength(payload: unknown): boolean {
-  if (!payload || typeof payload !== 'object') return false;
-  const choices = (payload as Record<string, unknown>).choices;
-  if (!Array.isArray(choices) || !choices.length) return false;
-  const raw = (choices[0] as Record<string, unknown>)?.finish_reason;
-  return typeof raw === 'string' && raw.trim().toLowerCase() === 'length';
-}
-
-/* ── 云端非流式 JSON POST（优先 CapacitorHttp，H5 降级 fetch） ── */
-interface NativeHttp {
-  post: (options: Record<string, unknown>) => Promise<{ status?: number; data?: unknown }>;
-}
-
-function getNativeHttp(): NativeHttp | null {
-  if (typeof window === 'undefined') return null;
-  const cap = (window as unknown as {
-    Capacitor?: { isNativePlatform?: () => boolean; Plugins?: { CapacitorHttp?: NativeHttp } };
-  })?.Capacitor;
-  if (!cap?.isNativePlatform?.()) return null;
-  return cap.Plugins?.CapacitorHttp ?? null;
-}
-
-async function postCloudJson(
-  url: string,
-  headers: Record<string, string>,
-  body: Record<string, unknown>
-): Promise<{ ok: boolean; payload?: unknown; error?: string }> {
-  try {
-    const native = getNativeHttp();
-    let status = 0;
-    let rawData: unknown = null;
-    let rawText = '';
-
-    if (native) {
-      const res = await native.post({
-        url,
-        headers,
-        data: body,
-        connectTimeout: 12000,
-        readTimeout: 45000
-      });
-      status = Number(res?.status) || 0;
-      rawData = res?.data;
-      rawText = typeof rawData === 'string' ? rawData : JSON.stringify(rawData ?? '');
-    } else {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body)
-      });
-      status = res.status;
-      rawText = await res.text();
-    }
-
-    if (status < 200 || status >= 300) {
-      return { ok: false, error: describeHttpError(status, rawText) };
-    }
-
-    if (rawData && typeof rawData === 'object') {
-      return { ok: true, payload: rawData };
-    }
-    try {
-      return { ok: true, payload: JSON.parse(rawText) };
-    } catch {
-      return { ok: true, payload: rawText };
-    }
-  } catch (err) {
-    return {
-      ok: false,
-      error: translateNetworkError((err as Error)?.message ?? String(err), url)
-    };
-  }
-}
-
-/* ── 会话发送引擎 ── */
-function stopGeneration() {
-  runId += 1;
-  generating.value = false;
-  void cancelCloudStream();
-  const last = messages.value[messages.value.length - 1];
-  if (last && last.pending) {
-    last.pending = false;
-    if (!last.content) last.content = '（已停止生成）';
-  }
-}
-
-function clearConversation() {
-  stopGeneration();
-  messages.value = [];
-}
-
-function onQuickPrompt(text: string) {
-  inputText.value = text;
-  if (hasAnyEngine.value) {
-    void onSend();
-  }
-}
-
-function buildHistoryForApi(limit = 10): AgentMessage[] {
-  return messages.value
-    .filter((m) => !m.pending && !m.error && m.content.trim())
-    .slice(-limit)
-    .map((m) => ({
-      role: m.role,
-      content: m.content
-    }));
-}
-
-async function onSend() {
-  const prompt = inputText.value.trim();
-  if (!prompt || generating.value) return;
-
-  if (!hasAnyEngine.value) {
-    messages.value.push(
-      { id: `u_${Date.now()}`, role: 'user', content: prompt },
-      {
-        id: `a_${Date.now()}_err`,
-        role: 'assistant',
-        error: true,
-        content: '当前尚未开启可用 AI 引擎。请前往「AI」页面开启联网总开关并配置云端 API，或加载离线 GGUF 模型后再提问。'
-      }
-    );
-    inputText.value = '';
-    scrollToBottom();
-    return;
-  }
-
-  const currentRun = ++runId;
-  inputText.value = '';
-  const historyBefore = buildHistoryForApi(10);
-  const apiMessages: AgentMessage[] = [...historyBefore, { role: 'user', content: prompt }];
-
-  messages.value.push({ id: `u_${Date.now()}`, role: 'user', content: prompt });
-  const assistantMsg: UiMessage = {
-    id: `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    role: 'assistant',
-    content: '',
-    pending: true,
-    receipts: []
-  };
-  messages.value.push(assistantMsg);
-  generating.value = true;
-  scrollToBottom();
-
-  const basePrompt = lab.systemPrompt || '你是精炼、专业的考研英语二助教，请用简体中文直接回答。';
-  const contextText = contextEnabled.value ? aiContext.formatContextSummary() : '';
-  const activeTools = getActiveAiTools(settings.aiFeatures);
-  const engine = activeEngine.value;
-
-  try {
-    // ── 分支 A：云端 + 零工具极简（直接走流式，零 tools 字段） ──
-    if (engine === 'cloud' && hasCloud.value && activeTools.length === 0) {
-      const sysPrompt = buildAgentSystemPrompt(basePrompt, settings.aiFeatures, contextText);
-      const res = await streamChat(
-        lab.ai,
-        apiMessages.map((m) => ({
-          role: m.role === 'assistant' ? 'assistant' : 'user',
-          content: m.content,
-          at: Date.now()
-        })),
-        sysPrompt,
-        (_piece, full) => {
-          if (currentRun !== runId) return;
-          assistantMsg.content = full;
-          scrollToBottom();
-        },
-        { maxTokens: settings.resolvedCloudMaxTokens('orb') }
-      );
-      if (currentRun !== runId) return;
-      if (!res.ok && !assistantMsg.content) {
-        assistantMsg.error = true;
-        assistantMsg.content = res.error || '云端请求失败，请检查网络或配置。';
-      } else {
-        if (res.text) {
-          assistantMsg.content = res.text;
-        }
-        assistantMsg.truncated = res.truncated === true;
-      }
-      return;
-    }
-
-    // ── 分支 B：云端 + 已启用工具（Function Calling 双轨） ──
-    if (engine === 'cloud' && hasCloud.value) {
-      const endpoint = resolveEndpoint(lab.ai);
-      if (!endpoint) {
-        assistantMsg.error = true;
-        assistantMsg.content = '还没配置好：请确认联网总开关已打开、接口地址与 Key 有效。';
-        return;
-      }
-      const reqBody = buildAgentRequestBody({
-        messages: apiMessages,
-        model: lab.ai.model,
-        features: settings.aiFeatures,
-        systemPrompt: basePrompt,
-        contextText,
-        stream: false
-      });
-      reqBody.max_tokens = settings.resolvedCloudMaxTokens('orb');
-      const firstRes = await postCloudJson(endpoint.url, endpoint.headers, reqBody);
-      if (currentRun !== runId) return;
-      if (!firstRes.ok) {
-        assistantMsg.error = true;
-        assistantMsg.content = firstRes.error || '云端请求失败，请稍后重试。';
-        return;
-      }
-
-      const firstTruncated = isFinishReasonLength(firstRes.payload);
-      const parsed = parseToolCallsFromResponse(firstRes.payload);
-      if (parsed.toolCalls.length === 0) {
-        assistantMsg.content = parsed.content || '模型返回了空内容，请换个问法重试。';
-        assistantMsg.truncated = firstTruncated;
-        return;
-      }
-
-      // 执行工具并收集回执
-      const runtime = buildToolRuntime();
-      const receipts: UiReceipt[] = [];
-      const toolReplyMessages: AgentMessage[] = [];
-      for (const call of parsed.toolCalls.slice(0, 6)) {
-        const receipt = await executeAiToolCall(
-          { name: call.name, arguments: call.arguments },
-          settings.aiFeatures,
-          runtime
-        );
-        receipts.push({ ...receipt, undone: false });
-        toolReplyMessages.push({
-          role: 'tool',
-          tool_call_id: call.id,
-          name: call.name,
-          content: JSON.stringify({
-            ok: receipt.ok,
-            summary: receipt.summary,
-            data: receipt.data,
-            error: receipt.error
-          })
-        });
-      }
-      if (currentRun !== runId) return;
-      assistantMsg.receipts = receipts;
-
-      // 回传工具结果生成最终中文回复
-      const openaiCalls = parsed.toolCalls.slice(0, 6).map((c) => ({
-        id: c.id,
-        type: 'function',
-        function: {
-          name: c.name,
-          arguments: JSON.stringify(c.arguments || {})
-        }
-      }));
-      const followUpBody = buildAgentRequestBody({
-        messages: [
-          ...apiMessages,
-          {
-            role: 'assistant',
-            content: parsed.content || '',
-            tool_calls: openaiCalls
-          },
-          ...toolReplyMessages
-        ],
-        model: lab.ai.model,
-        features: settings.aiFeatures,
-        systemPrompt: basePrompt,
-        contextText,
-        stream: false
-      });
-      followUpBody.max_tokens = settings.resolvedCloudMaxTokens('orb');
-      // 第二轮禁止递归再调工具，避免死循环
-      delete followUpBody.tools;
-      delete followUpBody.tool_choice;
-
-      const secondRes = await postCloudJson(endpoint.url, endpoint.headers, followUpBody);
-      if (currentRun !== runId) return;
-      if (secondRes.ok) {
-        const finalParsed = parseToolCallsFromResponse(secondRes.payload);
-        assistantMsg.content = finalParsed.content || parsed.content || receipts.map((r) => r.summary).join('\n');
-        assistantMsg.truncated = isFinishReasonLength(secondRes.payload);
-      } else {
-        assistantMsg.content = parsed.content || receipts.map((r) => r.summary).join('\n');
-        assistantMsg.truncated = firstTruncated;
-      }
-      scrollToBottom();
-      return;
-    }
-
-    // ── 分支 C：本地 GGUF 模型（严守 runLocalExclusive 互斥锁） ──
-    if (hasLocal.value) {
-      const sysPrompt = buildAgentSystemPrompt(basePrompt, settings.aiFeatures, contextText);
-      const flatPrompt = [
-        sysPrompt,
-        ...apiMessages.map((m) => `${m.role === 'user' ? '用户' : '助教'}：${m.content}`),
-        '助教：'
-      ].join('\n\n');
-
-      const res = await runLocalExclusive(() =>
-        localGenerateStream(
-          flatPrompt,
-          (_piece, full) => {
-            if (currentRun !== runId) return;
-            assistantMsg.content = full;
-            scrollToBottom();
-          },
-          { maxTokens: settings.resolvedLocalPredict }
-        )
-      );
-      if (currentRun !== runId) return;
-
-      const finalText = (res.text || assistantMsg.content || '').trim();
-      if (!res.ok && !finalText) {
-        assistantMsg.error = true;
-        assistantMsg.content = res.error || '本地模型推理失败，请重试。';
-        return;
-      }
-
-      if (activeTools.length > 0) {
-        const parsed = parseToolCallsFromResponse(finalText);
-        if (parsed.toolCalls.length > 0) {
-          const runtime = buildToolRuntime();
-          const receipts: UiReceipt[] = [];
-          for (const call of parsed.toolCalls.slice(0, 4)) {
-            const receipt = await executeAiToolCall(
-              { name: call.name, arguments: call.arguments },
-              settings.aiFeatures,
-              runtime
-            );
-            receipts.push({ ...receipt, undone: false });
-          }
-          if (currentRun !== runId) return;
-          assistantMsg.receipts = receipts;
-          assistantMsg.content = parsed.content || receipts.map((r) => r.summary).join('\n');
-          assistantMsg.truncated = false;
-          return;
-        }
-      }
-      assistantMsg.content = finalText;
-      assistantMsg.truncated = res.truncated === true;
-      return;
-    }
-  } catch (err) {
-    if (currentRun !== runId) return;
-    assistantMsg.error = true;
-    assistantMsg.content = (err as Error)?.message || '执行出错，请稍后重试。';
-  } finally {
-    if (currentRun === runId) {
-      assistantMsg.pending = false;
-      generating.value = false;
-      scrollToBottom();
-    }
-  }
-}
-
-async function continueMessage(msg: UiMessage) {
-  if (generating.value || msg.role !== 'assistant' || !msg.truncated || !msg.content.trim()) return;
-  if (!hasAnyEngine.value) {
-    uni.showToast({ title: '暂无可用 AI 引擎，无法续写', icon: 'none' });
-    return;
-  }
-
-  const currentRun = ++runId;
-  const baseText = msg.content;
-  const continuePrompt = buildContinuePrompt(baseText);
-  const idx = messages.value.indexOf(msg);
-  const priorTurns = (idx > 0 ? messages.value.slice(0, idx) : [])
-    .filter((m) => !m.pending && !m.error && m.content.trim())
-    .slice(-6)
-    .map((m) => ({
-      role: m.role,
-      content: m.content,
-      at: Date.now()
-    }));
-
-  const basePrompt = lab.systemPrompt || '你是精炼、专业的考研英语二助教，请用简体中文直接回答。';
-  const contextText = contextEnabled.value ? aiContext.formatContextSummary() : '';
-  const sysPrompt = contextText ? `${basePrompt}\n\n${contextText}` : basePrompt;
-  const engine = activeEngine.value;
-
-  msg.pending = true;
-  msg.truncated = false;
-  generating.value = true;
-  scrollToBottom();
-
-  try {
-    if (engine === 'cloud' && hasCloud.value) {
-      const res = await streamChat(
-        lab.ai,
-        [
-          ...priorTurns,
-          { role: 'assistant', content: baseText, at: Date.now() },
-          { role: 'user', content: continuePrompt, at: Date.now() }
-        ],
-        sysPrompt,
-        (_piece, full) => {
-          if (currentRun !== runId) return;
-          msg.content = baseText + full;
-          scrollToBottom();
-        },
-        { maxTokens: settings.resolvedCloudMaxTokens('orb') }
-      );
-      if (currentRun !== runId) return;
-      if (!res.ok && !res.text && msg.content === baseText) {
-        msg.truncated = true;
-        uni.showToast({ title: res.error || '续写失败，请重试', icon: 'none' });
-        return;
-      }
-      if (res.text) {
-        msg.content = baseText + res.text;
-      }
-      msg.truncated = res.truncated === true;
-      return;
-    }
-
-    if (hasLocal.value) {
-      const flatPrompt = [
-        sysPrompt,
-        ...priorTurns.map((m) => `${m.role === 'user' ? '用户' : '助教'}：${m.content}`),
-        `助教：${baseText}`,
-        `用户：${continuePrompt}`,
-        '助教：'
-      ].join('\n\n');
-
-      const res = await runLocalExclusive(() =>
-        localGenerateStream(
-          flatPrompt,
-          (_piece, full) => {
-            if (currentRun !== runId) return;
-            msg.content = baseText + full;
-            scrollToBottom();
-          },
-          { maxTokens: settings.resolvedLocalPredict }
-        )
-      );
-      if (currentRun !== runId) return;
-      const appended = res.text || '';
-      if (!res.ok && !appended && msg.content === baseText) {
-        msg.truncated = true;
-        uni.showToast({ title: res.error || '本地续写失败，请重试', icon: 'none' });
-        return;
-      }
-      if (appended) {
-        msg.content = baseText + appended;
-      }
-      msg.truncated = res.truncated === true;
-    }
-  } catch (err) {
-    if (currentRun !== runId) return;
-    if (msg.content === baseText) msg.truncated = true;
-    uni.showToast({ title: (err as Error)?.message || '续写出错，请重试', icon: 'none' });
-  } finally {
-    if (currentRun === runId) {
-      msg.pending = false;
-      generating.value = false;
-      scrollToBottom();
-    }
-  }
-}
-
-/* ── 生命周期与外部触发 ── */
+/* ── 独立监听 pendingDraft：无论抽屉已开、停在小剧场还是关闭状态，均立即响应 ── */
 watch(
-  () => aiContext.orbOpen,
+  () => aiRuntime.pendingDraft,
+  (draft) => {
+    if (!draft) return;
+    triggerPendingDraft();
+  },
+  { immediate: true }
+);
+
+/* ── 监听 aiRuntime.orbOpen：打开即清对应未读 ── */
+watch(
+  () => aiRuntime.orbOpen,
   (isOpen) => {
     if (isOpen) {
       lab.init();
+      aiRuntime.initFromLab();
       if (!progress.loaded) progress.init();
       if (!exam.loaded) exam.init();
-      preferredEngine.value = hasCloud.value ? 'cloud' : 'local';
+      if (aiRuntime.orbMode === 'chat') aiRuntime.markChatRead();
+      else {
+        aiRuntime.markStoryRead();
+        if (aiRuntime.storyWordPool.length === 0) aiRuntime.refreshStoryWords();
+      }
       mountDrawerAnim();
-      const pending = aiContext.consumePendingPrompt();
-      if (pending) {
-        inputText.value = pending;
-        if (hasAnyEngine.value && !generating.value) {
-          void nextTick(() => {
-            void onSend();
-          });
-        }
+      if (aiRuntime.pendingDraft) {
+        triggerPendingDraft();
       }
     } else {
       unmountDrawerAnim();
@@ -1374,36 +1646,53 @@ watch(
   { immediate: true }
 );
 
+/* ── 实时自动滚底 ── */
 watch(
-  () => settings.aiOrbEnabled,
-  async (enabled) => {
-    if (enabled) {
+  () => {
+    const last = aiRuntime.messages[aiRuntime.messages.length - 1];
+    return `${aiRuntime.messages.length}:${last?.content?.length ?? 0}`;
+  },
+  () => {
+    if (aiRuntime.orbOpen && aiRuntime.orbMode === 'chat') {
+      scrollToBottom();
+    }
+  }
+);
+
+/* ── 隐身/显身切换时重绑拖动手势 ── */
+watch(
+  () => settings.aiOrbEnabled && aiRuntime.orbVisibleToUser,
+  async (visible) => {
+    if (visible) {
       restorePosition();
       await nextTick();
       bindPointerListeners();
     } else {
       unbindPointerListeners();
-      if (aiContext.orbOpen) aiContext.closeOrb();
     }
   }
 );
 
 onMounted(async () => {
   lab.init();
+  aiRuntime.initFromLab();
+  if (!progress.loaded) progress.init();
   if (!exam.loaded) exam.init();
   restorePosition();
   if (typeof window !== 'undefined') {
     window.addEventListener('resize', onViewportResize);
   }
-  if (settings.aiOrbEnabled) {
+  if (settings.aiOrbEnabled && aiRuntime.orbVisibleToUser) {
     await nextTick();
     bindPointerListeners();
   }
 });
 
 onBeforeUnmount(() => {
-  stopGeneration();
+  // 绝不中断后台对话或小剧场任务，仅停止本地 TTS 与事件绑定
+  stopSpeaking();
   unbindPointerListeners();
+  unbindHandleListeners();
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', onViewportResize);
   }
@@ -1475,15 +1764,15 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: -4px;
   border-radius: 50%;
-  border: 1.5px solid rgba(var(--accent-rgb), 0.48);
+  border: 1.5px solid rgba(var(--accent-rgb), 0.56);
   opacity: 0;
   pointer-events: none;
   will-change: transform, opacity;
 }
 
 @keyframes aao-ring-pulse {
-  0% { transform: scale(0.95); opacity: 0.72; }
-  100% { transform: scale(1.26); opacity: 0; }
+  0% { transform: scale(0.95); opacity: 0.8; }
+  100% { transform: scale(1.28); opacity: 0; }
 }
 
 .aao-orb-icon {
@@ -1497,12 +1786,18 @@ onBeforeUnmount(() => {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: #22c55e;
   border: 1.5px solid #ffffff;
   pointer-events: none;
 }
+.aao-orb-dot.is-unread {
+  background: #22c55e;
+}
+.aao-orb-dot.is-running {
+  background: #f59e0b;
+  animation: aao-dot-blink 1.1s ease-in-out infinite;
+}
 
-/* ── 半屏透视玻璃抽屉：z-index 420，低于 ConfirmDialog(999)，高于 380 弹窗 ── */
+/* ── 半屏透视玻璃抽屉：z-index 420 ── */
 .aao-drawer-mask {
   position: fixed;
   inset: 0;
@@ -1522,11 +1817,11 @@ onBeforeUnmount(() => {
 .aao-drawer {
   width: 100%;
   max-width: 740rpx;
-  height: 58vh;
-  max-height: 76vh;
+  height: 56vh;
+  max-height: 94vh;
   display: flex;
   flex-direction: column;
-  padding: 12rpx 22rpx calc(18rpx + max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)) + var(--keyboard-height, 0px));
+  padding: 0 22rpx calc(18rpx + max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)) + var(--keyboard-height, 0px));
   border-radius: 34rpx 34rpx 0 0;
   border: 1rpx solid var(--line);
   border-bottom: 0;
@@ -1538,22 +1833,35 @@ onBeforeUnmount(() => {
   box-shadow: 0 -22px 52px -20px var(--shadow-dark), inset 0 1px 0 var(--glass-sheen);
   transform: translate3d(0, 100%, 0);
   opacity: 0.72;
-  transition: transform 230ms cubic-bezier(0.22, 1, 0.32, 1), opacity 190ms ease;
+  transition: transform 230ms cubic-bezier(0.22, 1, 0.32, 1), opacity 190ms ease, height 220ms cubic-bezier(0.22, 1, 0.32, 1);
   will-change: transform, opacity;
 }
 .aao-drawer.is-open {
   transform: translate3d(0, 0, 0);
   opacity: 1;
 }
+.aao-drawer.is-handle-dragging {
+  transition: none;
+}
 
+.aao-handle-bar {
+  width: 100%;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: ns-resize;
+}
 .aao-handle {
-  align-self: center;
-  width: 68rpx;
-  height: 7rpx;
+  width: 72rpx;
+  height: 8rpx;
   border-radius: 999rpx;
   background: var(--line);
-  margin-bottom: 12rpx;
-  flex: 0 0 auto;
+  pointer-events: none;
 }
 
 .aao-head {
@@ -1571,7 +1879,49 @@ onBeforeUnmount(() => {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  gap: 8rpx;
+}
+
+.aao-mode-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+
+.aao-mode-switch {
+  display: inline-flex;
+  padding: 3rpx;
+  border-radius: 999rpx;
+  background: var(--surface-soft);
+  border: 1rpx solid var(--line);
+  gap: 2rpx;
+}
+.aao-mode-btn {
+  position: relative;
+  margin: 0;
+  padding: 5rpx 16rpx;
+  border: 0;
+  border-radius: 999rpx;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 21rpx;
+  font-weight: 720;
+  line-height: 1.25;
+  display: inline-flex;
+  align-items: center;
   gap: 6rpx;
+}
+.aao-mode-btn::after { border: 0; }
+.aao-mode-btn.on {
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+}
+.aao-mode-unread-dot {
+  width: 8rpx;
+  height: 8rpx;
+  border-radius: 50%;
+  background: #22c55e;
 }
 
 .aao-badge-row {
@@ -1588,7 +1938,7 @@ onBeforeUnmount(() => {
   color: var(--accent-ink);
   font-size: 20rpx;
   font-weight: 740;
-  max-width: 320rpx;
+  max-width: 300rpx;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1667,6 +2017,15 @@ onBeforeUnmount(() => {
 .aao-icon-btn::after { border: 0; }
 .aao-icon-btn:active { transform: scale(0.92); }
 .aao-icon-btn[disabled] { opacity: 0.4; }
+.aao-expand-btn {
+  width: auto;
+  padding: 0 14rpx;
+}
+.aao-expand-text {
+  font-size: 20rpx;
+  font-weight: 720;
+  white-space: nowrap;
+}
 
 .aao-quick-row {
   display: flex;
@@ -1740,7 +2099,7 @@ onBeforeUnmount(() => {
 .aao-msg-item {
   display: flex;
   flex-direction: column;
-  gap: 8rpx;
+  gap: 7rpx;
   content-visibility: auto;
   contain-intrinsic-size: auto 96px;
 }
@@ -1749,6 +2108,16 @@ onBeforeUnmount(() => {
 }
 .aao-msg-item.is-assistant {
   align-items: flex-start;
+}
+
+.aao-msg-ctx-tag {
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  background: var(--surface-soft);
+  border: 1rpx solid var(--line);
+  color: var(--text-secondary);
+  font-size: 17rpx;
+  font-weight: 660;
 }
 
 .aao-bubble {
@@ -1808,12 +2177,8 @@ onBeforeUnmount(() => {
   line-height: 1.62;
   word-break: break-word;
 }
-.aao-line-gap {
-  height: 8rpx;
-}
-.aao-seg-bold {
-  font-weight: 760;
-}
+.aao-line-gap { height: 8rpx; }
+.aao-seg-bold { font-weight: 760; }
 .aao-seg-code {
   padding: 1rpx 8rpx;
   border-radius: 6rpx;
@@ -1846,6 +2211,40 @@ onBeforeUnmount(() => {
   50% { opacity: 1; }
 }
 
+/* ── 回复操作栏（收藏 / 朗读 / 复制） ── */
+.aao-msg-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+.aao-msg-act-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4rpx;
+  margin: 0;
+  padding: 4rpx 12rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 18rpx;
+  font-weight: 660;
+  line-height: 1.3;
+}
+.aao-msg-act-btn::after { border: 0; }
+.aao-msg-act-btn:active { transform: scale(0.95); }
+.aao-msg-act-btn.is-fav {
+  border-color: rgba(245, 166, 35, 0.52);
+  background: rgba(245, 166, 35, 0.14);
+  color: #b77505;
+}
+.aao-msg-act-btn.is-active {
+  border-color: rgba(var(--accent-rgb), 0.45);
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-ink);
+}
+
 /* ── 截断一键续写 ── */
 .aao-continue-row {
   max-width: 88%;
@@ -1873,12 +2272,10 @@ onBeforeUnmount(() => {
   font-size: 19rpx;
   font-weight: 720;
   line-height: 1.3;
-  transition: transform 120ms ease;
 }
 .aao-continue-btn::after { border: 0; }
-.aao-continue-btn:active { transform: scale(0.94); }
 
-/* ── AI 写操作回执卡 ── */
+/* ── AI 工具回执卡 ── */
 .aao-receipt-card {
   max-width: 88%;
   display: flex;
@@ -1903,14 +2300,17 @@ onBeforeUnmount(() => {
   border-color: var(--line);
   background: var(--surface-soft);
 }
-
 .aao-receipt-main {
   flex: 1;
   min-width: 0;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 8rpx;
+  gap: 6rpx;
+}
+.aao-receipt-icon {
+  color: var(--accent-ink);
+  flex: 0 0 auto;
 }
 .aao-receipt-tag {
   padding: 1rpx 8rpx;
@@ -1933,7 +2333,6 @@ onBeforeUnmount(() => {
   font-size: 20rpx;
   line-height: 1.4;
 }
-
 .aao-undo-btn {
   flex: 0 0 auto;
   margin: 0;
@@ -1953,7 +2352,410 @@ onBeforeUnmount(() => {
   color: var(--text-secondary);
 }
 
+/* ── 内嵌小剧场样式 ── */
+.aao-story-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 10rpx 2rpx 12rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+.aao-story-style-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8rpx;
+}
+.aao-story-style-pill {
+  margin: 0;
+  padding: 10rpx 4rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  font-size: 20rpx;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.aao-story-style-pill::after { border: 0; }
+.aao-story-style-pill.on {
+  border-color: rgba(var(--accent-rgb), 0.48);
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--accent-ink);
+}
+.aao-story-words-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8rpx;
+}
+.aao-story-label {
+  color: var(--text);
+  font-size: 21rpx;
+  font-weight: 720;
+}
+.aao-story-swap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4rpx;
+  margin: 0;
+  padding: 5rpx 12rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--accent-ink);
+  font-size: 19rpx;
+  font-weight: 660;
+}
+.aao-story-swap::after { border: 0; }
+.aao-story-word-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+.aao-story-word-chip {
+  margin: 0;
+  padding: 5rpx 14rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 21rpx;
+  font-weight: 660;
+}
+.aao-story-word-chip::after { border: 0; }
+.aao-story-word-chip.is-selected {
+  border-color: rgba(var(--accent-rgb), 0.5);
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--accent-ink);
+}
+.aao-story-err {
+  padding: 10rpx 14rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid rgba(215, 76, 100, 0.34);
+  background: rgba(215, 76, 100, 0.10);
+}
+.aao-story-err-text {
+  color: var(--danger);
+  font-size: 20rpx;
+}
+.aao-story-card {
+  padding: 16rpx;
+  border-radius: 18rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+.aao-story-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+.aao-story-style-tag {
+  padding: 3rpx 10rpx;
+  border-radius: 999rpx;
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-ink);
+  font-size: 18rpx;
+  font-weight: 720;
+}
+.aao-story-streaming {
+  color: var(--accent-ink);
+  font-size: 19rpx;
+  font-weight: 680;
+}
+.aao-story-card-acts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6rpx;
+}
+.aao-story-body {
+  color: var(--text);
+  font-size: 23rpx;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.aao-inline-word {
+  display: inline;
+  margin: 0 2rpx;
+  padding: 0 6rpx;
+  border: 0;
+  border-radius: 8rpx;
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--accent-ink);
+  font-size: 23rpx;
+  font-weight: 720;
+  line-height: 1.4;
+}
+.aao-inline-word::after { border: 0; }
+.aao-inline-word.is-active {
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+}
+.aao-inline-text {
+  color: var(--text);
+}
+.aao-story-empty {
+  padding: 24rpx 16rpx;
+}
+.aao-story-detail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+.aao-story-detail-card {
+  padding: 12rpx 14rpx;
+  border-radius: 16rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+.aao-story-detail-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8rpx;
+}
+.aao-story-detail-info {
+  display: flex;
+  align-items: baseline;
+  gap: 8rpx;
+}
+.aao-story-detail-word {
+  color: var(--text);
+  font-size: 24rpx;
+  font-weight: 760;
+}
+.aao-story-detail-ph {
+  color: var(--text-secondary);
+  font-size: 19rpx;
+}
+.aao-story-detail-btns {
+  display: flex;
+  gap: 6rpx;
+}
+.aao-story-detail-mean {
+  color: var(--text);
+  font-size: 20rpx;
+  line-height: 1.45;
+}
+.aao-story-rare {
+  color: #b77505;
+  font-size: 18rpx;
+  line-height: 1.4;
+}
+.aao-story-history {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+.aao-hist-item {
+  padding: 10rpx 12rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+}
+.aao-hist-head {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+}
+.aao-hist-preview {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 19rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aao-hist-body {
+  margin-top: 8rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+.aao-hist-full {
+  color: var(--text);
+  font-size: 21rpx;
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+.aao-story-footer {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  padding-top: 10rpx;
+  border-top: 1rpx solid var(--line);
+  flex: 0 0 auto;
+}
+.aao-story-sec-btn,
+.aao-story-main-btn {
+  margin: 0;
+  padding: 14rpx 18rpx;
+  border-radius: 18rpx;
+  font-size: 22rpx;
+  font-weight: 720;
+  line-height: 1.2;
+}
+.aao-story-sec-btn::after,
+.aao-story-main-btn::after { border: 0; }
+.aao-story-sec-btn {
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text);
+}
+.aao-story-main-btn {
+  flex: 1;
+  border: 0;
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+}
+.aao-story-main-btn.is-stop {
+  background: rgba(215, 76, 100, 0.16);
+  border: 1rpx solid rgba(215, 76, 100, 0.42);
+  color: var(--danger);
+}
+.aao-story-sec-btn[disabled],
+.aao-story-main-btn[disabled] {
+  opacity: 0.45;
+}
+
 /* ── 输入栏 ── */
+.aao-compose-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8rpx;
+  padding: 6rpx 0 4rpx;
+  flex: 0 0 auto;
+}
+.aao-web-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  margin: 0;
+  padding: 5rpx 14rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  font-size: 18rpx;
+  font-weight: 680;
+  line-height: 1.3;
+  transition: transform 120ms ease, opacity 140ms ease;
+}
+.aao-web-pill::after { border: 0; }
+.aao-web-pill:active { transform: scale(0.95); }
+.aao-web-pill.is-on {
+  border-color: rgba(var(--accent-rgb), 0.5);
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--accent-ink);
+}
+.aao-web-pill.is-unready {
+  opacity: 0.76;
+}
+.aao-web-dot {
+  width: 9rpx;
+  height: 9rpx;
+  border-radius: 50%;
+  background: var(--text-secondary);
+  opacity: 0.45;
+}
+.aao-web-pill.is-on .aao-web-dot {
+  background: #22c55e;
+  opacity: 1;
+}
+.aao-web-state {
+  font-size: 16rpx;
+  opacity: 0.85;
+}
+.aao-stop-pill {
+  margin: 0;
+  padding: 5rpx 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(215, 76, 100, 0.42);
+  background: rgba(215, 76, 100, 0.12);
+  color: var(--danger);
+  font-size: 18rpx;
+  font-weight: 720;
+  line-height: 1.3;
+}
+.aao-stop-pill::after { border: 0; }
+.aao-retry-btn {
+  margin: 0;
+  padding: 5rpx 18rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.46);
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-ink);
+  font-size: 19rpx;
+  font-weight: 720;
+  line-height: 1.3;
+}
+.aao-retry-btn::after { border: 0; }
+.aao-retry-btn[disabled] { opacity: 0.45; }
+.aao-sources-box {
+  max-width: 92%;
+  padding: 10rpx 12rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+.aao-sources-head {
+  color: var(--text-secondary);
+  font-size: 17rpx;
+  font-weight: 720;
+}
+.aao-sources-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6rpx;
+}
+.aao-source-chip {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2rpx;
+  max-width: 100%;
+  margin: 0;
+  padding: 6rpx 12rpx;
+  border-radius: 10rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text);
+  text-align: left;
+  line-height: 1.3;
+}
+.aao-source-chip::after { border: 0; }
+.aao-source-chip:active { opacity: 0.8; }
+.aao-source-title {
+  font-size: 18rpx;
+  font-weight: 660;
+  max-width: 340rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aao-source-host {
+  font-size: 15rpx;
+  color: var(--accent-ink);
+  opacity: 0.88;
+}
 .aao-input-bar {
   display: flex;
   align-items: flex-end;
@@ -2009,6 +2811,7 @@ onBeforeUnmount(() => {
   .aao-orb-anchor.is-snapping,
   .aao-orb-body,
   .aao-orb-body.is-busy .aao-orb-ring,
+  .aao-orb-dot.is-running,
   .aao-drawer-mask,
   .aao-drawer,
   .aao-dot,
@@ -2044,6 +2847,16 @@ html.has-photo.photo-dark .ai-agent-orb-root .aao-continue-row {
 }
 html[data-theme="dark"] .ai-agent-orb-root .aao-continue-hint,
 html.has-photo.photo-dark .ai-agent-orb-root .aao-continue-hint {
+  color: #fcd88f;
+}
+html[data-theme="dark"] .ai-agent-orb-root .aao-msg-act-btn.is-fav,
+html.has-photo.photo-dark .ai-agent-orb-root .aao-msg-act-btn.is-fav {
+  border-color: rgba(245, 189, 86, 0.52);
+  background: rgba(245, 189, 86, 0.18);
+  color: #fcd88f;
+}
+html[data-theme="dark"] .ai-agent-orb-root .aao-story-rare,
+html.has-photo.photo-dark .ai-agent-orb-root .aao-story-rare {
   color: #fcd88f;
 }
 html.glass-liquid .ai-agent-orb-root .aao-drawer {

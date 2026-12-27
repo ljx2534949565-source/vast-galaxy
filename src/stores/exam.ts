@@ -121,6 +121,9 @@ export const useExamStore = defineStore('exam', {
       if (!submitted.length) return 0;
       const sum = submitted.reduce((acc, item) => acc + (Number(item.score) || 0), 0);
       return Math.round((sum / submitted.length) * 10) / 10;
+    },
+    loreCardCount(state): number {
+      return state.loreCards.length;
     }
   },
   actions: {

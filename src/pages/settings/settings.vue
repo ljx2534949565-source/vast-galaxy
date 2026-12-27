@@ -535,7 +535,7 @@
             <view class="aic-status-badge" :class="{ 'is-custom': settings.aiComplexityPreset === 'custom' }">
               {{ aiPresetBadgeLabel }}
             </view>
-            <text class="aic-tool-summary">已开启 {{ settings.activeAiToolCount }}/8 项工具</text>
+            <text class="aic-tool-summary">已开启 {{ settings.activeAiToolCount }}/{{ AI_ALL_TOOL_IDS.length }} 项工具</text>
           </view>
         </view>
 
@@ -559,7 +559,7 @@
             @click="pickAiPreset(preset.id)"
           >
             <text class="aic-preset-label">{{ preset.label }}</text>
-            <text class="aic-preset-count">{{ presetToolCount(preset.id) }}/8 工具</text>
+            <text class="aic-preset-count">{{ presetToolCount(preset.id) }}/{{ AI_ALL_TOOL_IDS.length }} 工具</text>
           </button>
         </view>
         <view class="aic-preset-subtitle">{{ activeAiPresetSubtitle }}</view>
@@ -685,7 +685,7 @@
             <view class="aic-tool-group">
               <view class="aic-item aic-item-head" role="switch" :aria-checked="settings.aiFeatures.aiReadToolsEnabled" @click="toggleAiFeature('aiReadToolsEnabled')">
                 <view class="aic-row-copy">
-                  <text class="aic-row-name">只读学情工具组（4 项）</text>
+                  <text class="aic-row-name">只读与检索工具组（{{ AI_READ_TOOL_IDS.length }} 项）</text>
                   <text class="aic-row-sub">{{ settings.aiFeatures.aiReadToolsEnabled ? '已开启 · 按下方勾选挂载工具定义' : '已关闭 · 子项显灰但保留勾选记忆' }}</text>
                 </view>
                 <view class="toggle aic-toggle-sm" :class="{ on: settings.aiFeatures.aiReadToolsEnabled }"><view class="toggle-knob" /></view>
@@ -712,7 +712,7 @@
             <view class="aic-tool-group">
               <view class="aic-item aic-item-head" role="switch" :aria-checked="settings.aiFeatures.aiWriteToolsEnabled" @click="toggleAiFeature('aiWriteToolsEnabled')">
                 <view class="aic-row-copy">
-                  <text class="aic-row-name">写入操作工具组（4 项）</text>
+                  <text class="aic-row-name">写入操作工具组（{{ AI_WRITE_TOOL_IDS.length }} 项）</text>
                   <text class="aic-row-sub">{{ settings.aiFeatures.aiWriteToolsEnabled ? '已开启 · 所有写入均附带撤销按钮' : '已关闭 · 子项显灰但保留勾选记忆' }}</text>
                 </view>
                 <view class="toggle aic-toggle-sm" :class="{ on: settings.aiFeatures.aiWriteToolsEnabled }"><view class="toggle-knob" /></view>
@@ -754,7 +754,7 @@
           <view class="aic-item" role="switch" :aria-checked="settings.webSearchEnabled" aria-label="启用联网搜索开关" @click="toggleWebSearchEnabled">
             <view class="aic-row-copy">
               <text class="aic-row-name">启用联网搜索</text>
-              <text class="aic-row-sub">仅在查设未命中本地设定卡时调用</text>
+              <text class="aic-row-sub">开启后可供全屏对话、悬浮球联网搜索与出题查设共同使用</text>
             </view>
             <view class="toggle aic-toggle-sm" :class="{ on: settings.webSearchEnabled }"><view class="toggle-knob" /></view>
           </view>
@@ -945,6 +945,7 @@ import { APP_VERSION } from '@/config/app';
 import { useSettingsStore } from '@/stores/settings';
 import { useLabStore } from '@/stores/lab';
 import {
+  AI_ALL_TOOL_IDS,
   AI_COMPLEXITY_PRESETS,
   AI_OUTPUT_LENGTH_MAX,
   AI_OUTPUT_LENGTH_MIN,
@@ -1112,7 +1113,7 @@ const aiPresetBadgeLabel = computed(() => {
 const activeAiPresetSubtitle = computed(() => {
   const p = settings.aiComplexityPreset;
   if (p === 'custom') {
-    return `已进入自定义微调模式 · 当前激活 ${settings.activeAiToolCount}/8 项工具定义`;
+    return `已进入自定义微调模式 · 当前激活 ${settings.activeAiToolCount}/${AI_ALL_TOOL_IDS.length} 项工具定义`;
   }
   return AI_COMPLEXITY_PRESETS[p].subtitle;
 });

@@ -7,11 +7,16 @@ import {
   findLoreCardByKeyword,
   getExamPlugin,
   normalizeExamCustomConfig,
+  pickNextRandomScenario,
   pickNextStructure,
   pickRandomScenario,
+  RANDOM_SCENARIO_SEEDS,
   sanitizeExamArchive,
   sanitizeExamPresets,
   sanitizeLoreCards,
+  scenarioSeedKey,
+  STYLE_OPTIONS,
+  TOPIC_OPTIONS,
   type LoreCard,
   type ReadingPassageRecord
 } from '@/utils/examStudio';
@@ -170,6 +175,39 @@ describe('examStudio plugins & helpers', () => {
     expect(presets).toHaveLength(1);
     expect(presets[0].config.embedMistakes).toBe(false);
   });
+
+  it('provides expanded style/topic/scenario pools (>=10 / >=14 / >=24) and shuffles without repeats per cycle', () => {
+    expect(STYLE_OPTIONS.length).toBeGreaterThanOrEqual(10);
+    expect(TOPIC_OPTIONS.length).toBeGreaterThanOrEqual(14);
+    expect(RANDOM_SCENARIO_SEEDS.length).toBeGreaterThanOrEqual(24);
+
+    // 所有随机种子 key 唯一且字段非空
+    const seedKeys = RANDOM_SCENARIO_SEEDS.map((s) => scenarioSeedKey(s));
+    expect(new Set(seedKeys).size).toBe(RANDOM_SCENARIO_SEEDS.length);
+
+    // 连续摇满一轮：零重复、不触发 cycleReset
+    const recent: string[] = [];
+    let tick = 0;
+    const deterministicRng = () => {
+      tick = (tick * 37 + 13) % 97;
+      return tick / 97;
+    };
+    for (let i = 0; i < RANDOM_SCENARIO_SEEDS.length; i += 1) {
+      const res = pickNextRandomScenario(recent, deterministicRng);
+      expect(res.cycleReset).toBe(false);
+      expect(recent).not.toContain(res.key);
+      expect(res.config.style.length).toBeGreaterThan(0);
+      expect(res.config.topic.length).toBeGreaterThan(0);
+      recent.push(res.key);
+    }
+    expect(new Set(recent).size).toBe(RANDOM_SCENARIO_SEEDS.length);
+
+    // 进入新一轮时 cycleReset = true，且不会与上一轮最后一条连续撞车
+    const lastKeyOfCycle1 = recent[recent.length - 1];
+    const firstOfCycle2 = pickNextRandomScenario(recent, deterministicRng);
+    expect(firstOfCycle2.cycleReset).toBe(true);
+    expect(firstOfCycle2.key).not.toBe(lastKeyOfCycle1);
+  });
 });
 
 describe('readingPartA parser & prompt', () => {
@@ -207,20 +245,70 @@ describe('readingPartA parser & prompt', () => {
     ).toThrow(/4 项/);
   });
 
-  it('builds English II Part A prompt with constraints, blacklist, lore cards and embedded words', () => {
+  it('builds English II Part A prompt with natural prose iron rule, semantic-first 2-4 words, and question/option translations', () => {
     const prompt = buildReadingPartAPrompt({
-      config: { style: '经济学人评述', topic: '科技与AI伦理', protagonist: '林然' },
-      embeddedWords: ['overlook', 'yield'],
+      config: { style: '经济学人社评', topic: '人工智能伦理', protagonist: '林然' },
+      embeddedWords: ['overlook', 'yield', 'semiconductor'],
       blacklist: { titles: ['Old Title 1'], topics: ['旧题材'] },
       structure: ARGUMENT_STRUCTURES[1],
       loreCards: [{ id: '1', keyword: '林然', summary: '政策审计研究员', source: 'manual', updatedAt: 1 }]
     });
     expect(prompt).toContain('350–420');
-    expect(prompt).toContain('趣味为壳');
-    expect(prompt).toContain('overlook, yield');
+    expect(prompt).toContain('写作第一铁律');
+    expect(prompt).toContain('clinical semiconductor of social currents');
+    expect(prompt).toContain('语义优先');
+    expect(prompt).toContain('2–4');
+    expect(prompt).toContain('跳过不埋');
+    expect(prompt).not.toContain('必须自然埋入');
+    expect(prompt).toContain('questionTranslation');
+    expect(prompt).toContain('optionTranslations');
+    expect(prompt).toContain('overlook, yield, semiconductor');
     expect(prompt).toContain('Old Title 1');
     expect(prompt).toContain('现象反转');
     expect(prompt).toContain('政策审计研究员');
+  });
+
+  it('parses questionTranslation & optionTranslations (with alias & prefix cleanup) while remaining backward-compatible', () => {
+    const base = makeValidPayload();
+    const qs = base.questions as Array<Record<string, unknown>>;
+    // Q1：标准字段 + 含冗余 A./(B)/C、/D：前缀
+    qs[0].questionTranslation = '批评者对这款软件提出了什么看法？';
+    qs[0].optionTranslations = ['A. 它降低了成本', '(B) 它忽略了边缘场景', 'C、它取代了列车', 'D：它速度不够快'];
+    // Q2：别名 stemTranslation + 不足 4 项（应安全省略 optionTranslations 且不拒收整篇）
+    qs[1].stemTranslation = '第一段中 “novel” 最接近什么含义？';
+    qs[1].optionTranslations = ['虚构的', '新颖的'];
+    // Q3：别名 questionZh + 无 optionTranslations（兼容老模型）
+    qs[2].questionZh = '为什么通勤者失去了信任？';
+    // Q4 & Q5：完全无译文字段（兼容旧数据）
+
+    const record = parseReadingJson(
+      JSON.stringify({
+        ...base,
+        usedEmbeddedWords: ['overlook'],
+        embeddedWords: ['overlook', 'yield']
+      }),
+      {
+        id: 'trans_1',
+        createdAt: 1000,
+        embeddedWords: ['overlook', 'yield', 'semiconductor']
+      }
+    );
+
+    expect(record.questions[0].questionTranslation).toBe('批评者对这款软件提出了什么看法？');
+    expect(record.questions[0].optionTranslations).toEqual([
+      '它降低了成本',
+      '它忽略了边缘场景',
+      '它取代了列车',
+      '它速度不够快'
+    ]);
+    expect(record.questions[1].questionTranslation).toBe('第一段中 “novel” 最接近什么含义？');
+    expect(record.questions[1].optionTranslations).toBeUndefined();
+    expect(record.questions[2].questionTranslation).toBe('为什么通勤者失去了信任？');
+    expect(record.questions[2].optionTranslations).toBeUndefined();
+    expect(record.questions[3].questionTranslation).toBeUndefined();
+    expect(record.questions[3].optionTranslations).toBeUndefined();
+    // 模型已声明实际契合词时，不把无关候选词 semiconductor 硬塞入 embeddedWords
+    expect(record.embeddedWords).toEqual(['overlook', 'yield']);
   });
 });
 

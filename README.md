@@ -2,7 +2,7 @@
 
 一款尊重隐私、支持本地AI的考研单词记忆App
 
-![版本](https://img.shields.io/badge/version-6.1.1-blue)
+![版本](https://img.shields.io/badge/version-6.1.3-blue)
 ![许可证](https://img.shields.io/badge/License-MIT-yellow.svg)
 ![构建状态](https://github.com/ljx2534949565-source/vast-galaxy/actions/workflows/build-apk.yml/badge.svg)
 ![平台](https://img.shields.io/badge/Platform-Android-green)
@@ -10,7 +10,7 @@
 一个面向考研的单词记忆 App。单词、学习进度、错题、壁纸、歌单默认只存在手机本机；AI 助记和音乐播放是可选功能。
 
 - 技术栈：Vue 3 + uni-app（H5）+ Capacitor（安卓壳）
-- 版本：6.1.1（versionCode 60101）
+- 版本：6.1.3（versionCode 60103）
 - 词库：2192 考研核心高频词（10 Unit / 40 Lesson，支持 v1→v2 旧进度与错题无损迁移）
 - 包名：`com.kaoyan.memory`
 - 最低系统：Android 9（API 28）
@@ -75,6 +75,11 @@ android/            Capacitor 安卓壳
 
 ## 📝 更新日志
 
+- v6.1.3（含 v6.1.2 融合升级）：
+  - **AI 悬浮球深度排雷与三合一后台运行时**：打通全屏 AI 对话 / AI 悬浮球 / 魔性串词小剧场共享同一套后台运行态（切页/最小化绝不中断生成，未读绿点已读即消）；彻底修复 `tool_calls` 与裸 JSON / `◇}` 泄漏及流式死锁，支持停止/重试与原生非 SSE 兜底；全场景统一工具箱并开放 `web_search` 联网对话工具与来源展示；悬浮球顶部手柄接入真实三档纵向拖拽吸附与下拉最小化。
+  - **英语二真题工坊精修**：重写阅读 Part A 出题 Prompt（外刊自然语境优先、候选错词择优融入）；解析新增题干与 A/B/C/D 选项逐项中文翻译（兼容旧存档）；摇梗骰子扩充至 26 组洗牌防重抽；新增显眼「角色设定卡」管理入口与联网入库快捷提示。
+  - **星图、线性记忆温度与多类型收藏升级**：根治星图 Canvas 黑屏并重构 0–100° 连续线性记忆温度；底部导航栏升级为 4 Tab（`AI / 单词 / 收藏 / 音乐`），支持 5 类收藏统一管理（单词 / AI 助记 / AI 回复 / 小剧场 / 阅读单题），易混词对页补齐 AI 助记入口。
+  - **视觉统一与真机手感精修**：首页 4 张老功能卡片全面升级为彩色半透明玻璃风格；左右横滑切页拉长柔化至 350ms（`smootherstep` 纯 GPU 插值）；修复 `uni-page-body` 橡皮筋、`autoSpeak` 切题自动朗读，并为音乐悬浮球增加按压缩放与轻触觉反馈。
 - v6.1.1：
   - **视口级 Canvas 星图升级**：重构为固定视口 DPR Canvas 渲染与相机边界限位，根治缩放撕裂与越界，精简缩放按钮并优化顶栏安全底托。
   - **本地离线模型推荐换代瘦身**：精简保留 3 款通用稳定的 Qwen Q4_K_M 轻量应急备胎模型（1.5B / 3B / Qwen3-4B）。

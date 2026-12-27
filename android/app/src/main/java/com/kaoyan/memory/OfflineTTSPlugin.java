@@ -1,5 +1,7 @@
 package com.kaoyan.memory;
 
+import android.media.AudioAttributes;
+import android.media.AudioManager;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.speech.tts.TextToSpeech;
@@ -36,8 +38,10 @@ public class OfflineTTSPlugin extends Plugin implements TextToSpeech.OnInitListe
      * 连续点的时候通道还热着，所以第二句起总是完整的。
      */
     private static final long IDLE_GAP_MS = 1200;
-    /** 先排一段静音把通道推开，正文跟在后面排队，开头就不会被吃 */
-    private static final long WARMUP_MS = 240;
+    /** 长文本冷通道预热静音时长：缩短以降低部分国产 ROM 吞词风险 */
+    private static final long WARMUP_MS = 120;
+    /** 短文本/单词阈值：<= 该长度且单段时一律直走 QUEUE_FLUSH，避免 OEM TTS 在静音后丢弃 QUEUE_ADD */
+    private static final int SHORT_DIRECT_FLUSH_MAX_LEN = 40;
     /** 单次 speak 的文本上限：过长部分系统直接拒播或截断，按标点切段排队 */
     private static final int MAX_UTTERANCE = 180;
     private long lastSpeakAt = 0;
@@ -119,6 +123,13 @@ public class OfflineTTSPlugin extends Plugin implements TextToSpeech.OnInitListe
                     } catch (Throwable ignored) {
                         currentLocale = null;
                     }
+                    try {
+                        AudioAttributes speechAttrs = new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build();
+                        textToSpeech.setAudioAttributes(speechAttrs);
+                    } catch (Throwable ignored) { }
                     textToSpeech.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                         @Override
                         public void onStart(String utteranceId) { }
@@ -235,6 +246,8 @@ public class OfflineTTSPlugin extends Plugin implements TextToSpeech.OnInitListe
     private static Bundle buildSpeakParams(String utteranceId) {
         Bundle params = new Bundle();
         params.putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId);
+        params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC);
+        params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f);
         return params;
     }
 
@@ -337,6 +350,7 @@ public class OfflineTTSPlugin extends Plugin implements TextToSpeech.OnInitListe
         String rawLang = call.getString("lang", "");
         String lang = rawLang == null ? "" : rawLang.trim().toLowerCase(Locale.ROOT);
         boolean awaitEnd = Boolean.TRUE.equals(call.getBoolean("awaitEnd", false));
+        boolean skipWarmup = Boolean.TRUE.equals(call.getBoolean("skipWarmup", false));
 
         float speechRate = DEFAULT_RATE;
         Object rawRateObj = call.getData() != null ? call.getData().opt("rate") : null;
@@ -392,15 +406,16 @@ public class OfflineTTSPlugin extends Plugin implements TextToSpeech.OnInitListe
         long now = SystemClock.elapsedRealtime();
         boolean cold = lastSpeakAt == 0 || now - lastSpeakAt > IDLE_GAP_MS;
         List<String> parts = splitText(text);
+        // v6.1.2：vivo OriginOS 等国产 ROM 在 playSilentUtterance(QUEUE_FLUSH) 紧接 speak(QUEUE_ADD)
+        // 时可能返回 SUCCESS 却静默吞掉正文。单词/短文本或显式 skipWarmup 一律直接 QUEUE_FLUSH 播放，
+        // 仅超长多段内容在冷通道时尝试 120ms 预热并在 ERROR 时立即回退 QUEUE_FLUSH。
+        boolean useWarmup = cold && !skipWarmup && (parts.size() > 1 || text.length() > SHORT_DIRECT_FLUSH_MAX_LEN);
         long seq = ++utteranceSeq;
         String lastUtteranceId = null;
 
         int result = TextToSpeech.SUCCESS;
         try {
-            if (cold) {
-                // 冷通道：先尝试静音 240ms 打通音频流，正文用 QUEUE_ADD 跟在后面。
-                // 若部分 Android TTS 引擎对 playSilentUtterance 或随后的 QUEUE_ADD 返回 ERROR，
-                // 立即退回 QUEUE_FLUSH 直播，绝不吞掉首词。
+            if (useWarmup) {
                 int warmupResult = textToSpeech.playSilentUtterance(
                     WARMUP_MS,
                     TextToSpeech.QUEUE_FLUSH,
@@ -420,7 +435,7 @@ public class OfflineTTSPlugin extends Plugin implements TextToSpeech.OnInitListe
                     lastUtteranceId = id;
                 }
             } else {
-                // 通道还热着：第一句 FLUSH 打断上一句，其余排队，保持连续点击跟手感
+                // 直接 FLUSH 播放当前句，其余分段排队：兼顾单词首播稳定与连续切题跟手感
                 for (int i = 0; i < parts.size(); i++) {
                     int queue = i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
                     String id = "kaoyan-u-" + seq + "-" + i;
@@ -434,6 +449,17 @@ public class OfflineTTSPlugin extends Plugin implements TextToSpeech.OnInitListe
             result = TextToSpeech.ERROR;
         }
         if (result == TextToSpeech.ERROR || lastUtteranceId == null) {
+            // 引擎在后台被系统回收后 speak 会持续返回 ERROR，标记失效以便下次重新初始化
+            ready = false;
+            initFailed = true;
+            currentLocale = null;
+            lastSpeakAt = 0;
+            if (textToSpeech != null) {
+                try {
+                    textToSpeech.shutdown();
+                } catch (Throwable ignored) { }
+                textToSpeech = null;
+            }
             try {
                 MusicPlayerPlugin.restoreVolumeNow();
             } catch (Throwable ignored) { }

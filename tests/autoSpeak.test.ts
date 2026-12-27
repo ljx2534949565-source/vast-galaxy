@@ -60,6 +60,10 @@ describe('autoSpeak decision helpers', () => {
   it('wires first-question, next-question, and anti-spoiler autoSpeak across study.vue and quiz.vue', () => {
     const studySource = readFileSync(resolve('src/pages/study/study.vue'), 'utf8');
     const quizSource = readFileSync(resolve('src/pages/quiz/quiz.vue'), 'utf8');
+    const javaSource = readFileSync(
+      resolve('android/app/src/main/java/com/kaoyan/memory/OfflineTTSPlugin.java'),
+      'utf8'
+    );
 
     // study.vue covers all 7 modes via buildQueue -> setupOptions -> syncAutoSpeakForCurrent
     for (const mode of ['new', 'review', 'mistakes', 'nemesis', 'confusables', 'rare', 'emergency']) {
@@ -68,13 +72,50 @@ describe('autoSpeak decision helpers', () => {
     expect(studySource).toMatch(/setupOptions\(\);\s*\n\s*syncAutoSpeakForCurrent\(\);/g);
     expect((studySource.match(/syncAutoSpeakForCurrent\(\);/g) || []).length).toBeGreaterThanOrEqual(3);
     expect(studySource).toContain("speak(action.word, { silent: true, lang: 'en' })");
+    expect(studySource).toContain('clearAutoSpeakTimer()');
+    expect(studySource).toContain("activeDirection.value === 'zh2en'");
     expect(studySource).toContain('isGenuineConfusable(word.word, option.word)');
 
     // quiz.vue covers startQuiz (including emergency) and nextQuestion
     expect(quizSource).toMatch(/setupQuestion\(\);\s*\n\s*syncAutoSpeakForCurrent\(\);/g);
     expect((quizSource.match(/syncAutoSpeakForCurrent\(\);/g) || []).length).toBeGreaterThanOrEqual(3);
     expect(quizSource).toContain("speak(action.word, { silent: true, lang: 'en' })");
+    expect(quizSource).toContain('clearAutoSpeakTimer()');
+    expect(quizSource).toContain('playQuestionWord');
     expect(quizSource).toContain('isGenuineConfusable(current.word.word, pickedWord.word)');
+
+    // OfflineTTSPlugin.java skips fragile playSilentUtterance+QUEUE_ADD for short words/skipWarmup,
+    // configures media speech AudioAttributes + STREAM_MUSIC, and resets engine on ERROR.
+    expect(javaSource).toContain('SHORT_DIRECT_FLUSH_MAX_LEN');
+    expect(javaSource).toContain('skipWarmup');
+    expect(javaSource).toContain('AudioAttributes.USAGE_MEDIA');
+    expect(javaSource).toContain('AudioAttributes.CONTENT_TYPE_SPEECH');
+    expect(javaSource).toContain('AudioManager.STREAM_MUSIC');
+    expect(javaSource).toContain('initFailed = true;');
+  });
+
+  it('handles full question-switch sequence (first -> autoNext -> manual -> zh2en -> random)', async () => {
+    const { resolveAutoSpeakAction } = await import('@/composables/useTTS');
+    const sequence = [
+      // 首题 en2zh -> 朗读
+      { autoSpeak: true, word: 'abandon', direction: 'en2zh' as const, expected: { type: 'speak', word: 'abandon' } },
+      // 答对 autoNext 切第 2 题 en2zh -> 朗读
+      { autoSpeak: true, word: 'benevolent', direction: 'en2zh' as const, expected: { type: 'speak', word: 'benevolent' } },
+      // 手动切第 3 题 en2zh -> 朗读
+      { autoSpeak: true, word: 'candid', direction: 'en2zh' as const, expected: { type: 'speak', word: 'candid' } },
+      // 切到中→英 -> 立即 stop 防剧透
+      { autoSpeak: true, word: 'dilemma', direction: 'zh2en' as const, expected: { type: 'stop' } },
+      // random 模式掷出 en2zh -> 朗读
+      { autoSpeak: true, word: 'elaborate', direction: 'en2zh' as const, expected: { type: 'speak', word: 'elaborate' } },
+      // 关掉开关且在 en2zh -> noop
+      { autoSpeak: false, word: 'fragile', direction: 'en2zh' as const, expected: { type: 'noop' } },
+      // 结算无当前题 -> stop
+      { autoSpeak: true, word: undefined, direction: 'en2zh' as const, expected: { type: 'stop' } }
+    ];
+
+    for (const step of sequence) {
+      expect(resolveAutoSpeakAction(step)).toEqual(step.expected);
+    }
   });
 });
 
@@ -215,10 +256,103 @@ describe('useTTS H5 & Native race protection', () => {
     await expect(p2).resolves.toBeUndefined();
     expect(toastMock).not.toHaveBeenCalled();
   });
+
+  it('forwards optional skipWarmup to OfflineTTS.speak without polluting default args', async () => {
+    isNative = true;
+    nativeSpeakMock.mockResolvedValue({});
+    const { useTTS } = await import('@/composables/useTTS');
+    const tts = useTTS();
+
+    await tts.speak('concise', { silent: true, lang: 'en', skipWarmup: true });
+    expect(nativeSpeakMock).toHaveBeenCalledWith({
+      text: 'concise',
+      lang: 'en',
+      skipWarmup: true
+    });
+  });
 });
 
 describe('useContentBounce lightweight container bounce', () => {
-  it('clears legacy inline styles, installs passive-safe touch listeners idempotently, and sets idle debug state', async () => {
+  function createMockStyle() {
+    const props = new Map<string, string>();
+    return {
+      get transform() {
+        return props.get('transform') || '';
+      },
+      set transform(v: string) {
+        props.set('transform', v);
+      },
+      get transition() {
+        return props.get('transition') || '';
+      },
+      set transition(v: string) {
+        props.set('transition', v);
+      },
+      get willChange() {
+        return props.get('will-change') || '';
+      },
+      set willChange(v: string) {
+        props.set('will-change', v);
+      },
+      removeProperty: vi.fn((key: string) => {
+        props.delete(key);
+      }),
+      snapshot: () => Object.fromEntries(props.entries())
+    };
+  }
+
+  function createElement(opts: {
+    className?: string;
+    tagName?: string;
+    scrollTop?: number;
+    scrollHeight?: number;
+    clientHeight?: number;
+    overflowY?: string;
+    parentElement?: any;
+  }) {
+    const listeners = new Map<string, Array<(e: any) => void>>();
+    const style = createMockStyle();
+    const el: any = {
+      nodeType: 1,
+      tagName: opts.tagName || 'DIV',
+      className: opts.className || '',
+      scrollTop: opts.scrollTop ?? 0,
+      scrollHeight: opts.scrollHeight ?? 600,
+      clientHeight: opts.clientHeight ?? 600,
+      overflowY: opts.overflowY ?? 'visible',
+      parentElement: opts.parentElement ?? null,
+      style,
+      getBoundingClientRect: () => ({ width: 390, height: 600, left: 0, top: 0 }),
+      closest: (selector: string) => {
+        if (selector.includes('.page-content') && el.className.includes('page-content')) return el;
+        return el.parentElement?.closest ? el.parentElement.closest(selector) : null;
+      },
+      addEventListener: (type: string, fn: (e: any) => void) => {
+        const list = listeners.get(type) || [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      removeEventListener: (type: string, fn: (e: any) => void) => {
+        const list = listeners.get(type) || [];
+        listeners.set(type, list.filter((item) => item !== fn));
+      },
+      dispatch: (type: string, event: any) => {
+        for (const fn of listeners.get(type) || []) fn(event);
+      }
+    };
+    return el;
+  }
+
+  it('uses sqrt * 4.4 damping capped at 64px', async () => {
+    const { dampPull } = await import('@/composables/useContentBounce');
+    expect(dampPull(0)).toBe(0);
+    expect(dampPull(16)).toBeCloseTo(17.6, 2);
+    expect(dampPull(-16)).toBeCloseTo(-17.6, 2);
+    expect(dampPull(500)).toBe(64);
+    expect(dampPull(-500)).toBe(-64);
+  });
+
+  it('clears legacy inline styles, installs passive-safe touch listeners idempotently, and respects exemptions', async () => {
     const originalWindow = (globalThis as any).window;
     const originalDoc = (globalThis as any).document;
     const addListener = vi.fn();
@@ -272,6 +406,203 @@ describe('useContentBounce lightweight container bounce', () => {
       });
       expect(preventDefault).not.toHaveBeenCalled();
       expect((globalThis as any).window.__bounce?.mode).toBe('idle');
+    } finally {
+      (globalThis as any).window = originalWindow;
+      (globalThis as any).document = originalDoc;
+    }
+  });
+
+  it('detects uni-page-body as scroll host, supports top/bottom bounce, rebounds and clears inline styles', async () => {
+    const originalWindow = (globalThis as any).window;
+    const originalDoc = (globalThis as any).document;
+    const docListeners = new Map<string, (e: any) => void>();
+
+    const uniPageBody = createElement({
+      tagName: 'UNI-PAGE-BODY',
+      scrollTop: 0,
+      scrollHeight: 1600,
+      clientHeight: 800,
+      overflowY: 'auto'
+    });
+    const content = createElement({
+      className: 'page-content',
+      scrollHeight: 1600,
+      clientHeight: 1600,
+      overflowY: 'visible',
+      parentElement: uniPageBody
+    });
+
+    (globalThis as any).window = {
+      scrollY: 0,
+      innerHeight: 800,
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+      getComputedStyle: (el: any) => ({ overflowY: el?.overflowY || 'visible' })
+    };
+    (globalThis as any).document = {
+      documentElement: { classList: { contains: () => false }, scrollTop: 0, scrollHeight: 800, clientHeight: 800 },
+      body: { scrollTop: 0, scrollHeight: 800, clientHeight: 800 },
+      addEventListener: (type: string, fn: (e: any) => void) => docListeners.set(type, fn),
+      removeEventListener: (type: string) => docListeners.delete(type),
+      querySelector: (sel: string) => (sel === '.tab-panel.is-on .page-content' ? content : null),
+      querySelectorAll: (sel: string) => {
+        if (sel === 'uni-page-body') return [uniPageBody];
+        if (sel === '.page-content, .page' || sel === '.page-content') return [content];
+        return [];
+      },
+      elementFromPoint: () => content
+    };
+
+    try {
+      const { useContentBounce, readBestScrollState } = await import('@/composables/useContentBounce');
+      useContentBounce();
+
+      expect(readBestScrollState(null)).toEqual({
+        scrollTop: 0,
+        maxScroll: 800,
+        host: 'uni-page-body'
+      });
+
+      const preventDefault = vi.fn();
+      // Top pull down
+      docListeners.get('touchstart')!({ touches: [{ clientX: 120, clientY: 200 }], target: content });
+      docListeners.get('touchmove')!({
+        touches: [{ clientX: 122, clientY: 240 }],
+        cancelable: true,
+        preventDefault
+      });
+      expect(preventDefault).toHaveBeenCalledTimes(1);
+      expect((globalThis as any).window.__bounce?.edge).toBe('top');
+      expect((globalThis as any).window.__bounce?.host).toBe('uni-page-body');
+      expect((globalThis as any).window.__bounce?.offset).toBeGreaterThan(0);
+      expect(content.style.transform).toContain('translate3d(0,');
+
+      // Release -> spring rebound -> transitionend clears inline styles
+      docListeners.get('touchend')!({});
+      expect((globalThis as any).window.__bounce?.mode).toBe('rebound');
+      expect(content.style.transition).toBe('transform 340ms cubic-bezier(.22, 1.12, .34, 1)');
+      expect(content.style.transform).toBe('translate3d(0, 0, 0)');
+      content.dispatch('transitionend', { target: content, propertyName: 'transform' });
+      expect((globalThis as any).window.__bounce?.mode).toBe('idle');
+      expect(content.style.removeProperty).toHaveBeenCalledWith('transform');
+      expect(content.style.removeProperty).toHaveBeenCalledWith('transition');
+      expect(content.style.removeProperty).toHaveBeenCalledWith('will-change');
+
+      // Bottom pull up when uni-page-body reaches maxScroll (800)
+      uniPageBody.scrollTop = 800;
+      docListeners.get('touchstart')!({ touches: [{ clientX: 120, clientY: 500 }], target: content });
+      docListeners.get('touchmove')!({
+        touches: [{ clientX: 120, clientY: 450 }],
+        cancelable: true,
+        preventDefault
+      });
+      expect((globalThis as any).window.__bounce?.edge).toBe('bottom');
+      expect((globalThis as any).window.__bounce?.offset).toBeLessThan(0);
+      docListeners.get('touchend')!({});
+      content.dispatch('transitionend', { target: content, propertyName: 'transform' });
+
+      // Horizontal swipe yields immediately and never triggers bounce
+      uniPageBody.scrollTop = 0;
+      const beforeCalls = preventDefault.mock.calls.length;
+      docListeners.get('touchstart')!({ touches: [{ clientX: 100, clientY: 300 }], target: content });
+      docListeners.get('touchmove')!({
+        touches: [{ clientX: 150, clientY: 305 }],
+        cancelable: true,
+        preventDefault
+      });
+      expect(preventDefault.mock.calls.length).toBe(beforeCalls);
+      expect((globalThis as any).window.__bounce?.mode).toBe('idle');
+
+      // Short page (maxScroll === 0): top pull works, bottom pull does not
+      uniPageBody.scrollHeight = 800;
+      uniPageBody.scrollTop = 0;
+      docListeners.get('touchstart')!({ touches: [{ clientX: 120, clientY: 200 }], target: content });
+      docListeners.get('touchmove')!({
+        touches: [{ clientX: 120, clientY: 230 }],
+        cancelable: true,
+        preventDefault
+      });
+      expect((globalThis as any).window.__bounce?.edge).toBe('top');
+      docListeners.get('touchend')!({});
+      content.dispatch('transitionend', { target: content, propertyName: 'transform' });
+
+      const beforeShortBottom = preventDefault.mock.calls.length;
+      docListeners.get('touchstart')!({ touches: [{ clientX: 120, clientY: 400 }], target: content });
+      docListeners.get('touchmove')!({
+        touches: [{ clientX: 120, clientY: 350 }],
+        cancelable: true,
+        preventDefault
+      });
+      expect(preventDefault.mock.calls.length).toBe(beforeShortBottom);
+      expect((globalThis as any).window.__bounce?.mode).toBe('idle');
+    } finally {
+      (globalThis as any).window = originalWindow;
+      (globalThis as any).document = originalDoc;
+    }
+  });
+
+  it('yields to nested inner scroller when inner still has room, and bounces at inner edge', async () => {
+    const originalWindow = (globalThis as any).window;
+    const originalDoc = (globalThis as any).document;
+    const docListeners = new Map<string, (e: any) => void>();
+
+    const content = createElement({
+      className: 'page-content',
+      scrollHeight: 800,
+      clientHeight: 800,
+      overflowY: 'visible'
+    });
+    const inner = createElement({
+      className: 'inner-card',
+      scrollTop: 120,
+      scrollHeight: 600,
+      clientHeight: 200,
+      overflowY: 'auto',
+      parentElement: content
+    });
+
+    (globalThis as any).window = {
+      scrollY: 0,
+      innerHeight: 800,
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+      getComputedStyle: (el: any) => ({ overflowY: el?.overflowY || 'visible' })
+    };
+    (globalThis as any).document = {
+      documentElement: { classList: { contains: () => false }, scrollTop: 0, scrollHeight: 800, clientHeight: 800 },
+      body: { scrollTop: 0, scrollHeight: 800, clientHeight: 800 },
+      addEventListener: (type: string, fn: (e: any) => void) => docListeners.set(type, fn),
+      removeEventListener: (type: string) => docListeners.delete(type),
+      querySelector: (sel: string) => (sel === '.tab-panel.is-on .page-content' ? content : null),
+      querySelectorAll: (sel: string) => (sel.includes('.page-content') ? [content] : []),
+      elementFromPoint: () => inner
+    };
+
+    try {
+      const { useContentBounce } = await import('@/composables/useContentBounce');
+      useContentBounce();
+
+      const preventDefault = vi.fn();
+      // Inner not at top -> pulling down yields to inner scroll
+      docListeners.get('touchstart')!({ touches: [{ clientX: 120, clientY: 200 }], target: inner });
+      docListeners.get('touchmove')!({
+        touches: [{ clientX: 120, clientY: 240 }],
+        cancelable: true,
+        preventDefault
+      });
+      expect(preventDefault).not.toHaveBeenCalled();
+      expect((globalThis as any).window.__bounce?.mode).toBe('idle');
+
+      // Inner at top -> pulling down bounces outer container
+      inner.scrollTop = 0;
+      docListeners.get('touchstart')!({ touches: [{ clientX: 120, clientY: 200 }], target: inner });
+      docListeners.get('touchmove')!({
+        touches: [{ clientX: 120, clientY: 240 }],
+        cancelable: true,
+        preventDefault
+      });
+      expect(preventDefault).toHaveBeenCalledTimes(1);
+      expect((globalThis as any).window.__bounce?.edge).toBe('top');
     } finally {
       (globalThis as any).window = originalWindow;
       (globalThis as any).document = originalDoc;

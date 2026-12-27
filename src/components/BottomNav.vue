@@ -28,7 +28,24 @@
         :aria-label="item.label"
         @click="onItemClick(i)"
       >
-        <view class="nav-icon"><AppIcon :name="item.icon" :size="22" /></view>
+        <view class="nav-icon">
+          <svg
+            v-if="item.icon === 'star'"
+            class="nav-star-icon"
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            :fill="highlightedTab === item.index ? 'currentColor' : 'none'"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+          </svg>
+          <AppIcon v-else :name="item.icon" :size="22" />
+        </view>
         <text class="nav-label">{{ item.label }}</text>
         <view class="nav-glint" />
       </button>
@@ -292,6 +309,7 @@ function onItemClick(index: number) {
   top: 10rpx;
   bottom: 10rpx;
   left: 0;
+  width: calc((100% - 20rpx) / 4);
   border-radius: 24rpx;
   /* 带一点主题色的玻璃片：纯白底栏上也要看得出这是一块独立的液态玻璃 */
   background: linear-gradient(135deg, rgba(var(--accent-rgb), .30), rgba(255, 255, 255, .16) 46%, rgba(var(--accent-3-rgb), .22));
@@ -305,16 +323,14 @@ function onItemClick(index: number) {
     0 2rpx 8rpx -2rpx rgba(80, 90, 150, .22);
   opacity: 0;
   transform-origin: center center;
-  transition: transform 460ms cubic-bezier(.2, 1.45, .35, 1), opacity 220ms ease;
+  transition: transform 350ms cubic-bezier(0.22, 1, 0.36, 1), opacity 350ms cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform, opacity;
   pointer-events: none;
 }
-/* 斜着划过玻璃片的一道折射高光 */
-/* 翻页期间：胶囊的时长必须和页面转场对齐（一格 280ms、跨格 320ms），
-   曲线也换成和页面同一条，不然页面已经落位、胶囊还在弹，看着是两段动画。
-   松手回弹仍用上面的 460ms 弹性曲线，那段是「液态玻璃」的手感来源。 */
+/* 翻页期间：胶囊的时长与曲线与页面转场（350ms cubic-bezier(0.22, 1, 0.36, 1)）同频同拍，
+   仅动画 transform / opacity，丝滑无跳变。 */
 .nav-pill.is-sync {
-  transition: transform 300ms cubic-bezier(.22, .9, .3, 1), opacity 220ms ease;
+  transition: transform 350ms cubic-bezier(0.22, 1, 0.36, 1), opacity 350ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .nav-pill::after {
@@ -333,12 +349,13 @@ function onItemClick(index: number) {
   position: relative;
   z-index: 1;
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 4rpx;
-  min-height: 94rpx;
+  min-height: 92rpx;
   margin: 0;
   padding: 8rpx 0 6rpx;
   border: 0;
@@ -346,12 +363,13 @@ function onItemClick(index: number) {
   background: transparent;
   color: var(--text-secondary);
   line-height: 1.1;
-  transition: transform 140ms ease, opacity 180ms ease;
+  transition: transform 140ms ease, opacity 350ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .nav-item::after { border: 0; }
 .nav-item:active { transform: scale(.96); }
-.nav-icon { display: flex; align-items: center; justify-content: center; opacity: .72; transition: opacity 220ms cubic-bezier(.22, .9, .3, 1), transform 220ms cubic-bezier(.22, .9, .3, 1); will-change: transform, opacity; }
-.nav-label { font-size: 20rpx; font-weight: 700; letter-spacing: 1rpx; opacity: .78; transition: opacity 220ms cubic-bezier(.22, .9, .3, 1); }
+.nav-icon { display: flex; align-items: center; justify-content: center; opacity: .72; transition: opacity 350ms cubic-bezier(0.22, 1, 0.36, 1), transform 350ms cubic-bezier(0.22, 1, 0.36, 1); will-change: transform, opacity; }
+.nav-star-icon { display: block; flex: 0 0 auto; }
+.nav-label { font-size: 20rpx; font-weight: 700; letter-spacing: 1rpx; opacity: .78; transition: opacity 350ms cubic-bezier(0.22, 1, 0.36, 1); }
 
 /* 选中态交给胶囊，标签本身只靠纯 GPU opacity/transform 提亮，消除切换瞬间闪烁 */
 .nav-item.is-active { color: var(--text); }
@@ -370,7 +388,7 @@ function onItemClick(index: number) {
   background: linear-gradient(90deg, var(--accent), var(--accent-2));
   opacity: 0;
   transform: translate3d(0, 0, 0) scaleX(.4);
-  transition: opacity 220ms cubic-bezier(.22, .9, .3, 1), transform 220ms cubic-bezier(.22, .9, .3, 1);
+  transition: opacity 350ms cubic-bezier(0.22, 1, 0.36, 1), transform 350ms cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform, opacity;
 }
 .nav-item.is-active .nav-glint { opacity: 1; transform: translate3d(0, 0, 0) scaleX(1); }

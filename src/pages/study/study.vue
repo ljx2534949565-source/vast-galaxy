@@ -290,7 +290,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
 import CheerBanner from '@/components/CheerBanner.vue';
@@ -593,14 +593,37 @@ const optionText = (option: WordItem) => answerOf(option, activeDirection.value)
  * 题面和选项文字都是 activeDirection 算出来的，改完自动重渲染——
  * 不需要重抽选项，也不会把已经答完的那一题重新播一次飞入动画。
  */
+const AUTO_SPEAK_DELAY_MS = 80;
+let autoSpeakTimer: ReturnType<typeof setTimeout> | null = null;
+let autoSpeakSeq = 0;
+
+function clearAutoSpeakTimer() {
+  autoSpeakSeq += 1;
+  if (autoSpeakTimer !== null) {
+    clearTimeout(autoSpeakTimer);
+    autoSpeakTimer = null;
+  }
+}
+
 function syncAutoSpeakForCurrent() {
+  clearAutoSpeakTimer();
+  const seq = autoSpeakSeq;
   const action = resolveAutoSpeakAction({
     autoSpeak: settings.autoSpeak,
     word: current.value?.word,
     direction: activeDirection.value
   });
   if (action.type === 'speak') {
-    speak(action.word, { silent: true, lang: 'en' }).catch(() => undefined);
+    void nextTick(() => {
+      if (seq !== autoSpeakSeq) return;
+      autoSpeakTimer = setTimeout(() => {
+        autoSpeakTimer = null;
+        if (seq !== autoSpeakSeq || locked.value || !settings.autoSpeak || activeDirection.value === 'zh2en') return;
+        const latestWord = current.value?.word?.trim();
+        if (!latestWord) return;
+        speak(action.word, { silent: true, lang: 'en' }).catch(() => undefined);
+      }, AUTO_SPEAK_DELAY_MS);
+    });
   } else if (action.type === 'stop') {
     stop();
   }
@@ -964,6 +987,7 @@ function setupOptions() {
     : [];
 }
 function clearTimers() {
+  clearAutoSpeakTimer();
   if (settleTimer) clearTimeout(settleTimer);
   if (collapseTimer) clearTimeout(collapseTimer);
   if (autoNextTimer) clearTimeout(autoNextTimer);
@@ -1133,6 +1157,7 @@ function goNextScope() {
   applyScope(target.scope);
 }
 function playWord() {
+  clearAutoSpeakTimer();
   if (current.value) speak(current.value.word, { lang: 'en' }).catch(() => undefined);
 }
 function toggleCurrentFavorite() {
@@ -1162,6 +1187,7 @@ function goMistakes() {
 function answer(option: WordItem) {
   const word = current.value;
   if (!word || locked.value) return;
+  clearAutoSpeakTimer();
   locked.value = true;
   let spent = 0;
   if (questionStartedAt) {
@@ -1382,7 +1408,8 @@ onLoad((parameter) => {
 // 切后台时把当前题的起点顺延，回来的时间不算进这一题
 onHide(() => {
   hiddenAt = Date.now();
-  // 后台不该替用户翻页，回来保持原题
+  // 后台不该替用户翻页或滞后自动朗读，回来保持原题
+  clearAutoSpeakTimer();
   cancelAutoNext();
   orbPausedAutoNext = false;
   aiHelperPausedAutoNext = false;

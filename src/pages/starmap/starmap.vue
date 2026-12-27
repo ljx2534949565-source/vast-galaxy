@@ -13,9 +13,9 @@
       @wheel.prevent="onWheel"
       @click="onViewportClick"
     >
-      <canvas ref="canvasRef" class="starmap-canvas-el" />
+      <view ref="canvasHostRef" class="starmap-canvas-host" />
 
-      <!-- 底部简洁星等/温度图例条（无选中抽屉时展示，绝不遮挡悬浮球） -->
+      <!-- 底部简洁星等/连续温度图例条（无选中抽屉时展示，绝不遮挡悬浮球） -->
       <view
         class="starmap-legend"
         :class="{ 'is-hidden': !!selectedNode }"
@@ -36,13 +36,10 @@
           <text class="legend-text">超新星</text>
         </view>
         <view class="legend-divider" aria-hidden="true" />
-        <view class="legend-item">
-          <text class="legend-emoji">🔥</text>
-          <text class="legend-text">炽热</text>
-        </view>
-        <view class="legend-item">
+        <view class="legend-item legend-temp-spectrum">
           <text class="legend-emoji">🧊</text>
-          <text class="legend-text">冰封</text>
+          <view class="legend-temp-bar" aria-hidden="true" />
+          <text class="legend-emoji">🔥</text>
         </view>
       </view>
     </view>
@@ -158,9 +155,15 @@
             class="domain-card"
             :class="[
               `temp-${cluster.temp.level}`,
-              { 'is-active': activeUnitId === cluster.unitId }
+              { 'is-active': activeUnitId === cluster.unitId, 'has-temp': cluster.temp.level !== 'unlearned' }
             ]"
-            :style="{ '--domain-accent': cluster.accentColor, '--domain-nebula': cluster.nebulaColor }"
+            :style="{
+              '--domain-accent': cluster.accentColor,
+              '--domain-nebula': cluster.nebulaColor,
+              '--temp-color': cluster.temp.color,
+              '--temp-border': cluster.temp.borderColor,
+              '--temp-bg': cluster.temp.bgColor
+            }"
           >
             <view class="domain-card-glow" aria-hidden="true" />
 
@@ -168,9 +171,13 @@
               <view class="domain-card-title-block">
                 <view class="domain-card-kicker-row">
                   <text class="domain-unit-tag serif">UNIT {{ String(cluster.unitId).padStart(2, '0') }}</text>
-                  <view class="domain-temp-badge" :class="`temp-${cluster.temp.level}`">
+                  <view
+                    class="domain-temp-badge"
+                    :class="`temp-${cluster.temp.level}`"
+                    :style="tempBadgeStyle(cluster.temp)"
+                  >
                     <text>{{ cluster.temp.icon }}</text>
-                    <text>{{ cluster.temp.shortText }}</text>
+                    <text>{{ cluster.temp.level !== 'unlearned' ? `${cluster.temp.label} ${cluster.temp.score}°` : cluster.temp.shortText }}</text>
                   </view>
                 </view>
                 <view class="domain-card-title serif">{{ cluster.shortDomain }}</view>
@@ -203,9 +210,11 @@
                   `temp-${node.temp.level}`,
                   {
                     'is-selected': selectedLessonId === node.lessonId,
-                    'is-next': node.lessonId === nextLessonId && node.status !== 'done'
+                    'is-next': node.lessonId === nextLessonId && node.status !== 'done',
+                    'has-temp': node.temp.level !== 'unlearned'
                   }
                 ]"
+                :style="node.temp.level !== 'unlearned' ? { borderColor: node.temp.borderColor, backgroundColor: node.temp.bgColor } : undefined"
                 @click="openLessonDrawer(node)"
               >
                 <view class="tile-top">
@@ -213,7 +222,11 @@
                     <view class="tile-orb" :style="{ '--star-color': node.color, '--star-glow': node.glowColor }" />
                     <text class="tile-code serif">{{ formatLessonCode(node.lessonId) }}</text>
                   </view>
-                  <text class="tile-temp-pill" :class="`temp-${node.temp.level}`">
+                  <text
+                    class="tile-temp-pill"
+                    :class="`temp-${node.temp.level}`"
+                    :style="tempBadgeStyle(node.temp)"
+                  >
                     {{ formatTileTempText(node) }}
                   </text>
                 </view>
@@ -276,7 +289,12 @@
       @touchstart.stop
       @mousedown.stop
     >
-      <view v-if="selectedNode" class="starmap-drawer" :class="`temp-${selectedNode.temp.level}`">
+      <view
+        v-if="selectedNode"
+        class="starmap-drawer"
+        :class="`temp-${selectedNode.temp.level}`"
+        :style="selectedNode.temp.level !== 'unlearned' ? { borderColor: selectedNode.temp.borderColor } : undefined"
+      >
         <view class="drawer-handle" aria-hidden="true" />
 
         <view class="drawer-head">
@@ -312,9 +330,18 @@
           </button>
         </view>
 
-        <view class="drawer-temp-banner" :class="`temp-${selectedNode.temp.level}`">
+        <view
+          class="drawer-temp-banner"
+          :class="`temp-${selectedNode.temp.level}`"
+          :style="selectedNode.temp.level !== 'unlearned' ? { borderColor: selectedNode.temp.borderColor, backgroundColor: selectedNode.temp.bgColor } : undefined"
+        >
           <text class="drawer-temp-icon">{{ selectedNode.temp.icon }}</text>
           <text class="drawer-temp-text">{{ drawerTempMessage(selectedNode) }}</text>
+          <text
+            v-if="selectedNode.temp.level !== 'unlearned'"
+            class="drawer-temp-score serif"
+            :style="{ color: selectedNode.temp.color }"
+          >{{ selectedNode.temp.score }}°</text>
           <text class="drawer-temp-status">{{ statusLabel(selectedNode) }}</text>
         </view>
 
@@ -373,6 +400,7 @@ import AppIcon from '@/components/AppIcon.vue';
 import { useAiContextStore } from '@/stores/aiContext';
 import { useProgressStore } from '@/stores/progress';
 import { wordById } from '@/utils/wordLookup';
+import { type MemoryTempInfo } from '@/utils/memoryTemp';
 import {
   buildStarfield,
   buildStarMap,
@@ -481,7 +509,12 @@ const selectedLessonId = ref<number | null>(null);
 const activeUnitId = ref<number>(1);
 const scrollTargetDomainId = ref<string>('');
 const isDragging = ref(false);
-const canvasRef = ref<unknown>(null);
+const canvasHostRef = ref<unknown>(null);
+let nativeCanvasEl: HTMLCanvasElement | null = null;
+let resizeObserver: ResizeObserver | null = null;
+let sizeRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let sizeRetryCount = 0;
+let settledInitialSize = false;
 
 const selectedNode = computed<StarNode | null>(() => {
   if (selectedLessonId.value === null) return null;
@@ -578,22 +611,68 @@ function prefersReducedMotion(): boolean {
   );
 }
 
-function getCanvasEl(): HTMLCanvasElement | null {
-  const raw = canvasRef.value as { $el?: unknown } | HTMLCanvasElement | null;
-  if (typeof HTMLCanvasElement !== 'undefined') {
-    if (raw instanceof HTMLCanvasElement) return raw;
-    if (raw && typeof raw === 'object' && '$el' in raw && raw.$el instanceof HTMLCanvasElement) {
+function resolveHostEl(): HTMLElement | null {
+  const raw = canvasHostRef.value as { $el?: unknown } | HTMLElement | null;
+  if (typeof HTMLElement !== 'undefined') {
+    if (raw instanceof HTMLElement) return raw;
+    if (raw && typeof raw === 'object' && '$el' in raw && raw.$el instanceof HTMLElement) {
       return raw.$el;
     }
   }
   if (typeof document !== 'undefined') {
-    const found = document.querySelector('.starmap-canvas-el');
-    if (found && 'getContext' in found) return found as HTMLCanvasElement;
+    const found = document.querySelector('.starmap-canvas-host');
+    if (found && found instanceof HTMLElement) return found;
   }
   return null;
 }
 
+/**
+ * 绕开 uni-app H5 <canvas> 编译成 <uni-canvas> 外壳的陷阱：
+ * 直接创建原生 HTMLCanvasElement 挂入纯容器 <view class="starmap-canvas-host" />。
+ */
+function ensureNativeCanvas(): HTMLCanvasElement | null {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+    return null;
+  }
+  const host = resolveHostEl();
+  if (!host) return nativeCanvasEl;
+
+  if (!nativeCanvasEl) {
+    const canvas = document.createElement('canvas');
+    canvas.className = 'starmap-native-canvas';
+    canvas.setAttribute('aria-hidden', 'true');
+    canvas.style.display = 'block';
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
+    canvas.style.pointerEvents = 'none';
+    nativeCanvasEl = canvas;
+  }
+  if (nativeCanvasEl.parentElement !== host) {
+    host.appendChild(nativeCanvasEl);
+  }
+  return nativeCanvasEl;
+}
+
+function destroyNativeCanvas() {
+  if (nativeCanvasEl && nativeCanvasEl.parentElement) {
+    nativeCanvasEl.parentElement.removeChild(nativeCanvasEl);
+  }
+  nativeCanvasEl = null;
+}
+
+function getCanvasEl(): HTMLCanvasElement | null {
+  return ensureNativeCanvas();
+}
+
 function getViewportRect(): { left: number; top: number; width: number; height: number } {
+  const host = resolveHostEl();
+  if (host) {
+    const rect = host.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) return rect;
+    if (host.clientWidth > 0 && host.clientHeight > 0) {
+      return { left: rect.left, top: rect.top, width: host.clientWidth, height: host.clientHeight };
+    }
+  }
   if (typeof document !== 'undefined') {
     const el = document.querySelector('.starmap-viewport');
     if (el) {
@@ -601,17 +680,47 @@ function getViewportRect(): { left: number; top: number; width: number; height: 
       if (rect.width > 0 && rect.height > 0) return rect;
     }
   }
+  if (typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0) {
+    return { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+  }
   return { left: 0, top: 0, width: vpWidth, height: vpHeight };
 }
 
-function measureHeaderTopMargin(): number {
-  if (typeof document === 'undefined') return STAR_MAP_TOP_MARGIN;
+function measureHeaderTopMargin(viewportHeight = vpHeight): number {
+  const cap = Math.max(88, Math.round(viewportHeight * 0.34));
+  if (typeof document === 'undefined') return Math.min(STAR_MAP_TOP_MARGIN, cap);
   const header = document.querySelector('.starmap-header-bar');
   if (header) {
     const rect = header.getBoundingClientRect();
-    if (rect.height > 0) return Math.max(STAR_MAP_TOP_MARGIN, Math.ceil(rect.height + 10));
+    if (rect.height > 0) {
+      return Math.min(cap, Math.max(96, Math.ceil(rect.height + 10)));
+    }
   }
-  return STAR_MAP_TOP_MARGIN;
+  return Math.min(STAR_MAP_TOP_MARGIN, cap);
+}
+
+function clearSizeRetry() {
+  if (sizeRetryTimer !== null) {
+    clearTimeout(sizeRetryTimer);
+    sizeRetryTimer = null;
+  }
+}
+
+function scheduleSizeRetry() {
+  if (sizeRetryTimer !== null || sizeRetryCount >= 8) return;
+  sizeRetryCount += 1;
+  sizeRetryTimer = setTimeout(() => {
+    sizeRetryTimer = null;
+    if (viewMode.value !== 'map' || !pageVisible) return;
+    resizeCanvas();
+    if (!initializedCamera) {
+      initializeCamera();
+    } else if (settledInitialSize) {
+      applyClampedCamera(camTx, camTy, camScale);
+    }
+    requestRender();
+    ensureLoop();
+  }, 60);
 }
 
 function clampScale(next: number): number {
@@ -638,19 +747,30 @@ function applyClampedCamera(nextTx: number, nextTy: number, nextScale: number) {
 }
 
 function resizeCanvas(): boolean {
-  const rect = getViewportRect();
-  const w = Math.max(1, Math.round(rect.width || window.innerWidth || 390));
-  const h = Math.max(1, Math.round(rect.height || window.innerHeight || 760));
+  const host = resolveHostEl();
+  const hostRect = host ? host.getBoundingClientRect() : null;
+  const hostW = host ? (host.clientWidth || (hostRect ? hostRect.width : 0)) : 0;
+  const hostH = host ? (host.clientHeight || (hostRect ? hostRect.height : 0)) : 0;
+  const hasRealHostSize = hostW > 10 && hostH > 10;
+
+  const fallbackW = typeof window !== 'undefined' ? (window.innerWidth || 390) : 390;
+  const fallbackH = typeof window !== 'undefined' ? (window.innerHeight || 760) : 760;
+  const w = Math.max(1, Math.round(hasRealHostSize ? hostW : fallbackW));
+  const h = Math.max(1, Math.round(hasRealHostSize ? hostH : fallbackH));
   const nextDpr = Math.min(typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1, MAX_DPR);
-  headerTopMargin = measureHeaderTopMargin();
+  headerTopMargin = measureHeaderTopMargin(h);
 
   const sizeChanged = w !== vpWidth || h !== vpHeight || nextDpr !== dpr;
   vpWidth = w;
   vpHeight = h;
   dpr = nextDpr;
 
-  const canvas = getCanvasEl();
-  if (!canvas) return false;
+  const canvas = ensureNativeCanvas();
+  if (!canvas) {
+    scheduleSizeRetry();
+    return false;
+  }
+
   const targetW = Math.max(1, Math.round(w * dpr));
   const targetH = Math.max(1, Math.round(h * dpr));
   if (canvas.width !== targetW || canvas.height !== targetH || sizeChanged) {
@@ -659,12 +779,50 @@ function resizeCanvas(): boolean {
     canvas.style.width = `${w}px`;
     canvas.style.height = `${h}px`;
   }
+
+  if (hasRealHostSize) {
+    sizeRetryCount = 0;
+    clearSizeRetry();
+    if (!settledInitialSize && initializedCamera) {
+      settledInitialSize = true;
+      const cluster = starMap.value.clusters.find((c) => c.unitId === activeUnitId.value) ?? starMap.value.clusters[0];
+      if (cluster) focusCluster(cluster, false);
+    } else if (!settledInitialSize) {
+      settledInitialSize = true;
+    }
+  } else {
+    scheduleSizeRetry();
+  }
+
   dirty = true;
   return true;
 }
 
+function attachResizeObserver() {
+  if (typeof ResizeObserver === 'undefined' || resizeObserver) return;
+  const host = resolveHostEl();
+  if (!host) return;
+  resizeObserver = new ResizeObserver(() => {
+    if (viewMode.value !== 'map' || !pageVisible) return;
+    resizeCanvas();
+    if (initializedCamera) {
+      applyClampedCamera(camTx, camTy, camScale);
+    }
+    requestRender();
+    ensureLoop();
+  });
+  resizeObserver.observe(host);
+}
+
+function detachResizeObserver() {
+  if (resizeObserver) {
+    resizeObserver.disconnect();
+    resizeObserver = null;
+  }
+}
+
 function focusCluster(cluster: UnitCluster, animate = true, preferredScale?: number) {
-  headerTopMargin = measureHeaderTopMargin();
+  headerTopMargin = measureHeaderTopMargin(vpHeight);
   const base = computeFocusTransform(cluster, vpWidth, vpHeight, preferredScale, headerTopMargin);
   const s = clampScale(base.scale);
   const drawerOffset = selectedNode.value ? Math.min(190, vpHeight * 0.24) : 0;
@@ -726,7 +884,9 @@ function switchView(mode: 'map' | 'domains') {
   viewMode.value = mode;
   if (mode === 'map') {
     nextTick(() => {
+      ensureNativeCanvas();
       resizeCanvas();
+      attachResizeObserver();
       if (!initializedCamera) {
         initializeCamera();
       } else {
@@ -736,6 +896,7 @@ function switchView(mode: 'map' | 'domains') {
       ensureLoop();
     });
   } else {
+    clearSizeRetry();
     stopLoop();
     scrollTargetDomainId.value = `domain-card-u${activeUnitId.value}`;
   }
@@ -757,9 +918,12 @@ function jumpToClusterOnMap(cluster: UnitCluster) {
   activeUnitId.value = cluster.unitId;
   viewMode.value = 'map';
   nextTick(() => {
+    ensureNativeCanvas();
     resizeCanvas();
+    attachResizeObserver();
     initializedCamera = true;
     focusCluster(cluster, true);
+    requestRender();
     ensureLoop();
   });
 }
@@ -795,9 +959,18 @@ function drawRoundRect(
 }
 
 function parseRgbaReplaceAlpha(color: string, alpha: number): string {
-  const match = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-  if (!match) return color;
-  return `rgba(${match[1]}, ${match[2]}, ${match[3]}, ${alpha})`;
+  const safeAlpha = Math.max(0, Math.min(1, alpha));
+  const rgbaMatch = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+  if (rgbaMatch) return `rgba(${rgbaMatch[1]}, ${rgbaMatch[2]}, ${rgbaMatch[3]}, ${safeAlpha.toFixed(3)})`;
+  const hexMatch = color.trim().match(/^#([0-9a-fA-F]{6})$/);
+  if (hexMatch) {
+    const hex = hexMatch[1];
+    const r = parseInt(hex.slice(0, 2), 16);
+    const g = parseInt(hex.slice(2, 4), 16);
+    const b = parseInt(hex.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${safeAlpha.toFixed(3)})`;
+  }
+  return color;
 }
 
 function renderBackground(ctx: CanvasRenderingContext2D, w: number, h: number) {
@@ -882,21 +1055,14 @@ function renderNebulae(
     ctx.arc(cluster.cx, cluster.cy, radius, 0, Math.PI * 2);
     ctx.fill();
 
-    if (cluster.temp.level === 'frozen') {
-      const icy = ctx.createRadialGradient(cluster.cx, cluster.cy, 60, cluster.cx, cluster.cy, 250);
-      icy.addColorStop(0, 'rgba(96, 165, 250, 0.14)');
-      icy.addColorStop(1, 'rgba(96, 165, 250, 0)');
-      ctx.fillStyle = icy;
+    if (cluster.temp.level !== 'unlearned') {
+      const tint = ctx.createRadialGradient(cluster.cx, cluster.cy, 50, cluster.cx, cluster.cy, 255);
+      const tintAlpha = 0.08 + cluster.temp.ratio * 0.09;
+      tint.addColorStop(0, parseRgbaReplaceAlpha(cluster.temp.color, tintAlpha));
+      tint.addColorStop(1, parseRgbaReplaceAlpha(cluster.temp.color, 0));
+      ctx.fillStyle = tint;
       ctx.beginPath();
-      ctx.arc(cluster.cx, cluster.cy, 250, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (cluster.temp.level === 'burning') {
-      const warm = ctx.createRadialGradient(cluster.cx, cluster.cy, 60, cluster.cx, cluster.cy, 250);
-      warm.addColorStop(0, 'rgba(251, 146, 60, 0.14)');
-      warm.addColorStop(1, 'rgba(251, 146, 60, 0)');
-      ctx.fillStyle = warm;
-      ctx.beginPath();
-      ctx.arc(cluster.cx, cluster.cy, 250, 0, Math.PI * 2);
+      ctx.arc(cluster.cx, cluster.cy, 255, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
@@ -1021,7 +1187,7 @@ function renderDomainBanners(
 
     const isActive = cluster.unitId === activeId;
     const hasTemp = cluster.temp.level !== 'unlearned';
-    const tempText = hasTemp ? `${cluster.temp.icon} ${cluster.temp.label}` : '';
+    const tempText = hasTemp ? `${cluster.temp.icon} ${cluster.temp.score}°` : '';
     const subText = `${cluster.subtitle} · ${cluster.litCount}/${cluster.totalCount} 课`;
 
     ctx.save();
@@ -1036,25 +1202,22 @@ function renderDomainBanners(
     const x0 = bx - boxW / 2;
     const y0 = by - boxH / 2;
 
-    // 卡片底托
+    // 卡片底托（连续温度边框色）
     drawRoundRect(ctx, x0, y0, boxW, boxH, 16);
     ctx.fillStyle = isActive ? 'rgba(14, 28, 58, 0.88)' : 'rgba(8, 16, 36, 0.78)';
     ctx.fill();
-    ctx.lineWidth = isActive ? 1.4 : 1;
-    ctx.strokeStyle =
-      cluster.temp.level === 'frozen'
-        ? 'rgba(96, 165, 250, 0.62)'
-        : cluster.temp.level === 'burning'
-          ? 'rgba(251, 146, 60, 0.58)'
-          : isActive
-            ? 'rgba(160, 216, 255, 0.62)'
-            : 'rgba(186, 212, 255, 0.24)';
+    ctx.lineWidth = isActive ? 1.5 : 1.1;
+    ctx.strokeStyle = hasTemp
+      ? parseRgbaReplaceAlpha(cluster.temp.color, isActive ? 0.78 : 0.56)
+      : isActive
+        ? 'rgba(160, 216, 255, 0.62)'
+        : 'rgba(186, 212, 255, 0.24)';
     ctx.stroke();
 
     // 标题行
     let cursorX = bx - topRowW / 2;
     const topY = y0 + 15.5;
-    ctx.fillStyle = cluster.accentColor;
+    ctx.fillStyle = hasTemp ? cluster.temp.color : cluster.accentColor;
     ctx.beginPath();
     ctx.arc(cursorX + 4, topY, 4, 0, Math.PI * 2);
     ctx.fill();
@@ -1071,24 +1234,13 @@ function renderDomainBanners(
       cursorX += 7;
       const chipH = 16;
       drawRoundRect(ctx, cursorX, topY - chipH / 2, tempW, chipH, 8);
-      if (cluster.temp.level === 'burning') {
-        ctx.fillStyle = 'rgba(249, 115, 22, 0.26)';
-        ctx.fill();
-        ctx.fillStyle = '#fed7aa';
-      } else if (cluster.temp.level === 'warm') {
-        ctx.fillStyle = 'rgba(234, 179, 8, 0.22)';
-        ctx.fill();
-        ctx.fillStyle = '#fef08a';
-      } else if (cluster.temp.level === 'cool') {
-        ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
-        ctx.fill();
-        ctx.fillStyle = '#bae6fd';
-      } else {
-        ctx.fillStyle = 'rgba(96, 165, 250, 0.28)';
-        ctx.fill();
-        ctx.fillStyle = '#dbeafe';
-      }
-      ctx.font = `600 10.5px ${SANS_FONT}`;
+      ctx.fillStyle = parseRgbaReplaceAlpha(cluster.temp.color, 0.22);
+      ctx.fill();
+      ctx.strokeStyle = parseRgbaReplaceAlpha(cluster.temp.color, 0.52);
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      ctx.fillStyle = cluster.temp.color;
+      ctx.font = `700 10.5px ${SANS_FONT}`;
       ctx.textAlign = 'center';
       ctx.fillText(tempText, cursorX + tempW / 2, topY + 0.5);
     }
@@ -1131,7 +1283,7 @@ function renderNodes(
     const isNext = node.lessonId === nextId && node.status !== 'done';
     const isSupernova = node.starTier === 'supernova';
     const isPurple = node.starTier === 'purple';
-    const isBurning = node.temp.level === 'burning';
+    const hasTemp = node.temp.level !== 'unlearned';
     const isFrozen = node.temp.level === 'frozen' || node.temp.needsThaw;
 
     const pulse = reduced ? 0.5 : 0.5 + 0.5 * Math.sin(nowSec * 2.1 + node.lessonId * 0.9);
@@ -1139,35 +1291,30 @@ function renderNodes(
     ctx.save();
     ctx.translate(node.x, node.y);
 
-    // 1. 温度外环（炽热暖琥珀光环 / 冰封霜晶虚线环）
-    if (isBurning) {
-      const hr = r + 14 + pulse * 5;
+    // 1. 连续线性温度光环（0° 霜冻冰晶 → 100° 炽热橙红平滑过渡）
+    if (hasTemp) {
+      const pulseAmp = node.temp.ratio >= 0.62 ? pulse * 4.5 : pulse * 2;
+      const hr = r + 13 + pulseAmp;
+      const innerAlpha = Math.min(0.46, Math.max(0.16, node.temp.glowAlpha * 0.50));
+      const midAlpha = innerAlpha * 0.48;
       const halo = ctx.createRadialGradient(0, 0, r * 0.5, 0, 0, hr);
-      halo.addColorStop(0, `rgba(251, 146, 60, ${(0.28 + pulse * 0.16).toFixed(3)})`);
-      halo.addColorStop(0.55, `rgba(249, 115, 22, ${(0.14 + pulse * 0.08).toFixed(3)})`);
-      halo.addColorStop(1, 'rgba(249, 115, 22, 0)');
+      halo.addColorStop(0, parseRgbaReplaceAlpha(node.temp.color, innerAlpha));
+      halo.addColorStop(0.58, parseRgbaReplaceAlpha(node.temp.color, midAlpha));
+      halo.addColorStop(1, parseRgbaReplaceAlpha(node.temp.color, 0));
       ctx.fillStyle = halo;
       ctx.beginPath();
       ctx.arc(0, 0, hr, 0, Math.PI * 2);
       ctx.fill();
-    } else if (isFrozen) {
-      const hr = r + 14;
-      const icy = ctx.createRadialGradient(0, 0, r * 0.5, 0, 0, hr);
-      icy.addColorStop(0, 'rgba(96, 165, 250, 0.26)');
-      icy.addColorStop(0.6, 'rgba(147, 197, 253, 0.10)');
-      icy.addColorStop(1, 'rgba(147, 197, 253, 0)');
-      ctx.fillStyle = icy;
-      ctx.beginPath();
-      ctx.arc(0, 0, hr, 0, Math.PI * 2);
-      ctx.fill();
 
-      ctx.strokeStyle = 'rgba(147, 197, 253, 0.65)';
-      ctx.lineWidth = 1.6;
-      ctx.setLineDash([5, 5]);
-      ctx.beginPath();
-      ctx.arc(0, 0, r + 9, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      if (isFrozen) {
+        ctx.strokeStyle = parseRgbaReplaceAlpha(node.temp.color, 0.72);
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        ctx.arc(0, 0, r + 9, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
     }
 
     // 2. 超新星光冕
@@ -1358,18 +1505,15 @@ function renderNodes(
     const py = r + 7;
 
     drawRoundRect(ctx, -pillW / 2, py, pillW, pillH, 11);
-    if (isBurning) {
-      ctx.fillStyle = 'rgba(42, 18, 6, 0.92)';
-      ctx.strokeStyle = 'rgba(251, 146, 60, 0.68)';
-    } else if (isFrozen) {
-      ctx.fillStyle = 'rgba(10, 28, 56, 0.94)';
-      ctx.strokeStyle = 'rgba(96, 165, 250, 0.74)';
+    if (hasTemp) {
+      ctx.fillStyle = 'rgba(8, 15, 34, 0.92)';
+      ctx.strokeStyle = isSelected ? 'rgba(255, 255, 255, 0.92)' : parseRgbaReplaceAlpha(node.temp.color, 0.68);
     } else {
       ctx.fillStyle = 'rgba(8, 15, 34, 0.90)';
       ctx.strokeStyle = isSelected ? 'rgba(255, 255, 255, 0.85)' : 'rgba(190, 214, 255, 0.34)';
     }
     ctx.fill();
-    ctx.lineWidth = 1;
+    ctx.lineWidth = hasTemp ? 1.15 : 1;
     ctx.stroke();
 
     ctx.textBaseline = 'middle';
@@ -1382,7 +1526,7 @@ function renderNodes(
       ctx.fillText(code, startX, textCenterY);
 
       ctx.font = `700 11px ${SANS_FONT}`;
-      ctx.fillStyle = isBurning ? '#fed7aa' : isFrozen ? '#bae6fd' : 'rgba(212, 228, 255, 0.92)';
+      ctx.fillStyle = hasTemp ? node.temp.color : 'rgba(212, 228, 255, 0.92)';
       ctx.fillText(sub, startX + codeW + 6, textCenterY);
     } else {
       ctx.textAlign = 'center';
@@ -1765,8 +1909,7 @@ function formatLessonCode(lessonId: number): string {
 }
 
 function planetRingColor(node: StarNode): string {
-  if (node.temp.level === 'burning') return '#fb923c';
-  if (node.temp.level === 'frozen') return '#60a5fa';
+  if (node.temp.level !== 'unlearned') return node.temp.color;
   if (node.starTier === 'supernova') return '#ffd4a3';
   if (node.starTier === 'purple') return '#c084fc';
   if (node.starTier === 'blue') return '#60a5fa';
@@ -1774,30 +1917,33 @@ function planetRingColor(node: StarNode): string {
   return 'rgba(148, 175, 224, 0.35)';
 }
 
+function tempBadgeStyle(temp: MemoryTempInfo): Record<string, string> | undefined {
+  if (temp.level === 'unlearned') return undefined;
+  return {
+    color: temp.color,
+    backgroundColor: temp.bgColor,
+    borderColor: temp.borderColor
+  };
+}
+
 function formatPlanetSubLabel(node: StarNode): string {
   const pct = Math.round(node.progressRatio * 100);
-  if (node.temp.needsThaw || node.temp.level === 'frozen') return '🧊 解冻';
-  if (node.temp.level === 'burning') return `🔥 ${pct}%`;
-  if (node.temp.level === 'cool') return `❄️ ${pct}%`;
-  if (node.temp.level === 'warm') return `☀️ ${pct}%`;
+  if (node.temp.needsThaw || node.temp.level === 'frozen') return `🧊 ${node.temp.score}°`;
+  if (node.temp.level !== 'unlearned') return `${node.temp.icon} ${node.temp.score}°`;
   if (node.status === 'learning') return `${pct}%`;
   if (node.status === 'done') return '100%';
   return '未启';
 }
 
 function formatTileTempText(node: StarNode): string {
-  if (node.temp.needsThaw || node.temp.level === 'frozen') {
-    return node.temp.daysSince !== null ? `🧊 ${node.temp.daysSince}天` : '🧊 解冻';
+  if (node.temp.level !== 'unlearned') {
+    return `${node.temp.icon} ${node.temp.score}°`;
   }
-  if (node.temp.level === 'burning') return '🔥 炽热';
-  if (node.temp.level === 'cool') return '❄️ 渐凉';
-  if (node.temp.level === 'warm') return '☀️ 尚温';
   return '未点亮';
 }
 
 function clusterPillDotColor(cluster: UnitCluster): string {
-  if (cluster.frozenCount > 0) return '#60a5fa';
-  if (cluster.temp.level === 'burning') return '#fb923c';
+  if (cluster.temp.level !== 'unlearned') return cluster.temp.color;
   if (cluster.supernovaCount > 0) return '#ff99c2';
   if (cluster.litCount > 0) return cluster.accentColor;
   return 'rgba(148, 168, 198, 0.48)';
@@ -1857,6 +2003,8 @@ function onVisibilityChange() {
 }
 
 function cleanupListeners() {
+  clearSizeRetry();
+  detachResizeObserver();
   stopLoop();
   if (typeof window !== 'undefined') {
     window.removeEventListener('mousemove', onWindowMouseMove);
@@ -1866,6 +2014,7 @@ function cleanupListeners() {
   if (typeof document !== 'undefined') {
     document.removeEventListener('visibilitychange', onVisibilityChange);
   }
+  destroyNativeCanvas();
 }
 
 onShow(() => {
@@ -1874,7 +2023,14 @@ onShow(() => {
   syncAiContext();
   nextTick(() => {
     if (viewMode.value === 'map') {
+      ensureNativeCanvas();
       resizeCanvas();
+      attachResizeObserver();
+      if (!initializedCamera) {
+        initializeCamera();
+      } else {
+        applyClampedCamera(camTx, camTy, camScale);
+      }
       requestRender();
       ensureLoop();
     }
@@ -1883,13 +2039,16 @@ onShow(() => {
 
 onHide(() => {
   pageVisible = false;
+  clearSizeRetry();
   stopLoop();
 });
 
 onMounted(() => {
   syncAiContext();
   nextTick(() => {
+    ensureNativeCanvas();
     resizeCanvas();
+    attachResizeObserver();
     initializeCamera();
     requestRender();
     ensureLoop();
@@ -1942,7 +2101,7 @@ onUnload(() => {
 .starmap-viewport.is-dragging {
   cursor: grabbing;
 }
-.starmap-canvas-el {
+.starmap-canvas-host {
   display: block;
   position: absolute;
   inset: 0;
@@ -2214,6 +2373,16 @@ onUnload(() => {
 .legend-dot.is-purple { background: #c084fc; box-shadow: 0 0 6px rgba(192, 132, 252, 0.85); }
 .legend-dot.is-supernova { background: linear-gradient(135deg, #ff85b3, #ffd978); box-shadow: 0 0 8px rgba(255, 168, 194, 0.9); }
 .legend-emoji { font-size: 11px; line-height: 1; }
+.legend-temp-spectrum {
+  gap: 5px;
+}
+.legend-temp-bar {
+  width: 56px;
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #93C5FD 0%, #3B82F6 22%, #38BDF8 42%, #FDE68A 60%, #F59E0B 78%, #FF6B4A 100%);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.28);
+}
 .legend-text {
   font-size: 11px;
   color: rgba(226, 236, 255, 0.88);
@@ -2258,14 +2427,17 @@ onUnload(() => {
   content-visibility: auto;
   contain-intrinsic-size: 0 360px;
 }
+.domain-card.has-temp {
+  border-color: var(--temp-border, rgba(168, 196, 240, 0.24));
+}
 .domain-card.temp-burning {
-  border-color: rgba(251, 146, 60, 0.56);
+  border-color: var(--temp-border, rgba(255, 107, 74, 0.56));
   box-shadow:
-    0 16rpx 36rpx -18rpx rgba(249, 115, 22, 0.34),
+    0 16rpx 36rpx -18rpx rgba(255, 107, 74, 0.34),
     inset 0 1rpx 0 rgba(255, 220, 172, 0.28);
 }
 .domain-card.temp-frozen {
-  border-color: rgba(96, 165, 250, 0.62);
+  border-color: var(--temp-border, rgba(147, 197, 253, 0.62));
   box-shadow:
     0 16rpx 36rpx -18rpx rgba(59, 130, 246, 0.36),
     inset 0 1rpx 0 rgba(196, 226, 255, 0.30);
@@ -2311,10 +2483,12 @@ onUnload(() => {
   gap: 4rpx;
   padding: 2rpx 12rpx;
   border-radius: 999rpx;
+  border: 1rpx solid transparent;
   font-size: 19rpx;
   font-weight: 720;
   background: rgba(148, 163, 184, 0.18);
   color: rgba(214, 228, 252, 0.88);
+  font-variant-numeric: tabular-nums;
 }
 .domain-temp-badge.temp-burning { background: rgba(249, 115, 22, 0.24); color: #fed7aa; }
 .domain-temp-badge.temp-warm { background: rgba(234, 179, 8, 0.20); color: #fef08a; }
@@ -2434,9 +2608,11 @@ onUnload(() => {
   font-weight: 700;
   padding: 2rpx 9rpx;
   border-radius: 999rpx;
+  border: 1rpx solid transparent;
   background: rgba(148, 163, 184, 0.16);
   color: rgba(210, 224, 248, 0.82);
   line-height: 1.2;
+  font-variant-numeric: tabular-nums;
 }
 .tile-temp-pill.temp-burning { background: rgba(249, 115, 22, 0.24); color: #fed7aa; }
 .tile-temp-pill.temp-warm { background: rgba(234, 179, 8, 0.20); color: #fef08a; }
@@ -2691,6 +2867,12 @@ onUnload(() => {
   font-size: 12.5px;
   font-weight: 680;
   color: #edf4ff;
+}
+.drawer-temp-score {
+  flex: 0 0 auto;
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
 }
 .drawer-temp-status {
   flex: 0 0 auto;

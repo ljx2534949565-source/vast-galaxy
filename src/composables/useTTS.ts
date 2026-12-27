@@ -7,6 +7,7 @@ interface OfflineTTSPlugin {
     lang?: 'en' | 'zh';
     rate?: number;
     awaitEnd?: boolean;
+    skipWarmup?: boolean;
   }): Promise<{ skipped?: boolean; interrupted?: boolean } | void>;
   stop(): Promise<void>;
 }
@@ -175,6 +176,7 @@ export interface SpeakOptions {
   lang?: 'en' | 'zh';
   rate?: number;
   awaitEnd?: boolean;
+  skipWarmup?: boolean;
 }
 
 export function useTTS(): {
@@ -198,7 +200,8 @@ export function useTTS(): {
             text,
             ...(options?.lang ? { lang: options.lang } : {}),
             ...(rate !== undefined ? { rate } : {}),
-            ...(options?.awaitEnd ? { awaitEnd: true } : {})
+            ...(options?.awaitEnd ? { awaitEnd: true } : {}),
+            ...(options?.skipWarmup ? { skipWarmup: true } : {})
           }),
           timeoutMs,
           '系统语音引擎无响应，请在设置中安装英文离线语音'
@@ -315,6 +318,9 @@ export function useTTS(): {
     } catch (error) {
       // 已被新一次 speak() 或 stop() 抢占时，丢弃过期报错，不干扰新词朗读
       if (seq !== speakSeq) return;
+      if (options?.silent && typeof console !== 'undefined' && typeof console.warn === 'function') {
+        console.warn('[TTS] silent speak failed:', error);
+      }
       if (!options?.silent) friendlyError(error);
       throw error;
     }

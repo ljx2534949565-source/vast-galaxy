@@ -15,6 +15,8 @@ import {
 import {
   getConfusables,
   getDailyLog,
+  getFavoriteAiReplies,
+  getFavoriteStories,
   getKnownWords,
   getLessonTimes,
   getMistakes,
@@ -24,6 +26,8 @@ import {
   getWrongCounts,
   saveConfusables,
   saveDailyLog,
+  saveFavoriteAiReplies,
+  saveFavoriteStories,
   saveKnownWords,
   saveLessonTimes,
   saveMistakes,
@@ -32,6 +36,8 @@ import {
   saveWordFavorites,
   saveWrongCounts,
   seedWrongCountsFromLegacy,
+  type FavoriteAiReplyItem,
+  type FavoriteStoryItem,
   type LessonTimeRecord,
   type MistakeItem,
   type MistakeSource,
@@ -40,8 +46,11 @@ import {
   type WordAiNoteItem
 } from '@/utils/storage';
 import type { WordFavoriteItem } from '@/utils/examStudio';
+import type { StoryStyle } from '@/utils/storyTheater';
 
 type StampedSm2Card = Sm2Card & { lastReviewedAt?: number; recentReviews?: number[] };
+
+const normalizeFavoriteText = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
 const RECENT_REVIEWS_LIMIT = 5;
 const RECENT_REVIEWS_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
@@ -78,6 +87,10 @@ export const useProgressStore = defineStore('progress', {
     knownWords: {} as Record<string, number>,
     /** AI 助记持久化词表（key: 词 ID 字符串） */
     wordAiNotes: {} as Record<string, WordAiNoteItem>,
+    /** 收藏的 AI 回复（按 favoritedAt 倒序，保留最新 200 条） */
+    favoriteAiReplies: [] as FavoriteAiReplyItem[],
+    /** 收藏的小剧场故事（按 favoritedAt 倒序，保留最新 200 条） */
+    favoriteStories: [] as FavoriteStoryItem[],
     /** 每个背诵块的历史最快平均用时（秒/题），key 是 lesson:1 / unit:3 / chunk:2 / epic:1 / astra:1 */
     scopeTimes: {} as Record<string, LessonTimeRecord>,
     /**
@@ -225,6 +238,30 @@ export const useProgressStore = defineStore('progress', {
         if (word && note) list.push({ word, note });
       }
       return list;
+    },
+    findFavoriteAiReply(state): (contentOrId: string) => FavoriteAiReplyItem | null {
+      return (contentOrId: string) => {
+        const raw = typeof contentOrId === 'string' ? contentOrId.trim() : '';
+        if (!raw) return null;
+        const byId = state.favoriteAiReplies.find((item) => item.id === raw);
+        if (byId) return byId;
+        const norm = normalizeFavoriteText(raw);
+        if (!norm) return null;
+        return state.favoriteAiReplies.find((item) => normalizeFavoriteText(item.content) === norm) || null;
+      };
+    },
+    isAiReplyFavorite(): (contentOrId: string) => boolean {
+      return (contentOrId: string) => !!this.findFavoriteAiReply(contentOrId);
+    },
+    isStoryFavorite(state): (storyIdOrContent: string) => boolean {
+      return (storyIdOrContent: string) => {
+        const raw = typeof storyIdOrContent === 'string' ? storyIdOrContent.trim() : '';
+        if (!raw) return false;
+        if (state.favoriteStories.some((item) => item.id === raw)) return true;
+        const norm = normalizeFavoriteText(raw);
+        if (!norm) return false;
+        return state.favoriteStories.some((item) => normalizeFavoriteText(item.content) === norm);
+      };
     }
   },
   actions: {
@@ -243,6 +280,8 @@ export const useProgressStore = defineStore('progress', {
       this.wordFavorites = getWordFavorites();
       this.knownWords = getKnownWords();
       this.wordAiNotes = getWordAiNotes();
+      this.favoriteAiReplies = getFavoriteAiReplies();
+      this.favoriteStories = getFavoriteStories();
       this.loaded = true;
     },
     reload() {
@@ -345,6 +384,102 @@ export const useProgressStore = defineStore('progress', {
       delete next[key];
       this.wordAiNotes = next;
       saveWordAiNotes(next);
+    },
+    /** 切换 AI 回复收藏状态；已收藏则取消，未收藏则新增并落盘。返回切换后是否已收藏。 */
+    toggleFavoriteAiReply(input: {
+      id?: string;
+      content: string;
+      createdAt?: number;
+      contextLabel?: string;
+      model?: string;
+      source?: 'panel' | 'orb';
+    }): boolean {
+      const content = typeof input?.content === 'string' ? input.content.trim() : '';
+      if (!content) return false;
+      const rawId = typeof input.id === 'string' ? input.id.trim() : '';
+      const norm = normalizeFavoriteText(content);
+      const existing = this.favoriteAiReplies.find(
+        (item) => (rawId && item.id === rawId) || normalizeFavoriteText(item.content) === norm
+      );
+      if (existing) {
+        const next = this.favoriteAiReplies.filter((item) => item.id !== existing.id);
+        saveFavoriteAiReplies(next);
+        this.favoriteAiReplies = getFavoriteAiReplies();
+        return false;
+      }
+      const now = Date.now();
+      const createdAt = typeof input.createdAt === 'number' && Number.isFinite(input.createdAt) && input.createdAt >= 0
+        ? Math.floor(input.createdAt)
+        : now;
+      const id = rawId || `ai_fav_${now}_${Math.random().toString(36).slice(2, 8)}`;
+      const contextLabel = typeof input.contextLabel === 'string' ? input.contextLabel.trim() : '';
+      const model = typeof input.model === 'string' ? input.model.trim() : '';
+      const source: 'panel' | 'orb' | undefined = input.source === 'panel' || input.source === 'orb'
+        ? input.source
+        : undefined;
+      const entry: FavoriteAiReplyItem = {
+        id,
+        content,
+        createdAt,
+        favoritedAt: now,
+        ...(contextLabel ? { contextLabel } : {}),
+        ...(model ? { model } : {}),
+        ...(source ? { source } : {})
+      };
+      saveFavoriteAiReplies([entry, ...this.favoriteAiReplies]);
+      this.favoriteAiReplies = getFavoriteAiReplies();
+      return true;
+    },
+    removeFavoriteAiReply(id: string): void {
+      const target = typeof id === 'string' ? id.trim() : '';
+      if (!target) return;
+      const next = this.favoriteAiReplies.filter((item) => item.id !== target);
+      if (next.length === this.favoriteAiReplies.length) return;
+      saveFavoriteAiReplies(next);
+      this.favoriteAiReplies = getFavoriteAiReplies();
+    },
+    /** 切换小剧场故事收藏状态；已收藏则取消，未收藏则新增并落盘。返回切换后是否已收藏。 */
+    toggleFavoriteStory(story: {
+      id: string;
+      createdAt: number;
+      style: StoryStyle;
+      wordIds: number[];
+      words: string[];
+      content: string;
+    }): boolean {
+      const id = typeof story?.id === 'string' ? story.id.trim() : '';
+      const content = typeof story?.content === 'string' ? story.content.trim() : '';
+      if (!id || !content) return false;
+      const norm = normalizeFavoriteText(content);
+      const existing = this.favoriteStories.find(
+        (item) => item.id === id || normalizeFavoriteText(item.content) === norm
+      );
+      if (existing) {
+        const next = this.favoriteStories.filter((item) => item.id !== existing.id);
+        saveFavoriteStories(next);
+        this.favoriteStories = getFavoriteStories();
+        return false;
+      }
+      const entry: FavoriteStoryItem = {
+        id,
+        createdAt: story.createdAt,
+        style: story.style,
+        wordIds: Array.isArray(story.wordIds) ? [...story.wordIds] : [],
+        words: Array.isArray(story.words) ? [...story.words] : [],
+        content,
+        favoritedAt: Date.now()
+      };
+      saveFavoriteStories([entry, ...this.favoriteStories]);
+      this.favoriteStories = getFavoriteStories();
+      return true;
+    },
+    removeFavoriteStory(id: string): void {
+      const target = typeof id === 'string' ? id.trim() : '';
+      if (!target) return;
+      const next = this.favoriteStories.filter((item) => item.id !== target);
+      if (next.length === this.favoriteStories.length) return;
+      saveFavoriteStories(next);
+      this.favoriteStories = getFavoriteStories();
     },
     gradeWord(wordId: number, grade: Grade): Sm2Card {
       const key = String(wordId);

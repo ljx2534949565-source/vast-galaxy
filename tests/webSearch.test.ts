@@ -7,6 +7,7 @@ import {
   condenseLoreSummary,
   parseSearchResponse,
   resolveLoreWithCache,
+  searchWebGeneral,
   searchWebLore,
   testWebSearchConnection,
   type WebSearchConfig,
@@ -156,5 +157,66 @@ describe('webSearch providers & graceful degradation', () => {
     const res2 = await testWebSearchConnection(baseConfig(), { fetcher: httpErrFetcher });
     expect(res2.ok).toBe(false);
     expect(res2.error).toContain('502');
+  });
+});
+
+describe('searchWebGeneral (全场景联网检索工具)', () => {
+  it('enforces networkEnabled && webSearchEnabled double gating with zero network calls', async () => {
+    const spy = vi.fn<Parameters<WebSearchFetcher>, ReturnType<WebSearchFetcher>>();
+    const r1 = await searchWebGeneral('考研英语二新大纲', baseConfig({ networkEnabled: false }), spy);
+    expect(r1.ok).toBe(false);
+    expect(r1.snippets).toEqual([]);
+    expect(spy).not.toHaveBeenCalled();
+
+    const r2 = await searchWebGeneral('考研英语二新大纲', baseConfig({ webSearchEnabled: false }), spy);
+    expect(r2.ok).toBe(false);
+    expect(r2.snippets).toEqual([]);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('returns structured summary and snippets across tavily / bocha / serper / custom', async () => {
+    const tavilyRes = await searchWebGeneral(
+      'yield 熟词僻义',
+      baseConfig({ provider: 'tavily' }),
+      async () => ({
+        status: 200,
+        text: JSON.stringify({
+          answer: 'yield 在考研阅读中常考「产生（收益/结果）」与「屈服」。',
+          results: [
+            { title: '考研高频熟词僻义', content: 'yield v. 产生；屈服', url: 'https://kaoyan.test/yield' }
+          ]
+        })
+      })
+    );
+    expect(tavilyRes.ok).toBe(true);
+    expect(tavilyRes.query).toBe('yield 熟词僻义');
+    expect(tavilyRes.summary).toContain('yield');
+    expect(tavilyRes.snippets).toHaveLength(1);
+    expect(tavilyRes.snippets[0].url).toBe('https://kaoyan.test/yield');
+
+    const bochaRes = await searchWebGeneral(
+      '2026 考研时间',
+      baseConfig({ provider: 'bocha' }),
+      async () => ({
+        status: 200,
+        text: JSON.stringify({
+          data: {
+            webPages: {
+              value: [{ name: '研招网公告', summary: '初试通常在 12 月下旬进行。', url: 'https://yz.chsi.test/news' }]
+            }
+          }
+        })
+      })
+    );
+    expect(bochaRes.ok).toBe(true);
+    expect(bochaRes.snippets[0].title).toBe('研招网公告');
+
+    const errRes = await searchWebGeneral(
+      'bad json',
+      baseConfig({ provider: 'custom', endpoint: 'https://custom.test/s', apiKey: '' }),
+      async () => ({ status: 200, text: 'not-json' })
+    );
+    expect(errRes.ok).toBe(false);
+    expect(errRes.error).toContain('JSON');
   });
 });

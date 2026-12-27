@@ -200,6 +200,7 @@ describe('exam store', () => {
 
     store.deleteLoreCard(created!.id);
     expect(store.loreCards).toHaveLength(0);
+    expect(store.loreCardCount).toBe(0);
 
     const cfg = {
       style: '商业观察评论',
@@ -223,6 +224,69 @@ describe('exam store', () => {
 
     store.deletePreset(preset!.id);
     expect(store.presets).toHaveLength(0);
+  });
+
+  it('带 questionTranslation / optionTranslations 的文章持久化、老存档无译文兼容及备份导入导出完整往返', () => {
+    const store = useExamStore();
+    store.init();
+
+    // 带题干译文与选项逐项译文的新文章（含冗余选项前缀，持久化清洗后应去掉）
+    const withTrans = makePassage('with_trans', 3000, {
+      questions: [
+        {
+          id: 'with_trans_q1',
+          index: 0,
+          type: 'detail',
+          stem: 'What does Paragraph 1 highlight?',
+          questionTranslation: '第一段强调了什么？',
+          options: ['Cost', 'Efficiency', 'Privacy', 'Speed'],
+          optionTranslations: ['A. 成本', '(B) 效率', 'C、隐私', 'D: 速度'],
+          answer: 1,
+          evidenceParagraph: 0,
+          evidenceSentence: 'Paragraph one evidence sentence.',
+          explanation: '首段聚焦效率。'
+        },
+        {
+          id: 'with_trans_q2',
+          index: 1,
+          type: 'inference',
+          stem: 'What can be inferred from Paragraph 2?',
+          options: ['Opt A', 'Opt B', 'Opt C', 'Opt D'],
+          answer: 2,
+          evidenceParagraph: 1,
+          evidenceSentence: 'Paragraph two details.',
+          explanation: '次段可推断为 C。'
+        }
+      ]
+    });
+    // 老存档无译文字段
+    const legacyNoTrans = makePassage('legacy_no_trans', 2000);
+
+    store.addPassage(legacyNoTrans);
+    store.addPassage(withTrans);
+
+    const persisted = getExamArchive();
+    const savedNew = persisted.find((p) => p.id === 'with_trans');
+    const savedLegacy = persisted.find((p) => p.id === 'legacy_no_trans');
+    expect(savedNew?.questions[0].questionTranslation).toBe('第一段强调了什么？');
+    expect(savedNew?.questions[0].optionTranslations).toEqual(['成本', '效率', '隐私', '速度']);
+    expect(savedNew?.questions[1].questionTranslation).toBeUndefined();
+    expect(savedNew?.questions[1].optionTranslations).toBeUndefined();
+    expect(savedLegacy?.questions[0].questionTranslation).toBeUndefined();
+    expect(savedLegacy?.questions[0].optionTranslations).toBeUndefined();
+
+    // 备份导出导入完整往返
+    const exported = exportBackup();
+    bucket.clear();
+    importBackup(exported);
+
+    const restored = getExamArchive();
+    const restoredNew = restored.find((p) => p.id === 'with_trans');
+    const restoredLegacy = restored.find((p) => p.id === 'legacy_no_trans');
+    expect(restoredNew?.questions[0].questionTranslation).toBe('第一段强调了什么？');
+    expect(restoredNew?.questions[0].optionTranslations).toEqual(['成本', '效率', '隐私', '速度']);
+    expect(restoredLegacy?.questions[0].stem).toBe('Stem 1 for legacy_no_trans');
+    expect(restoredLegacy?.questions[0].optionTranslations).toBeUndefined();
   });
 });
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   POSE,
+  TAB_SETTLE_EASING,
   dampBeyond,
   panelOpacity,
   pillBlendProgress,
@@ -72,8 +73,12 @@ describe('poseTransform：旋转木马的摆位', () => {
     expect(parse(poseTransform(-0.9, W)).x).toBe(-far.x);
   });
 
-  it('缩放有下限，页面不会缩成一条线', () => {
+  it('缩放有下限，页面不会缩成一条线；4 Tab 跨格旋转角不翻转过 ±90°', () => {
     expect(parse(poseTransform(20, W)).scale).toBe(0.6);
+    expect(parse(poseTransform(3, W)).rotate).toBe(-90);
+    expect(parse(poseTransform(-3, W)).rotate).toBe(90);
+    expect(parse(poseTransform(5, W)).rotate).toBe(-90);
+    expect(parse(poseTransform(-5, W)).rotate).toBe(90);
   });
 
   it('不出 -0 这种脏值（会影响字符串比较和测试）', () => {
@@ -118,28 +123,39 @@ describe('shouldCommit：松手判定', () => {
   });
 });
 
-describe('收尾时长', () => {
-  it('走得越远收得越久，但都在 220~380ms', () => {
-    expect(settleMs(0)).toBe(220);
-    expect(settleMs(1)).toBe(380);
-    expect(settleMs(0.5)).toBeGreaterThan(settleMs(0.2));
+describe('收尾时长与舒缓曲线', () => {
+  it('导出统一的舒缓减速贝塞尔曲线常量', () => {
+    expect(TAB_SETTLE_EASING).toBe('cubic-bezier(0.22, 1, 0.36, 1)');
   });
-  it('跨格多给一点时间', () => {
-    expect(spanMs(1)).toBe(280);
+
+  it('走得越远收得越久，平滑落在 340~400ms 区间', () => {
+    expect(settleMs(0)).toBe(340);
+    expect(settleMs(0.5)).toBe(370);
+    expect(settleMs(1)).toBe(400);
+    expect(settleMs(0.5)).toBeGreaterThan(settleMs(0.2));
+    expect(settleMs(0.2)).toBeGreaterThanOrEqual(340);
+    expect(settleMs(1.5)).toBe(400);
+  });
+
+  it('跨格多给一点时间（覆盖 4 Tab 跨 1/2/3 格，一格 350ms 起）', () => {
+    expect(spanMs(1)).toBe(350);
+    expect(spanMs(2)).toBe(390);
+    expect(spanMs(3)).toBe(430);
     expect(spanMs(2)).toBeGreaterThan(spanMs(1));
+    expect(spanMs(3)).toBeGreaterThan(spanMs(2));
   });
 });
 
-describe('panelOpacity：切页透明度平滑衰减', () => {
-  it('正对镜头为 1，侧退到 |offset|>=1 平滑落在 0.72', () => {
+describe('panelOpacity：切页透明度五次平滑衰减（smootherstep）', () => {
+  it('正对镜头为 1，侧退到 |offset|>=1 柔和落在 0.78', () => {
     expect(panelOpacity(0)).toBe(1);
-    expect(panelOpacity(1)).toBeCloseTo(0.72, 4);
-    expect(panelOpacity(-1)).toBeCloseTo(0.72, 4);
-    expect(panelOpacity(2)).toBeCloseTo(0.72, 4);
-    expect(panelOpacity(-2)).toBeCloseTo(0.72, 4);
+    expect(panelOpacity(1)).toBeCloseTo(0.78, 4);
+    expect(panelOpacity(-1)).toBeCloseTo(0.78, 4);
+    expect(panelOpacity(2)).toBeCloseTo(0.78, 4);
+    expect(panelOpacity(-2)).toBeCloseTo(0.78, 4);
   });
 
-  it('左右严格对称且在 [0, 1] 单调递减', () => {
+  it('左右严格对称、中点精确平分且在 [0, 1] 单调递减', () => {
     const samples = [0, 0.15, 0.35, 0.5, 0.75, 0.9, 1];
     for (let i = 0; i < samples.length; i += 1) {
       const s = samples[i];
@@ -148,26 +164,30 @@ describe('panelOpacity：切页透明度平滑衰减', () => {
         expect(panelOpacity(s)).toBeLessThan(panelOpacity(samples[i - 1]));
       }
     }
-    expect(panelOpacity(0.5)).toBeCloseTo(0.86, 4);
+    expect(panelOpacity(0.5)).toBeCloseTo(0.89, 4);
   });
 
-  it('相邻微步连续无跳变', () => {
+  it('smootherstep 起手与落地两端极柔和且相邻微步连续无跳变', () => {
+    expect(1 - panelOpacity(0.05)).toBeLessThan(0.001);
+    expect(panelOpacity(0.95) - 0.78).toBeLessThan(0.001);
     for (let i = 0; i < 50; i += 1) {
       const a = i / 50;
       const b = (i + 1) / 50;
-      expect(Math.abs(panelOpacity(b) - panelOpacity(a))).toBeLessThan(0.02);
+      expect(Math.abs(panelOpacity(b) - panelOpacity(a))).toBeLessThan(0.015);
     }
   });
 });
 
-describe('transitionSurfaceOpacity：滑动渐变遮罩系数', () => {
-  it('起点与终点均为 0，中点 0.5 达到平滑峰值且对称', () => {
+describe('transitionSurfaceOpacity：滑动渐变遮罩系数（smootherstep）', () => {
+  it('起点与终点均为 0，中点 0.5 达到柔和峰值 0.14 且严格对称', () => {
     expect(transitionSurfaceOpacity(0)).toBe(0);
     expect(transitionSurfaceOpacity(1)).toBe(0);
     expect(transitionSurfaceOpacity(-0.3)).toBe(0);
     expect(transitionSurfaceOpacity(1.4)).toBe(0);
-    expect(transitionSurfaceOpacity(0.5)).toBeCloseTo(0.18, 4);
+    expect(transitionSurfaceOpacity(0.5)).toBeCloseTo(0.14, 4);
     expect(transitionSurfaceOpacity(0.25)).toBeCloseTo(transitionSurfaceOpacity(0.75), 4);
+    expect(transitionSurfaceOpacity(0.025)).toBeLessThan(0.001);
+    expect(transitionSurfaceOpacity(0.975)).toBeLessThan(0.001);
   });
 
   it('前半段单调上升，后半段单调下降且全程连续', () => {
@@ -175,7 +195,7 @@ describe('transitionSurfaceOpacity：滑动渐变遮罩系数', () => {
       const a = i / 40;
       const b = (i + 1) / 40;
       expect(transitionSurfaceOpacity(b)).toBeGreaterThanOrEqual(transitionSurfaceOpacity(a));
-      expect(transitionSurfaceOpacity(b) - transitionSurfaceOpacity(a)).toBeLessThan(0.025);
+      expect(transitionSurfaceOpacity(b) - transitionSurfaceOpacity(a)).toBeLessThan(0.02);
     }
     for (let i = 20; i < 40; i += 1) {
       const a = i / 40;
@@ -210,5 +230,36 @@ describe('pillBlendProgress：底栏胶囊平滑插值', () => {
       prevFwd = fwd;
       prevRev = rev;
     }
+  });
+
+  it('4 Tab 跨 3 格（0↔3）起点/中点/终点与单调性正确', () => {
+    expect(pillBlendProgress(0, 0, 3)).toBe(0);
+    expect(pillBlendProgress(0.5, 0, 3)).toBeCloseTo(1.5, 4);
+    expect(pillBlendProgress(1, 0, 3)).toBe(3);
+    expect(pillBlendProgress(0, 3, 0)).toBe(3);
+    expect(pillBlendProgress(0.5, 3, 0)).toBeCloseTo(1.5, 4);
+    expect(pillBlendProgress(1, 3, 0)).toBe(0);
+
+    let prev = pillBlendProgress(0, 0, 3);
+    for (let i = 1; i <= 12; i += 1) {
+      const next = pillBlendProgress(i / 12, 0, 3);
+      expect(next).toBeGreaterThan(prev);
+      prev = next;
+    }
+  });
+});
+
+describe('4 Tab 跨格摆位与遮罩一致性（span=1/2/3）', () => {
+  it('3 格远端面板完全出屏且透明度与遮罩两端严格对齐稳态', () => {
+    const pos3 = parse(poseTransform(3, W));
+    const neg3 = parse(poseTransform(-3, W));
+    expect(Math.abs(pos3.x)).toBeGreaterThan(W * 3);
+    expect(neg3.x).toBe(-pos3.x);
+    expect(pos3.z).toBeLessThan(parse(poseTransform(2, W)).z);
+    expect(panelOpacity(3)).toBeCloseTo(0.78, 4);
+    expect(panelOpacity(-3)).toBeCloseTo(0.78, 4);
+    expect(transitionSurfaceOpacity(0)).toBe(0);
+    expect(transitionSurfaceOpacity(1)).toBe(0);
+    expect(transitionSurfaceOpacity(1.5 / 3)).toBeCloseTo(0.14, 4);
   });
 });

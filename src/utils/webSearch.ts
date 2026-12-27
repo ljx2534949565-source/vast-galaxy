@@ -55,6 +55,15 @@ export interface SearchWebLoreResult {
   error?: string;
 }
 
+export interface WebSearchResult {
+  ok: boolean;
+  query: string;
+  summary: string;
+  snippets: WebSearchResultItem[];
+  provider: WebSearchProvider;
+  error?: string;
+}
+
 const DEFAULT_TIMEOUT_MS = 12000;
 
 export function resolveWebSearchEndpoint(provider: WebSearchProvider, endpoint?: string): string {
@@ -269,17 +278,28 @@ function nativeBridge(): NativeHttp | null {
 const defaultFetcher: WebSearchFetcher = async (req) => {
   const native = nativeBridge();
   if (native) {
-    const response = await native.post({
-      url: req.url,
-      headers: req.headers,
-      data: JSON.parse(req.body),
-      connectTimeout: Math.min(8000, req.timeoutMs),
-      readTimeout: req.timeoutMs
-    });
-    return {
-      status: Number(response?.status) || 0,
-      text: typeof response?.data === 'string' ? response.data : JSON.stringify(response?.data ?? '')
-    };
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('联网搜索请求超时')), req.timeoutMs + 2000);
+      });
+      const response = await Promise.race([
+        native.post({
+          url: req.url,
+          headers: req.headers,
+          data: JSON.parse(req.body),
+          connectTimeout: Math.min(8000, req.timeoutMs),
+          readTimeout: req.timeoutMs
+        }),
+        timeoutPromise
+      ]);
+      return {
+        status: Number(response?.status) || 0,
+        text: typeof response?.data === 'string' ? response.data : JSON.stringify(response?.data ?? '')
+      };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -487,6 +507,138 @@ export async function resolveLoreWithCache(params: ResolveLoreParams): Promise<R
     created: true,
     usedNetwork: true
   };
+}
+
+/**
+ * 通用联网检索（供全屏 AI / 悬浮球 `web_search` 工具共用）。
+ * 严守 `networkEnabled && webSearchEnabled` 双门控，兼容 Tavily / Bocha / Serper / Custom。
+ */
+export async function searchWebGeneral(
+  query: string,
+  cfg: WebSearchConfig,
+  fetcher?: WebSearchFetcher,
+  options: { timeoutMs?: number } = {}
+): Promise<WebSearchResult> {
+  const cleanQuery = String(query ?? '').trim();
+  const provider = cfg.provider;
+
+  if (!cfg.networkEnabled) {
+    return {
+      ok: false,
+      query: cleanQuery,
+      summary: '',
+      snippets: [],
+      provider,
+      error: '联网总开关已关闭，已阻止外部搜索请求。'
+    };
+  }
+  if (!cfg.webSearchEnabled) {
+    return {
+      ok: false,
+      query: cleanQuery,
+      summary: '',
+      snippets: [],
+      provider,
+      error: '联网搜索功能未开启，已跳过外部搜索。'
+    };
+  }
+  if (!canUseWebSearch(cfg)) {
+    return {
+      ok: false,
+      query: cleanQuery,
+      summary: '',
+      snippets: [],
+      provider,
+      error: '联网搜索参数不完整，请检查接口地址与 API Key。'
+    };
+  }
+  if (!cleanQuery) {
+    return {
+      ok: false,
+      query: '',
+      summary: '',
+      snippets: [],
+      provider,
+      error: '检索关键词不能为空。'
+    };
+  }
+
+  const request = buildSearchRequest(cfg, cleanQuery);
+  const runFetch = fetcher ?? defaultFetcher;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+  try {
+    const response = await runFetch({
+      url: request.url,
+      method: 'POST',
+      headers: request.headers,
+      body: request.body,
+      timeoutMs
+    });
+
+    if (response.status < 200 || response.status >= 300) {
+      return {
+        ok: false,
+        query: cleanQuery,
+        summary: '',
+        snippets: [],
+        provider,
+        error: `搜索接口返回异常状态（${response.status}）。`
+      };
+    }
+
+    let payload: unknown;
+    try {
+      payload = JSON.parse(response.text);
+    } catch {
+      return {
+        ok: false,
+        query: cleanQuery,
+        summary: '',
+        snippets: [],
+        provider,
+        error: '搜索接口返回的不是有效 JSON。'
+      };
+    }
+
+    const parsed = parseSearchResponse(provider, payload);
+    const snippets = parsed.items.slice(0, 5);
+    const mergedRaw = parsed.answer
+      || snippets
+        .slice(0, 4)
+        .map((item) => [item.title, item.snippet].filter(Boolean).join('：'))
+        .filter(Boolean)
+        .join('；');
+    const summary = condenseLoreSummary(mergedRaw, 360);
+
+    if (!summary && snippets.length === 0) {
+      return {
+        ok: false,
+        query: cleanQuery,
+        summary: '',
+        snippets: [],
+        provider,
+        error: '未检索到可用公开资料。'
+      };
+    }
+
+    return {
+      ok: true,
+      query: cleanQuery,
+      summary: summary || snippets.map((s) => s.title || s.snippet).filter(Boolean).slice(0, 3).join('；'),
+      snippets,
+      provider
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      query: cleanQuery,
+      summary: '',
+      snippets: [],
+      provider,
+      error: `联网检索失败：${(err as Error)?.message ?? String(err)}`
+    };
+  }
 }
 
 export async function testWebSearchConnection(

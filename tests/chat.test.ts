@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
 
 const bucket = new Map<string, unknown>();
 vi.stubGlobal('uni', {
@@ -269,5 +270,245 @@ describe('追问建议解析', () => {
   it('提示词明确禁止复述、要求往下推进', () => {
     expect(FOLLOWUP_PROMPT).toContain('严禁照抄');
     expect(FOLLOWUP_PROMPT).toContain('往下推进');
+  });
+});
+
+describe('aiRuntime 未读绿点与三合一状态机', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+  });
+
+  it('后台完成对话仅在未查看聊天视图时亮未读绿点，点开或全屏即清零', async () => {
+    const { useAiRuntimeStore } = await import('@/stores/aiRuntime');
+    const rt = useAiRuntimeStore();
+
+    // 抽屉关闭且不在全屏 AI 页 → 完成递增未读
+    rt.recordChatUnreadIfHidden();
+    expect(rt.unreadChatCount).toBe(1);
+    expect(rt.hasUnread).toBe(true);
+
+    // 打开悬浮球到 story 模式 → chat 未读仍保留
+    rt.openOrb('story');
+    expect(rt.unreadChatCount).toBe(1);
+
+    // 切换到 chat 模式 → 立即清零
+    rt.setOrbMode('chat');
+    expect(rt.unreadChatCount).toBe(0);
+    expect(rt.hasUnread).toBe(false);
+
+    // 正在看 chat 抽屉时完成 → 不增加未读
+    rt.recordChatUnreadIfHidden();
+    expect(rt.unreadChatCount).toBe(0);
+
+    // 再次关抽屉完成 → 亮起；进入全屏 AI → 立即清零并隐藏悬浮球
+    rt.closeOrb();
+    rt.recordChatUnreadIfHidden();
+    expect(rt.unreadChatCount).toBe(1);
+    rt.setFullScreenAiActive(true);
+    expect(rt.unreadChatCount).toBe(0);
+    expect(rt.orbVisibleToUser).toBe(false);
+    expect(rt.orbOpen).toBe(false);
+  });
+
+  it('全屏与悬浮球无损互转不中断 chatRunning，工具降级后 finally 必解锁', async () => {
+    const { useAiRuntimeStore } = await import('@/stores/aiRuntime');
+    const { useLabStore } = await import('@/stores/lab');
+    const { useSettingsStore } = await import('@/stores/settings');
+    const rt = useAiRuntimeStore();
+    const lab = useLabStore();
+    const settings = useSettingsStore();
+
+    lab.init();
+    lab.ai = cloudConfig();
+    lab.setFollowUpsEnabled(false);
+    // Node 测试环境无 DOM/window，直接确认默认 standard 工具集（含 4 个只读工具）
+    expect(settings.aiFeatures.aiReadToolsEnabled).toBe(true);
+
+    // 形态切换：最小化/关闭抽屉不重置 chatRunning
+    rt.chatRunning = true;
+    rt.setFullScreenAiActive(true);
+    rt.minimizeFullScreenAiToOrb();
+    expect(rt.fullScreenAiActive).toBe(false);
+    expect(rt.orbOpen).toBe(true);
+    expect(rt.orbMode).toBe('chat');
+    expect(rt.consumeRequestedTab()).toBe(0);
+    expect(rt.chatRunning).toBe(true);
+
+    rt.closeOrb();
+    expect(rt.chatRunning).toBe(true);
+    rt.expandOrbToFullScreenAi();
+    expect(rt.consumeRequestedTab()).toBe(1);
+    expect(rt.consumePendingOpenChatView()).toBe(true);
+    expect(rt.chatRunning).toBe(true);
+    rt.chatRunning = false;
+
+    // 模拟第一轮返回 tool_call、第二轮 HTTP 400 触发流式兜底
+    let callCount = 0;
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Response(JSON.stringify({
+          choices: [{
+            message: {
+              content: '',
+              tool_calls: [{ id: 'tc_99', type: 'function', function: { name: 'get_study_summary', arguments: '{}' } }]
+            }
+          }]
+        }), { status: 200 });
+      }
+      if (callCount === 2) {
+        return new Response('{"error":{"message":"tool role unsupported"}}', { status: 400 });
+      }
+      const sse = 'data: {"choices":[{"delta":{"content":"学情诊断：今日进度良好。"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(sse));
+          controller.close();
+        }
+      }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    }));
+
+    const ok = await rt.sendMessage('给我做学情诊断', { engine: 'cloud', source: 'orb' });
+    expect(ok).toBe(true);
+    expect(rt.chatRunning).toBe(false);
+    expect(rt.chatPhase).toBe('idle');
+    expect(rt.chatStatusText).toBe('');
+    const last = rt.messages[rt.messages.length - 1];
+    expect(last.role).toBe('assistant');
+    expect(last.pending).toBe(false);
+    expect(last.content).toContain('学情诊断');
+    expect(last.receipts?.length).toBe(1);
+  });
+
+  it('超时熔断必解锁 chatRunning === false 并清理 pending，且支持连续 pendingDraft 强打断唤起', async () => {
+    const { useAiRuntimeStore } = await import('@/stores/aiRuntime');
+    const { useLabStore } = await import('@/stores/lab');
+    const rt = useAiRuntimeStore();
+    const lab = useLabStore();
+
+    lab.init();
+    lab.ai = cloudConfig();
+    lab.setFollowUpsEnabled(false);
+
+    // 模拟挂死请求（监听 AbortSignal 后拒绝），验证 60ms 超时熔断必解锁
+    vi.stubGlobal('fetch', vi.fn((_url: string, init?: { signal?: AbortSignal }) => {
+      return new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const err = new Error('Aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      });
+    }));
+
+    const ok = await rt.sendMessage('这道题为什么选 B？', {
+      engine: 'cloud',
+      source: 'orb',
+      timeoutMs: 60
+    });
+    expect(ok).toBe(false);
+    expect(rt.chatRunning).toBe(false);
+    expect(rt.chatPhase).toBe('idle');
+    expect(rt.chatStatusText).toBe('');
+    const failedMsg = rt.messages[rt.messages.length - 1];
+    expect(failedMsg.pending).toBe(false);
+    expect(failedMsg.failed).toBe(true);
+    expect(failedMsg.content).toContain('超时');
+
+    // 连续 pendingDraft 唤起 + forceInterrupt 打断旧请求并立刻完成新精讲
+    rt.openOrb('chat', '精讲第 21 题');
+    expect(rt.pendingDraft).toBe('精讲第 21 题');
+    expect(rt.consumePendingDraft()).toBe('精讲第 21 题');
+    rt.openOrb('chat', '精讲第 22 题');
+    expect(rt.pendingDraft).toBe('精讲第 22 题');
+
+    // 模拟旧请求尚未返回时，以 forceInterrupt 立刻发起新请求
+    let callIdx = 0;
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: { signal?: AbortSignal }) => {
+      callIdx += 1;
+      if (callIdx === 1) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            const err = new Error('Aborted');
+            err.name = 'AbortError';
+            reject(err);
+          });
+        });
+      }
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: '第 22 题精讲：定位第三段转折句。' }, finish_reason: 'stop' }]
+      }), { status: 200 });
+    }));
+
+    const p1 = rt.sendMessage('旧问题', { engine: 'cloud', source: 'orb', timeoutMs: 5000 });
+    await Promise.resolve();
+    expect(rt.chatRunning).toBe(true);
+
+    const draft2 = rt.consumePendingDraft();
+    const ok2 = await rt.sendMessage(draft2, { engine: 'cloud', source: 'orb', forceInterrupt: true });
+    await p1;
+
+    expect(ok2).toBe(true);
+    expect(rt.chatRunning).toBe(false);
+    expect(rt.messages.every((m) => !m.pending)).toBe(true);
+    expect(rt.messages[rt.messages.length - 1].content).toContain('第 22 题精讲');
+  });
+
+  it('裸 JSON 工具调用与 web_search 来源回传全链路：零乱码泄漏且记录 sources', async () => {
+    const { useAiRuntimeStore } = await import('@/stores/aiRuntime');
+    const { useLabStore } = await import('@/stores/lab');
+    const { useSettingsStore } = await import('@/stores/settings');
+    const rt = useAiRuntimeStore();
+    const lab = useLabStore();
+    const settings = useSettingsStore();
+
+    lab.init();
+    lab.ai = cloudConfig();
+    lab.setFollowUpsEnabled(false);
+    settings.webSearchEnabled = true;
+    settings.webSearchProvider = 'tavily';
+    settings.webSearchKey = 'tvly-test-key';
+
+    let step = 0;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('tavily.com')) {
+        return new Response(JSON.stringify({
+          answer: '2026 考研英语二满分 100 分，阅读占 40 分。',
+          results: [
+            { title: '考研英语二考试大纲', content: '阅读 Part A 共 40 分', url: 'https://exam.test/en2-guide' }
+          ]
+        }), { status: 200 });
+      }
+      step += 1;
+      if (step === 1) {
+        // 故意模拟代理把工具调用作为裸 JSON + ◇} 吐在 content 里
+        return new Response(JSON.stringify({
+          choices: [{
+            message: {
+              content: '{"name":"web_search","arguments":{"query":"2026 考研英语二分值"}} ◇}'
+            }
+          }]
+        }), { status: 200 });
+      }
+      return new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: '根据最新检索结果，考研英语二总分 100 分，其中阅读 Part A 占 40 分。◇}'
+          },
+          finish_reason: 'stop'
+        }]
+      }), { status: 200 });
+    }));
+
+    const ok = await rt.sendMessage('查一下 2026 考研英语二分值分布', { engine: 'cloud', source: 'panel' });
+    expect(ok).toBe(true);
+    expect(rt.chatRunning).toBe(false);
+    const last = rt.messages[rt.messages.length - 1];
+    expect(last.content).toContain('总分 100 分');
+    expect(last.content).not.toContain('◇');
+    expect(last.content).not.toContain('"name":"web_search"');
+    expect(last.sources).toHaveLength(1);
+    expect(last.sources?.[0].title).toBe('考研英语二考试大纲');
+    expect(last.sources?.[0].url).toBe('https://exam.test/en2-guide');
   });
 });

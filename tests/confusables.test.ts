@@ -308,4 +308,26 @@ describe('confusables Store 联动、清洗与备份往返', () => {
     storage.importBackup(legacy);
     expect(storage.getConfusables()).toEqual([]);
   });
+
+  it('易混词对两侧单词的 AI 助记可独立查询且不干扰混淆记录', async () => {
+    const { wordById } = await import('@/utils/wordLookup');
+    const words = [...wordById.values()];
+    const { useProgressStore } = await import('@/stores/progress');
+
+    const adapt = words.find((w) => w.word.toLowerCase() === 'adapt')!;
+    const adopt = words.find((w) => w.word.toLowerCase() === 'adopt')!;
+
+    const store = useProgressStore();
+    store.init();
+    store.recordConfusion(adapt.id, adopt.id);
+
+    expect(store.getWordAiNote(adapt.id)).toBeNull();
+    expect(store.getWordAiNote(adopt.id)).toBeNull();
+
+    store.saveWordAiNote(adapt.id, 'adapt = ad + apt（适当）→ 适应/改编', 'cloud');
+    expect(store.getWordAiNote(adapt.id)?.content).toContain('adapt');
+    expect(store.getWordAiNote(adopt.id)).toBeNull();
+    expect(store.confusableWords).toHaveLength(1);
+    expect(store.confusableWords[0].count).toBe(1);
+  });
 });

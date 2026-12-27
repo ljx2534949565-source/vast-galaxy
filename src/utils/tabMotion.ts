@@ -57,7 +57,8 @@ export function poseTransform(offset: number, width: number, opt: PoseOptions = 
   const x = round(offset * width * push);
   const z = round(-abs * opt.depth);
   // 负角度 = 右侧远处；页面在左时右边缘朝向观众，所以角度随 offset 反号
-  const rotate = round(-offset * opt.angle);
+  // 4 Tab 跨 3 格时限制在 ±90° 内，避免侧退面板翻转露出背面
+  const rotate = round(Math.max(-90, Math.min(90, -offset * opt.angle)));
   const scale = round(Math.max(0.6, 1 - abs * opt.shrink));
   return `translate3d(${x}px, 0, ${z}px) rotateY(${rotate}deg) scale(${scale})`;
 }
@@ -95,46 +96,50 @@ export function shouldCommit(progress: number, speed: number, rule: TurnRule = T
   return progress >= rule.flickAt && speed >= rule.flickSpeed;
 }
 
+/** 统一舒缓减速曲线：平滑减速、零回弹抖动，页面与底栏胶囊共用 */
+export const TAB_SETTLE_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
 /**
- * 收尾动画时长：走得越远收得越久，但都落在 220~380ms 之间，
- * 快到像被轻轻推了一下，慢到眼睛能跟上。
+ * 收尾动画时长：走得越远收得越久，统一落在 340~400ms 之间，
+ * 轻甩与远距收尾均围绕 350ms 左右平滑落定，柔顺不急促也不拖沓。
  */
 export function settleMs(remaining: number): number {
   const d = Math.min(1, Math.abs(remaining));
-  return Math.round(220 + 160 * d);
+  return Math.round(340 + 60 * d);
 }
 
-/** 点底栏的收尾时长：一格 280ms，跨格多给 40ms，别像瞬移也别拖沓 */
+/** 点底栏的收尾时长：一格 350ms，跨 2 格 390ms，跨 3 格 430ms */
 export function spanMs(span: number): number {
-  return Math.round(280 + 40 * Math.max(0, Math.abs(span) - 1));
+  return Math.round(350 + 40 * Math.max(0, Math.abs(span) - 1));
 }
 
-function smoothstep01(value: number): number {
+/** 五次平滑曲线（smootherstep）：起手与落地两端一阶、二阶导数均为 0 */
+function smootherstep01(value: number): number {
   const t = Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0));
-  return t * t * (3 - 2 * t);
+  return t * t * t * (t * (t * 6 - 15) + 10);
 }
 
 /**
  * 面板相对镜头的透明度插值：
- * 正对镜头 (offset = 0) 为 1，侧退到 |offset| >= 1 时柔和衰减至 0.72，
- * 两端导数为 0，消除切页落定瞬间的亮度跳变。
+ * 正对镜头 (offset = 0) 为 1，侧退到 |offset| >= 1 时经 smootherstep 柔和落至 0.78，
+ * 起手与落定两端一/二阶导数均为 0，消除边缘与亮度突变感。
  */
 export function panelOpacity(offset: number): number {
   const abs = Math.abs(Number.isFinite(offset) ? offset : 0);
-  const eased = smoothstep01(abs);
-  return round(1 - eased * 0.28);
+  const eased = smootherstep01(abs);
+  return round(1 - eased * 0.22);
 }
 
 /**
  * 转场遮罩/浮层的平滑不透明度系数：
- * progress ∈ [0, 1] 时从 0 经 smoothstep 柔和升至峰值 0.18 (0.5 处)，再平滑回落至 0，
- * 杜绝透明 → 半透明的硬跳变。
+ * progress ∈ [0, 1] 时从 0 经 smootherstep 柔和升至峰值 0.14 (0.5 处)，再平滑回落至 0，
+ * 彻底消除透明 → 半透明的边缘跳变。
  */
 export function transitionSurfaceOpacity(progress: number): number {
   const p = Math.min(1, Math.max(0, Number.isFinite(progress) ? progress : 0));
   const tri = p <= 0.5 ? p * 2 : (1 - p) * 2;
-  const eased = smoothstep01(tri);
-  return round(eased * 0.18);
+  const eased = smootherstep01(tri);
+  return round(eased * 0.14);
 }
 
 /**
@@ -142,6 +147,6 @@ export function transitionSurfaceOpacity(progress: number): number {
  * 支持相邻与跨格、正向与反向切换，起点/终点严格对齐整数索引。
  */
 export function pillBlendProgress(progress: number, fromIndex: number, toIndex: number): number {
-  const eased = smoothstep01(progress);
+  const eased = smootherstep01(progress);
   return round(fromIndex + (toIndex - fromIndex) * eased);
 }

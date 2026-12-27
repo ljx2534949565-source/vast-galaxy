@@ -14,6 +14,9 @@
       <view v-if="experimental" class="tab-panel" data-tab="1" :class="{ 'is-on': tab === 1, 'is-live': liveTabs.includes(1) }">
         <AiPanel />
       </view>
+      <view v-if="experimental" class="tab-panel" data-tab="3" :class="{ 'is-on': tab === 3, 'is-live': liveTabs.includes(3) }">
+        <FavoritesPanel :embedded="true" />
+      </view>
       <view v-if="experimental" class="tab-panel" data-tab="2" :class="{ 'is-on': tab === 2, 'is-live': liveTabs.includes(2) }">
         <MusicPanel />
       </view>
@@ -27,9 +30,10 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { onShow } from '@dcloudio/uni-app';
+import { onHide, onShow } from '@dcloudio/uni-app';
 import WordsPanel from '@/components/panels/WordsPanel.vue';
 import AiPanel from '@/components/panels/AiPanel.vue';
+import FavoritesPanel from '@/components/panels/FavoritesPanel.vue';
 import MusicPanel from '@/components/panels/MusicPanel.vue';
 import BottomNav from '@/components/BottomNav.vue';
 import { TAB_ORDER } from '@/config/tabs';
@@ -38,7 +42,9 @@ import { useSettingsStore } from '@/stores/settings';
 import { useLabStore } from '@/stores/lab';
 import { useExamStore } from '@/stores/exam';
 import { useAiContextStore } from '@/stores/aiContext';
+import { useAiRuntimeStore } from '@/stores/aiRuntime';
 import {
+  TAB_SETTLE_EASING,
   dampBeyond,
   panelOpacity,
   poseTransform,
@@ -49,15 +55,17 @@ import {
 } from '@/utils/tabMotion';
 
 const TAB_KEY = 'ky_v1_tab';
-const LAST_TAB = 2;
+const LAST_TAB = 3;
 
 const settings = useSettingsStore();
 const lab = useLabStore();
 const exam = useExamStore();
 const aiContext = useAiContextStore();
+const aiRuntime = useAiRuntimeStore();
 
 const tab = ref(readTab());
 const experimental = computed(() => settings.experimental);
+const pageVisible = ref(true);
 
 /** 转场中：两个（跨格时三个）面板同时摆进 3D 场景，页面锁成一屏 */
 const turning = ref(false);
@@ -69,7 +77,7 @@ const previewTab = ref<number | null>(null);
 /* ── 纯 GPU 转场渐变衔接层（替代落地后 is-thaw 降暗闪烁）──
    转场期间面板里的 backdrop-filter 被整片关掉（3D 变换下每帧重采样，必闪）。
    面板自身随 offset 做 panelOpacity() 平滑过渡，同时叠加极轻的 .tab-transition-veil
-   （opacity 随进度 0 -> 0.18 -> 0 平滑起伏，到达目标页瞬间归 0）。
+   （opacity 随进度 0 -> 0.14 -> 0 平滑起伏，到达目标页瞬间归 0）。
    落地时直接解除 .is-turning（毛玻璃仅 1 次采样恢复），不再把卡片从 1 突降到 0.94，
    确保转场末帧与落地稳态无缝对齐。 */
 const veilOpacity = ref(0);
@@ -132,18 +140,18 @@ function restorePos(value: number): number {
 }
 
 function readTab(): number {
-  // 实验性功能关着时只有单词板块一屏：存档里残留的 AI / 音乐位置要丢掉，
+  // 实验性功能关着时只有单词板块一屏：存档里残留的 AI / 收藏 / 音乐位置要丢掉，
   // 否则冷启动会停在一个没被渲染的面板上（白屏）
   if (!settings.experimental) return 0;
   try {
     const saved = Number(uni.getStorageSync(TAB_KEY));
-    return Number.isInteger(saved) && saved >= 0 && saved <= LAST_TAB ? saved : 0;
+    return Number.isInteger(saved) && saved >= 0 && saved <= LAST_TAB && TAB_ORDER.includes(saved) ? saved : 0;
   } catch {
     return 0;
   }
 }
 
-/** tab 值 → 视觉位置（AI 在 0、单词在 1、音乐在 2） */
+/** tab 值 → 视觉位置（AI 在 0、单词在 1、收藏在 2、音乐在 3） */
 function visual(value: number) {
   return TAB_ORDER.indexOf(value);
 }
@@ -174,8 +182,8 @@ function panels(): HTMLElement[] {
 function placePanel(el: HTMLElement, offset: number, width: number) {
   el.style.transform = poseTransform(offset, width);
   el.style.opacity = String(panelOpacity(offset));
-  // 越靠近镜头越靠上：换页时新页压在旧页上面，交界处不会闪
-  el.style.zIndex = String(20 - Math.round(Math.min(2, Math.abs(offset)) * 6));
+  // 越靠近镜头越靠上：换页时新页压在旧页上面，交界处不会闪（兼容 4 Tab 跨 3 格）
+  el.style.zIndex = String(20 - Math.round(Math.min(3, Math.abs(offset)) * 5));
 }
 
 /**
@@ -256,7 +264,7 @@ function whenSettled(targets: HTMLElement[], ms: number, cb: () => void) {
   settleOff = () => {
     for (const el of targets) el.removeEventListener('transitionend', onEnd);
   };
-  settleTimer = window.setTimeout(once, ms + 40);
+  settleTimer = window.setTimeout(once, ms + 60);
 }
 
 /** 清掉所有内联样式，让面板回到文档流里的原样 */
@@ -324,7 +332,7 @@ function finish(commit: boolean) {
   if (commit) previewTab.value = state.to;
   state.progress = target;
   const animate = panels().filter((el) => liveTabs.value.includes(Number(el.dataset.tab)));
-  const transitionCss = `transform ${ms}ms cubic-bezier(.22,.9,.3,1), opacity ${ms}ms ease-out`;
+  const transitionCss = `transform ${ms}ms ${TAB_SETTLE_EASING}, opacity ${ms}ms ${TAB_SETTLE_EASING}`;
   for (const el of animate) {
     el.style.transition = transitionCss;
     // 读一次布局，让浏览器先把「起点」记下来，否则同一帧里改两端不会补间
@@ -332,7 +340,7 @@ function finish(commit: boolean) {
   }
   const veil = veilEl();
   if (veil) {
-    veil.style.transition = `opacity ${ms}ms ease-out`;
+    veil.style.transition = `opacity ${ms}ms ${TAB_SETTLE_EASING}`;
     void veil.offsetWidth;
   }
   paint(target);
@@ -386,14 +394,14 @@ function go(next: number) {
     window.requestAnimationFrame(() => {
       if (!turn || turn !== state) return;
       const animate = panels().filter((el) => liveTabs.value.includes(Number(el.dataset.tab)));
-      const transitionCss = `transform ${ms}ms cubic-bezier(.22,.9,.3,1), opacity ${ms}ms ease-out`;
+      const transitionCss = `transform ${ms}ms ${TAB_SETTLE_EASING}, opacity ${ms}ms ${TAB_SETTLE_EASING}`;
       for (const el of animate) {
         el.style.transition = transitionCss;
         void el.offsetWidth;
       }
       const veil = veilEl();
       if (veil) {
-        veil.style.transition = `opacity ${ms}ms ease-out`;
+        veil.style.transition = `opacity ${ms}ms ${TAB_SETTLE_EASING}`;
         void veil.offsetWidth;
       }
       state.progress = span;
@@ -432,20 +440,65 @@ watch(experimental, (on) => {
  *  标记会残留，导致在别的板块按系统返回键被误拦截。 */
 watch(tab, (now) => {
   if (now !== 1) setChatActive(false);
+  syncIndexContext();
+});
+
+function syncFullScreenAiActive() {
+  const active = pageVisible.value && experimental.value && tab.value === 1;
+  aiRuntime.setFullScreenAiActive(active);
+}
+
+watch([tab, experimental, pageVisible], () => {
+  syncFullScreenAiActive();
+});
+
+function flushRequestedTab() {
+  const requested = aiRuntime.consumeRequestedTab();
+  if (requested === null || requested === undefined) return;
+  if (!TAB_ORDER.includes(requested)) return;
+  if (!experimental.value && requested !== 0) return;
+  if (turn || turning.value) {
+    stopSettle();
+    clearPanels();
+    turn = null;
+    turning.value = false;
+    liveTabs.value = [];
+    previewTab.value = null;
+    veilOpacity.value = 0;
+  }
+  go(requested);
+}
+
+watch(() => aiRuntime.requestedTab, (val) => {
+  if (val !== null) flushRequestedTab();
 });
 
 function syncIndexContext() {
   exam.init();
-  aiContext.setContext({ page: 'index', label: '首页学情总览' });
+  const label = tab.value === 3 ? '首页 · 收藏夹' : '首页学情总览';
+  aiContext.setContext({ page: 'index', label });
 }
 
 onMounted(() => {
+  pageVisible.value = true;
+  aiRuntime.initFromLab();
   syncIndexContext();
+  syncFullScreenAiActive();
+  flushRequestedTab();
 });
 
 onShow(() => {
+  pageVisible.value = true;
   lab.init();
+  aiRuntime.initFromLab();
   syncIndexContext();
+  syncFullScreenAiActive();
+  flushRequestedTab();
+});
+
+onHide(() => {
+  pageVisible.value = false;
+  aiRuntime.setFullScreenAiActive(false);
 });
 
 /* ── 左右滑动：这次是真的跟手 ──
@@ -620,6 +673,8 @@ function resetGesture() {
 }
 
 onBeforeUnmount(() => {
+  pageVisible.value = false;
+  aiRuntime.setFullScreenAiActive(false);
   cancelFrame();
   stopSettle();
   veilOpacity.value = 0;

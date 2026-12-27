@@ -646,7 +646,7 @@ describe('AI 复杂度预设、工具联动与联网查设密钥保护', () => {
     });
   });
 
-  it('默认值：悬浮球开、standard 预设（4 个只读工具）、联网查设关', async () => {
+  it('默认值：悬浮球开、standard 预设（5 个只读工具含联网搜索）、联网查设关', async () => {
     const { createPinia, setActivePinia } = await import('pinia');
     const { useSettingsStore } = await import('@/stores/settings');
     setActivePinia(createPinia());
@@ -655,12 +655,13 @@ describe('AI 复杂度预设、工具联动与联网查设密钥保护', () => {
 
     expect(store.aiOrbEnabled).toBe(true);
     expect(store.aiComplexityPreset).toBe('standard');
-    expect(store.activeAiToolCount).toBe(4);
+    expect(store.activeAiToolCount).toBe(5);
     expect(store.activeAiToolIds).toEqual([
       'get_study_summary',
       'get_current_context',
       'lookup_word_location',
-      'get_exam_mistakes'
+      'get_exam_mistakes',
+      'web_search'
     ]);
     expect(store.webSearchEnabled).toBe(false);
     expect(store.webSearchProvider).toBe('tavily');
@@ -682,23 +683,23 @@ describe('AI 复杂度预设、工具联动与联网查设密钥保护', () => {
 
     store.setAiComplexityPreset('pro');
     expect(store.aiComplexityPreset).toBe('pro');
-    expect(store.activeAiToolCount).toBe(8);
+    expect(store.activeAiToolCount).toBe(9);
     expect(store.aiFeatures.webSearchLore).toBe(true);
 
     // 关闭单个工具 -> 自动识别为 custom
     store.setAiToolEnabled('favorite_passage', false);
     expect(store.aiComplexityPreset).toBe('custom');
-    expect(store.activeAiToolCount).toBe(7);
+    expect(store.activeAiToolCount).toBe(8);
 
     // 重新打开 -> 自动恢复为 pro
     store.setAiToolEnabled('favorite_passage', true);
     expect(store.aiComplexityPreset).toBe('pro');
-    expect(store.activeAiToolCount).toBe(8);
+    expect(store.activeAiToolCount).toBe(9);
 
-    // 关闭写入分组总开关 -> custom，且运行时只剩 4 个只读工具，子项勾选记忆保留
+    // 关闭写入分组总开关 -> custom，且运行时只剩 5 个只读工具，子项勾选记忆保留
     store.setAiFeature('aiWriteToolsEnabled', false);
     expect(store.aiComplexityPreset).toBe('custom');
-    expect(store.activeAiToolCount).toBe(4);
+    expect(store.activeAiToolCount).toBe(5);
     expect(store.aiFeatures.aiEnabledTools.favorite_word).toBe(true);
 
     // 切回 standard 并确认 aiOrbEnabled 独立落盘
@@ -1148,5 +1149,265 @@ describe('多套云端配置管理与备份零 API Key 泄漏审计', () => {
     expect(lab.ai.activeProfileId).toBe('');
     expect(lab.ai.apiKey).toBe('');
     expect(lab.ai.model).toBe('gpt-4o-mini');
+  });
+});
+
+describe('AI 回复收藏与小剧场收藏持久化、备份往返与零泄漏审计', () => {
+  beforeEach(() => {
+    bucket.clear();
+  });
+
+  it('sanitizeFavoriteAiReplies 与 sanitizeFavoriteStories 防脏、去重、排序并限制 200 条', async () => {
+    const {
+      sanitizeFavoriteAiReplies,
+      sanitizeFavoriteStories
+    } = await import('@/utils/storage');
+
+    const overflowReplies = Array.from({ length: 205 }, (_, idx) => ({
+      id: `r_${idx}`,
+      content: `内容 ${idx}`,
+      createdAt: idx,
+      favoritedAt: idx
+    }));
+    const cappedReplies = sanitizeFavoriteAiReplies([
+      ...overflowReplies,
+      { id: 'dup_id', content: '  内容   204  ', createdAt: 999, favoritedAt: 100 }, // 与 r_204 归一化正文重复
+      { id: 'r_204', content: '重复 ID', createdAt: 1, favoritedAt: 1 },
+      { id: ' ', content: '无效ID', createdAt: 1, favoritedAt: 1 },
+      { id: 'empty', content: '   ', createdAt: 1, favoritedAt: 1 },
+      { id: 'meta', content: 'A'.repeat(17000), createdAt: 500, favoritedAt: 999, contextLabel: '  真题精读  ', model: '  gpt-4o  ', source: 'orb' },
+      { id: 'bad_source', content: '来源非法测试', createdAt: 10, favoritedAt: 998, source: 'unknown' }
+    ]);
+    expect(cappedReplies).toHaveLength(200);
+    expect(cappedReplies[0].id).toBe('meta');
+    expect(cappedReplies[0].content.length).toBe(16000);
+    expect(cappedReplies[0].contextLabel).toBe('真题精读');
+    expect(cappedReplies[0].model).toBe('gpt-4o');
+    expect(cappedReplies[0].source).toBe('orb');
+    expect(cappedReplies[1].id).toBe('bad_source');
+    expect(cappedReplies[1].source).toBeUndefined();
+    expect(cappedReplies.some((item) => item.id === 'dup_id')).toBe(false);
+
+    const overflowStories = Array.from({ length: 205 }, (_, idx) => ({
+      id: `s_${idx}`,
+      createdAt: idx,
+      favoritedAt: idx,
+      style: 'invalid',
+      wordIds: [1, 1, 0, -2, 3],
+      words: [' alpha ', '', 'beta'],
+      content: `故事正文 ${idx}`
+    }));
+    const cappedStories = sanitizeFavoriteStories([
+      ...overflowStories,
+      { id: 's_204', createdAt: 1, favoritedAt: 1, style: 'suspense', wordIds: [9], words: ['x'], content: '重复 id' },
+      { id: 'bad', createdAt: 1, favoritedAt: 1, style: 'office', wordIds: [], words: [], content: '   ' }
+    ]);
+    expect(cappedStories).toHaveLength(200);
+    expect(cappedStories[0].id).toBe('s_204');
+    expect(cappedStories[0].style).toBe('catgirl');
+    expect(cappedStories[0].wordIds).toEqual([1, 3]);
+    expect(cappedStories[0].words).toEqual(['alpha', 'beta']);
+  });
+
+  it('progress store 支持 AI 回复与小剧场收藏增删切查及归一化匹配', async () => {
+    const { createPinia, setActivePinia } = await import('pinia');
+    const { useProgressStore } = await import('@/stores/progress');
+    const { getFavoriteAiReplies, getFavoriteStories } = await import('@/utils/storage');
+
+    setActivePinia(createPinia());
+    const store = useProgressStore();
+    store.init();
+
+    // AI 回复收藏 toggle / find / is / remove
+    expect(store.toggleFavoriteAiReply({ id: 'msg-1', content: 'abandon 表示放弃', contextLabel: '背词页', model: 'gemini', source: 'panel' })).toBe(true);
+    expect(store.isAiReplyFavorite('msg-1')).toBe(true);
+    expect(store.isAiReplyFavorite('  abandon   表示放弃 ')).toBe(true);
+    expect(store.findFavoriteAiReply('abandon 表示放弃')?.id).toBe('msg-1');
+    expect(getFavoriteAiReplies()).toHaveLength(1);
+
+    // 通过归一化 content 再次 toggle 应取消收藏
+    expect(store.toggleFavoriteAiReply({ content: 'abandon   表示放弃' })).toBe(false);
+    expect(store.isAiReplyFavorite('msg-1')).toBe(false);
+    expect(getFavoriteAiReplies()).toHaveLength(0);
+
+    // removeFavoriteAiReply
+    store.toggleFavoriteAiReply({ id: 'msg-2', content: 'second reply', source: 'orb' });
+    expect(store.favoriteAiReplies).toHaveLength(1);
+    store.removeFavoriteAiReply('msg-2');
+    expect(store.favoriteAiReplies).toHaveLength(0);
+    expect(getFavoriteAiReplies()).toHaveLength(0);
+
+    // 小剧场收藏 toggle / is / remove
+    const story = {
+      id: 'story-1',
+      createdAt: 1000,
+      style: 'suspense' as const,
+      wordIds: [1, 2],
+      words: ['abandon', 'ability'],
+      content: '雨夜里他没有 abandon 自己的 ability。'
+    };
+    expect(store.toggleFavoriteStory(story)).toBe(true);
+    expect(store.isStoryFavorite('story-1')).toBe(true);
+    expect(store.isStoryFavorite('雨夜里他没有   abandon 自己的 ability。')).toBe(true);
+    expect(getFavoriteStories()).toHaveLength(1);
+
+    // 再次 toggle 取消
+    expect(store.toggleFavoriteStory(story)).toBe(false);
+    expect(store.isStoryFavorite('story-1')).toBe(false);
+    expect(getFavoriteStories()).toHaveLength(0);
+
+    // removeFavoriteStory
+    store.toggleFavoriteStory(story);
+    store.removeFavoriteStory('story-1');
+    expect(store.favoriteStories).toHaveLength(0);
+    expect(getFavoriteStories()).toHaveLength(0);
+  });
+
+  it('exportBackup / importBackup 往返保留两类收藏、兼容老备份，且零 API Key 泄漏', async () => {
+    const { createPinia, setActivePinia } = await import('pinia');
+    const { useLabStore } = await import('@/stores/lab');
+    const {
+      saveFavoriteAiReplies,
+      getFavoriteAiReplies,
+      saveFavoriteStories,
+      getFavoriteStories
+    } = await import('@/utils/storage');
+
+    setActivePinia(createPinia());
+    const lab = useLabStore();
+    lab.init();
+    const secretCloud = 'sk-cloud-must-not-leak-99999';
+    const secretSearch = 'tvly-search-must-not-leak-88888';
+    lab.saveCloudProfile({
+      name: '秘密配置',
+      apiKey: secretCloud,
+      apiBase: 'https://api.deepseek.com',
+      model: 'deepseek-chat'
+    });
+    saveSettings({ ...getSettings(), webSearchKey: secretSearch });
+
+    saveFavoriteAiReplies([
+      {
+        id: 'fav-1',
+        content: '核心搭配解析',
+        createdAt: 100,
+        favoritedAt: 200,
+        contextLabel: '阅读精读',
+        model: 'deepseek-chat',
+        source: 'orb'
+      }
+    ]);
+    saveFavoriteStories([
+      {
+        id: 'st-1',
+        createdAt: 300,
+        favoritedAt: 400,
+        style: 'kaoyan',
+        wordIds: [1, 2],
+        words: ['alpha', 'beta'],
+        content: '学术短文内容'
+      }
+    ]);
+
+    const exported = exportBackup();
+    const parsed = JSON.parse(exported);
+    expect(parsed.schemaVersion).toBe(2);
+    expect(parsed.data.settings.webSearchKey).toBe('');
+    expect(exported).not.toContain(secretCloud);
+    expect(exported).not.toContain(secretSearch);
+    expect(exported).not.toContain('ky_v1_ai');
+
+    bucket.clear();
+    importBackup(exported);
+    expect(getFavoriteAiReplies()).toEqual([
+      {
+        id: 'fav-1',
+        content: '核心搭配解析',
+        createdAt: 100,
+        favoritedAt: 200,
+        contextLabel: '阅读精读',
+        model: 'deepseek-chat',
+        source: 'orb'
+      }
+    ]);
+    expect(getFavoriteStories()).toEqual([
+      {
+        id: 'st-1',
+        createdAt: 300,
+        favoritedAt: 400,
+        style: 'kaoyan',
+        wordIds: [1, 2],
+        words: ['alpha', 'beta'],
+        content: '学术短文内容'
+      }
+    ]);
+
+    // 老备份不含两类收藏字段时无损保留本机数据
+    const legacy = JSON.parse(exported);
+    delete legacy.data.favoriteAiReplies;
+    delete legacy.data.favoriteStories;
+    importBackup(JSON.stringify(legacy));
+    expect(getFavoriteAiReplies()).toHaveLength(1);
+    expect(getFavoriteStories()).toHaveLength(1);
+  });
+
+  it('useAiRuntimeStore 契约骨架：同步、未读清除、显隐与后台不中断语义', async () => {
+    const { createPinia, setActivePinia } = await import('pinia');
+    const { useLabStore } = await import('@/stores/lab');
+    const { useAiRuntimeStore } = await import('@/stores/aiRuntime');
+
+    setActivePinia(createPinia());
+    const lab = useLabStore();
+    lab.init();
+    lab.appendChat({ role: 'user', content: '你好', at: 100 });
+    lab.appendChat({ role: 'assistant', content: '你好，请问要查哪个词？', at: 200 });
+
+    const rt = useAiRuntimeStore();
+    rt.initFromLab();
+    expect(rt.messages).toHaveLength(2);
+    expect(rt.orbVisibleToUser).toBe(true);
+
+    rt.unreadChatCount = 2;
+    rt.unreadStoryCount = 1;
+    expect(rt.hasUnread).toBe(true);
+    expect(rt.unreadTotal).toBe(3);
+
+    rt.openOrb('chat', '帮我造句');
+    expect(rt.orbOpen).toBe(true);
+    expect(rt.pendingDraft).toBe('帮我造句');
+    expect(rt.unreadChatCount).toBe(0);
+    expect(rt.unreadStoryCount).toBe(1);
+
+    rt.storyRunning = true;
+    rt.closeOrb();
+    expect(rt.orbOpen).toBe(false);
+    expect(rt.storyRunning).toBe(true);
+    expect(rt.hasBackgroundActivity).toBe(true);
+
+    rt.setOrbMode('story');
+    expect(rt.unreadStoryCount).toBe(0);
+
+    rt.setFullScreenAiActive(true);
+    expect(rt.orbVisibleToUser).toBe(false);
+    rt.minimizeFullScreenAiToOrb();
+    expect(rt.fullScreenAiActive).toBe(false);
+    expect(rt.orbOpen).toBe(true);
+    expect(rt.consumeRequestedTab()).toBe(0);
+    expect(rt.consumeRequestedTab()).toBeNull();
+
+    rt.expandOrbToFullScreenAi();
+    expect(rt.orbOpen).toBe(false);
+    expect(rt.consumeRequestedTab()).toBe(1);
+
+    rt.openStoryModal();
+    expect(rt.storyOpen).toBe(true);
+    rt.closeStoryModal();
+    expect(rt.storyOpen).toBe(false);
+    expect(rt.storyMinimized).toBe(true);
+    expect(rt.storyRunning).toBe(true);
+
+    rt.clearConversation();
+    expect(rt.messages).toEqual([]);
+    expect(lab.chat).toEqual([]);
   });
 });

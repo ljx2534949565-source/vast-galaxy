@@ -9,7 +9,7 @@
     >
       <view class="st-glow-bar" aria-hidden="true" />
 
-      <!-- 顶栏：标题 + 创作/往期切换 + 关闭 -->
+      <!-- 顶栏：标题 + 创作/往期切换 + 最小化 + 关闭 -->
       <view class="st-head">
         <view class="st-title-wrap">
           <view class="st-title-row">
@@ -38,6 +38,13 @@
               <text class="st-mode-tab-text">往期({{ history.length }})</text>
             </button>
           </view>
+          <button
+            class="st-min-btn"
+            aria-label="最小化到悬浮球后台运行"
+            @click="minimizeToOrb"
+          >
+            <text class="st-min-line" aria-hidden="true" />
+          </button>
           <button class="st-close-btn" aria-label="关闭小剧场" @click="close">
             <AppIcon name="close" :size="18" />
           </button>
@@ -181,6 +188,14 @@
               <text class="st-story-badge">{{ selectedStyleLabel }}</text>
               <text v-if="generating" class="st-streaming-tag">创作中…</text>
               <view v-else-if="storyContent" class="st-story-head-actions">
+                <button
+                  class="st-story-mini-btn"
+                  :class="{ 'is-fav': isCurrentStoryFavorited }"
+                  :aria-label="isCurrentStoryFavorited ? '取消收藏这篇短剧' : '收藏这篇短剧'"
+                  @click="toggleFavoriteCurrent"
+                >
+                  <text>{{ isCurrentStoryFavorited ? '★ 已收藏' : '☆ 收藏' }}</text>
+                </button>
                 <button
                   class="st-story-mini-btn"
                   :class="{ 'is-active': readingStoryKey === 'current' }"
@@ -335,6 +350,14 @@
                 <view class="st-history-actions">
                   <button
                     class="st-story-mini-btn"
+                    :class="{ 'is-fav': isRecordFavorited(record) }"
+                    :aria-label="isRecordFavorited(record) ? '取消收藏这篇短剧' : '收藏这篇短剧'"
+                    @click.stop="toggleFavoriteRecord(record)"
+                  >
+                    <text>{{ isRecordFavorited(record) ? '★ 已收藏' : '☆ 收藏' }}</text>
+                  </button>
+                  <button
+                    class="st-story-mini-btn"
                     :class="{ 'is-active': readingStoryKey === record.id }"
                     :aria-label="readingStoryKey === record.id ? '停止朗读故事全文' : '朗读故事全文'"
                     @click.stop="toggleReadStory(record.content, record.id)"
@@ -450,21 +473,13 @@ import AppIcon from '@/components/AppIcon.vue';
 import { useTTS } from '@/composables/useTTS';
 import { getRareMeaning } from '@/data/rareMeanings';
 import words from '@/data/wordsData';
+import { useAiRuntimeStore } from '@/stores/aiRuntime';
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
-import { cancelCloudStream, streamChat } from '@/utils/cloudStream';
-import { localDateKey } from '@/utils/heatmap';
-import { generateStream as localGenerateStream, runLocalExclusive } from '@/utils/localModel';
 import type { WordItem } from '@/utils/quiz';
-import {
-  appendStoryRecord,
-  deleteStoryRecord,
-  getStoryHistory
-} from '@/utils/storage';
 import {
   buildStoryPrompt,
   parseStorySegments,
-  pickStoryWords,
   STORY_STYLE_OPTIONS,
   type StoryRecord,
   type StoryStyle
@@ -483,38 +498,33 @@ const emit = defineEmits<{
 
 const store = useProgressStore();
 const lab = useLabStore();
+const aiRuntime = useAiRuntimeStore();
 const { speak, stop } = useTTS();
 
 const styleOptions = STORY_STYLE_OPTIONS;
 const activeTab = ref<'create' | 'history'>('create');
-const selectedStyle = ref<StoryStyle>(styleOptions[0]?.value ?? 'catgirl');
-const preferredEngine = ref<'cloud' | 'local'>('cloud');
-const activeWords = ref<WordItem[]>([]);
 const selectedWords = ref<WordItem[]>([]);
-const storyContent = ref('');
-const generating = ref(false);
-const errorMsg = ref('');
 const promptCopied = ref(false);
 const speakingWord = ref('');
 const readingStoryKey = ref('');
-const history = ref<StoryRecord[]>([]);
 const expandedHistoryId = ref('');
 
-let genRunId = 0;
 let ttsToken = 0;
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
-let previousWordIds = new Set<number>();
 
-const hasCloud = computed(() => lab.cloudReady);
+const selectedStyle = computed(() => aiRuntime.storyStyle);
+const activeWords = computed(() => aiRuntime.storyWordPool);
+const storyContent = computed(() => aiRuntime.storyStreamText || aiRuntime.storyCurrent?.content || '');
+const generating = computed(() => aiRuntime.storyRunning);
+const errorMsg = computed(() => aiRuntime.storyError);
+const history = computed(() => aiRuntime.storyHistory);
+
+const hasCloud = computed(() => lab.cloudReady && lab.ai.network === true);
 const hasLocal = computed(() => lab.localLoaded);
 const hasAnyEngine = computed(() => hasCloud.value || hasLocal.value);
 const canSwitchEngine = computed(() => hasCloud.value && hasLocal.value);
 
-const activeEngine = computed<'cloud' | 'local'>(() => {
-  if (hasCloud.value && hasLocal.value) return preferredEngine.value;
-  if (hasCloud.value) return 'cloud';
-  return 'local';
-});
+const activeEngine = computed<'cloud' | 'local'>(() => aiRuntime.activeStoryEngine);
 
 const currentStyleObj = computed(() =>
   styleOptions.find((item) => item.value === selectedStyle.value) ?? styleOptions[0]
@@ -522,9 +532,47 @@ const currentStyleObj = computed(() =>
 const selectedStyleLabel = computed(() => currentStyleObj.value?.label ?? '魔性剧场');
 const currentStyleDesc = computed(() => currentStyleObj.value?.desc ?? '');
 
+const currentStoryRecord = computed<StoryRecord | null>(() => {
+  const content = storyContent.value.trim();
+  if (!content) return null;
+  if (aiRuntime.storyCurrent && aiRuntime.storyCurrent.content.trim() === content) {
+    return aiRuntime.storyCurrent;
+  }
+  return {
+    id: aiRuntime.storyCurrent?.id || `story_cur_${selectedStyle.value}_${content.length}`,
+    createdAt: aiRuntime.storyCurrent?.createdAt || Date.now(),
+    style: selectedStyle.value,
+    wordIds: activeWords.value.map((w) => w.id),
+    words: activeWords.value.map((w) => w.word),
+    content
+  };
+});
+
+const isCurrentStoryFavorited = computed(() => {
+  const rec = currentStoryRecord.value;
+  if (!rec) return false;
+  return store.isStoryFavorite(rec.id) || store.isStoryFavorite(rec.content);
+});
+
 const storySegments = computed(() =>
   parseStorySegments(storyContent.value, activeWords.value)
 );
+
+function isRecordFavorited(record: StoryRecord): boolean {
+  return store.isStoryFavorite(record.id) || store.isStoryFavorite(record.content);
+}
+
+function toggleFavoriteCurrent() {
+  const rec = currentStoryRecord.value;
+  if (!rec) return;
+  const added = store.toggleFavoriteStory(rec);
+  uni.showToast({ title: added ? '已收藏到小剧场收藏' : '已取消收藏', icon: 'none', duration: 1200 });
+}
+
+function toggleFavoriteRecord(record: StoryRecord) {
+  const added = store.toggleFavoriteStory(record);
+  uni.showToast({ title: added ? '已收藏到小剧场收藏' : '已取消收藏', icon: 'none', duration: 1200 });
+}
 
 function isWordSelected(id: number): boolean {
   return selectedWords.value.some((item) => item.id === id);
@@ -576,55 +624,27 @@ function clearCopiedTimer() {
 }
 
 function loadHistory() {
-  const raw = getStoryHistory();
-  history.value = Array.isArray(raw) ? raw.slice(0, 20) : [];
+  aiRuntime.reloadStoryHistory();
 }
 
 function refreshWords() {
   if (!store.loaded) store.init();
   stopAllTts();
   clearSelectedWords();
-  errorMsg.value = '';
-
   const seedWords = props.initialWords && props.initialWords.length > 0
     ? props.initialWords
     : undefined;
-
-  if (seedWords && seedWords.length > 0) {
-    const shuffled = [...seedWords];
-    for (let i = shuffled.length - 1; i > 0; i -= 1) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-    }
-    const targetCount = Math.min(8, Math.max(Math.min(5, shuffled.length), Math.min(6, shuffled.length)));
-    const nextWords = shuffled.slice(0, targetCount);
-    previousWordIds = new Set(nextWords.map((w) => w.id));
-    activeWords.value = nextWords;
-    return;
-  }
-
-  const dailyWrongWords = store.dailyLog[localDateKey()]?.wrongWords;
-  const picked = pickStoryWords({
-    dailyWrongWords,
-    mistakes: store.mistakes,
-    wrongCounts: store.wrongCounts,
-    allWords: words as WordItem[],
-    count: 6,
-    excludeIds: previousWordIds.size > 0 ? previousWordIds : undefined
-  });
-  previousWordIds = new Set(picked.map((w) => w.id));
-  activeWords.value = picked;
+  aiRuntime.refreshStoryWords(seedWords);
 }
 
 function selectStyle(style: StoryStyle) {
-  selectedStyle.value = style;
-  errorMsg.value = '';
+  aiRuntime.setStoryStyle(style);
 }
 
 function setEngine(engine: 'cloud' | 'local') {
   if (generating.value) return;
-  preferredEngine.value = engine;
-  errorMsg.value = '';
+  aiRuntime.setStoryPreferredEngine(engine);
+  aiRuntime.storyError = '';
 }
 
 function switchTab(tab: 'create' | 'history') {
@@ -711,97 +731,34 @@ function copyExternalPrompt() {
 }
 
 function stopGeneration() {
-  genRunId += 1;
-  generating.value = false;
-  void cancelCloudStream();
+  aiRuntime.stopStoryGeneration();
 }
 
-function stopAudioAndStream() {
-  genRunId += 1;
-  generating.value = false;
-  void cancelCloudStream();
+/** 最小化到悬浮球，后台继续生成绝不中断 */
+function minimizeToOrb() {
   stopAllTts();
-}
-
-function close() {
-  stopAudioAndStream();
   clearCopiedTimer();
   promptCopied.value = false;
+  aiRuntime.minimizeStoryToOrb();
+  emit('close');
+}
+
+/** 关闭弹窗，若正在生成中自动保留后台运行 */
+function close() {
+  stopAllTts();
+  clearCopiedTimer();
+  promptCopied.value = false;
+  aiRuntime.closeStoryModal();
   emit('close');
 }
 
 async function generateStory() {
   if (generating.value || activeWords.value.length === 0 || !hasAnyEngine.value) return;
-  const runId = ++genRunId;
-  errorMsg.value = '';
-  storyContent.value = '';
   stopAllTts();
   clearSelectedWords();
-  generating.value = true;
-
-  const currentWords = [...activeWords.value];
-  const currentStyle = selectedStyle.value;
-  const built = buildStoryPrompt(currentWords, currentStyle);
-  const engine = activeEngine.value;
-
-  try {
-    let result: { ok: boolean; text: string; error?: string };
-
-    if (engine === 'cloud' && lab.cloudReady) {
-      result = await streamChat(
-        lab.ai,
-        [{ role: 'user', content: built.userPrompt, at: Date.now() }],
-        built.systemPrompt,
-        (_piece, full) => {
-          if (runId !== genRunId) return;
-          storyContent.value = full;
-        }
-      );
-    } else if (lab.localLoaded) {
-      result = await runLocalExclusive(() =>
-        localGenerateStream(built.combinedPrompt, (_piece, full) => {
-          if (runId !== genRunId) return;
-          storyContent.value = full;
-        })
-      );
-    } else {
-      errorMsg.value = '当前没有可用的 AI 引擎，请先配置云端或加载本地模型。';
-      return;
-    }
-
-    if (runId !== genRunId) return;
-
-    const finalText = (result.text || storyContent.value || '').trim();
-    if (!result.ok && !finalText) {
-      errorMsg.value = result.error || '生成失败，可以试试复制 Prompt 到外部提问。';
-      return;
-    }
-    storyContent.value = finalText;
-
-    if (finalText) {
-      const record: StoryRecord = {
-        id: `story_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        style: currentStyle,
-        wordIds: currentWords.map((w) => w.id),
-        words: currentWords.map((w) => w.word),
-        content: finalText,
-        createdAt: Date.now()
-      };
-      appendStoryRecord(record);
-      loadHistory();
-    }
-
-    if (!result.ok && result.error) {
-      errorMsg.value = result.error;
-    }
-  } catch (e) {
-    if (runId !== genRunId) return;
-    errorMsg.value = (e as Error)?.message || '生成出错，请稍后重试。';
-  } finally {
-    if (runId === genRunId) {
-      generating.value = false;
-    }
-  }
+  await aiRuntime.generateStory([...activeWords.value], selectedStyle.value, {
+    engine: activeEngine.value
+  });
 }
 
 function styleLabelOf(style: StoryStyle): string {
@@ -854,12 +811,11 @@ function toggleHistoryExpand(id: string) {
 
 function removeHistory(id: string) {
   if (readingStoryKey.value === id) stopAllTts();
-  deleteStoryRecord(id);
+  aiRuntime.deleteStory(id);
   if (expandedHistoryId.value === id) {
     clearSelectedWords();
     expandedHistoryId.value = '';
   }
-  loadHistory();
   uni.showToast({ title: '已删除', icon: 'none' });
 }
 
@@ -884,16 +840,20 @@ watch(
     if (isOpen) {
       if (!store.loaded) store.init();
       lab.init();
-      preferredEngine.value = lab.cloudReady ? 'cloud' : 'local';
+      aiRuntime.initFromLab();
+      aiRuntime.markStoryRead();
+      aiRuntime.storyOpen = true;
+      aiRuntime.storyMinimized = false;
       activeTab.value = 'create';
-      errorMsg.value = '';
       clearSelectedWords();
       promptCopied.value = false;
-      previousWordIds = new Set();
       loadHistory();
-      refreshWords();
+      if (aiRuntime.storyWordPool.length === 0 || (props.initialWords && props.initialWords.length > 0)) {
+        refreshWords();
+      }
     } else {
-      stopAudioAndStream();
+      // 仅停止朗读，绝不中断后台小剧场生成
+      stopAllTts();
       clearCopiedTimer();
       promptCopied.value = false;
     }
@@ -903,7 +863,7 @@ watch(
 
 onBeforeUnmount(() => {
   clearCopiedTimer();
-  stopAudioAndStream();
+  stopAllTts();
 });
 </script>
 
@@ -1038,6 +998,32 @@ onBeforeUnmount(() => {
   font-size: 21rpx;
   font-weight: 700;
   white-space: nowrap;
+}
+
+.st-min-btn {
+  flex: 0 0 auto;
+  width: 56rpx;
+  height: 56rpx;
+  margin: 0;
+  padding: 0;
+  border-radius: 18rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 120ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+.st-min-btn::after { border: 0; }
+.st-min-btn:active { transform: scale(0.92); }
+.st-min-line {
+  width: 20rpx;
+  height: 3rpx;
+  border-radius: 999rpx;
+  background: currentColor;
+  display: block;
 }
 
 .st-close-btn {
@@ -1399,6 +1385,11 @@ onBeforeUnmount(() => {
   font-size: 20rpx;
   font-weight: 650;
   line-height: 1.25;
+}
+.st-story-mini-btn.is-fav {
+  border-color: rgba(245, 166, 35, 0.55);
+  background: rgba(245, 166, 35, 0.14);
+  color: #b77505;
 }
 .st-story-mini-btn::after { border: 0; }
 .st-story-mini-btn:active { transform: scale(0.95); }
@@ -1911,5 +1902,11 @@ html.glass-liquid .story-theater-card {
 html.glass-off .story-theater-card {
   background: var(--dialog-fill);
   border-color: var(--line);
+}
+html[data-theme="dark"] .story-theater-card .st-story-mini-btn.is-fav,
+html.has-photo.photo-dark .story-theater-card .st-story-mini-btn.is-fav {
+  border-color: rgba(245, 189, 86, 0.55);
+  background: rgba(245, 189, 86, 0.20);
+  color: #fcd88f;
 }
 </style>

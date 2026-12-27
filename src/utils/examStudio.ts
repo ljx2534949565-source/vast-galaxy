@@ -115,6 +115,8 @@ export interface ReadingQuestion {
   type: ReadingQuestionType;
   stem: string;
   options: [string, string, string, string];
+  questionTranslation?: string;
+  optionTranslations?: [string, string, string, string];
   answer: 0 | 1 | 2 | 3;
   evidenceParagraph: number;
   evidenceSentence: string;
@@ -175,20 +177,33 @@ export const ARGUMENT_STRUCTURES: readonly ArgumentStructure[] = [
 export const EXAM_ARCHIVE_LIMIT = 60;
 
 export const STYLE_OPTIONS: readonly string[] = [
-  '经济学人评述',
-  '时代周刊特稿',
-  '学术期刊专栏',
-  '商业观察评论',
-  '文化批评随笔'
+  '经济学人社评',
+  '大西洋月刊深描',
+  '连线科技观察',
+  '职场案例复盘',
+  '历史镜鉴叙事',
+  '社会学田野观察',
+  '轻幽默讽刺专栏',
+  '文化产业剖析',
+  '心理科普随笔',
+  '政策辩论视角'
 ];
 
 export const TOPIC_OPTIONS: readonly string[] = [
-  '科技与AI伦理',
-  '商业与消费',
-  '职场与教育',
-  '文化与艺术',
-  '生态与城市',
-  '心理与社会'
+  '人工智能伦理',
+  '平台与零工经济',
+  '远程办公与职场倦怠',
+  '青年心理与情绪消费',
+  '高等教育与职业技能',
+  '城市更新与微社区',
+  '气候政策与绿色转型',
+  '老龄化与银发经济',
+  '注意力经济与短视频',
+  '文化IP与独立音乐产业',
+  '医疗科技与隐私边界',
+  '食品供应链与消费主义',
+  '算法推荐与信息茧房',
+  '公共图书馆与第三空间'
 ];
 
 export const DEFAULT_EXAM_CUSTOM_CONFIG: ExamCustomConfig = {
@@ -202,46 +217,186 @@ export const DEFAULT_EXAM_CUSTOM_CONFIG: ExamCustomConfig = {
 
 export const RANDOM_SCENARIO_SEEDS: readonly Omit<ExamCustomConfig, 'embedMistakes'>[] = [
   {
-    style: '经济学人评述',
-    topic: '科技与AI伦理',
-    worldview: '近未来城市治理与算法审计制度',
+    style: '经济学人社评',
+    topic: '人工智能伦理',
+    worldview: '大都市公共交通调度与独立算法审计制度',
     protagonist: '公共政策研究员林然',
-    plot: '某AI调度系统虽显著降低通勤拥堵，却因隐性偏见引发社区对透明度的质疑'
+    plot: '市政公交引入预测式调度系统显著缓解早高峰拥堵，却因弱势社区班次被悄然削减而引发透明度听证'
   },
   {
-    style: '文化批评随笔',
-    topic: '文化与艺术',
-    worldview: '独立游戏与当代数字博物馆生态',
-    protagonist: '策展人周明',
-    plot: '传统博物馆借叙事型数字展陈扭转客流下滑，却遭遇“娱乐化稀释学术性”的批评'
+    style: '文化产业剖析',
+    topic: '文化IP与独立音乐产业',
+    worldview: '东京下北泽 Livehouse 生态与流媒体分账改革',
+    protagonist: '独立音乐厂牌运营人佐藤晴',
+    plot: '一支靠线下演出积累口碑的少女乐队在短视频平台意外走红后，面临快餐化剪辑与完整专辑创作的商业拉锯'
   },
   {
-    style: '商业观察评论',
-    topic: '商业与消费',
-    worldview: '订阅制经济与维修权运动',
-    protagonist: '消费分析师陈舒',
-    plot: '智能家电厂商力推云端订阅模式，消费者围绕“硬件所有权”展开监管听证博弈'
+    style: '连线科技观察',
+    topic: '平台与零工经济',
+    worldview: '即时配送平台的动态定价与骑手自治协作网',
+    protagonist: '劳动经济学者陈舒',
+    plot: '某城市试点由算法公开派单权重并引入最低时段保障，订单准时率未降反升，打破了平台原本的效率担忧'
   },
   {
-    style: '学术期刊专栏',
-    topic: '职场与教育',
-    worldview: '混合办公时代的高校与企业协同',
+    style: '职场案例复盘',
+    topic: '远程办公与职场倦怠',
+    worldview: '跨时区混合办公时代的初级员工培养体系',
     protagonist: '组织行为学者 Dr. Hayes',
-    plot: '追踪调查发现远程实习提升了地域公平，却削弱了新人隐性经验习得效率'
+    plot: '一项跨国企业追踪调查显示，完全远程实习扩大了地域招聘公平，却让新人失去了非正式观察与隐性技能习得机会'
   },
   {
-    style: '时代周刊特稿',
-    topic: '生态与城市',
-    worldview: '海绵城市与旧工业区低碳改造',
+    style: '大西洋月刊深描',
+    topic: '城市更新与微社区',
+    worldview: '老工业区滨水改造与气候韧性海绵公园',
     protagonist: '城市规划师沈岳',
-    plot: '滨水公园在极端降雨中成功蓄洪，但周边租金上涨让老居民面临绅士化压力'
+    plot: '改造后的生态湿地在极端暴雨中成功承接内涝，但随之飙升的周边租金正将原住工人家庭挤出熟悉街区'
   },
   {
-    style: '商业观察评论',
-    topic: '心理与社会',
-    worldview: '注意力经济与“数字极简”风潮',
+    style: '心理科普随笔',
+    topic: '注意力经济与短视频',
+    worldview: '当代“数字极简”风潮与低干扰硬件市场',
     protagonist: '行为经济学家 Maya Lin',
-    plot: '越来越多年轻人购买功能机以夺回专注力，厂商趁势推出溢价更高的“低干扰”设备'
+    plot: '越来越多年轻人购入极简墨水屏手机试图夺回专注力，科技厂商顺势将其包装为高溢价的身份消费品'
+  },
+  {
+    style: '社会学田野观察',
+    topic: '公共图书馆与第三空间',
+    worldview: '商业化高密度街区中仅存的免费公共阅读室',
+    protagonist: '社区图书馆馆长周明',
+    plot: '当咖啡馆普遍限流插座并提高低消门槛时，社区图书馆悄然承担起自由职业者办公与老年防孤独的复合角色'
+  },
+  {
+    style: '文化产业剖析',
+    topic: '文化IP与独立音乐产业',
+    worldview: '五人独立游戏工作室与玩家众筹共创模式',
+    protagonist: '叙事设计师陆沉',
+    plot: '一款像素风独立游戏因坚持免费更新赢得极高社区声誉，却在续作立项时遭遇核心玩家反对商业化的两难'
+  },
+  {
+    style: '大西洋月刊深描',
+    topic: '城市更新与微社区',
+    worldview: '地铁站旁通宵营业的独立深夜书店与街坊文化',
+    protagonist: '书店合伙人顾念',
+    plot: '面对电商折扣与房租上涨，深夜书店通过举办冷门主题读书会与旧书置换扭亏为盈，却引发是否过度小众化的讨论'
+  },
+  {
+    style: '轻幽默讽刺专栏',
+    topic: '食品供应链与消费主义',
+    worldview: '复古胶片冲印店与“慢生活”手工消费回潮',
+    protagonist: '暗房技师老梁',
+    plot: '原本濒临倒闭的胶片冲印铺因年轻群体追求“不修图的真实感”重获新生，但昂贵耗材反而让怀旧变成奢侈品'
+  },
+  {
+    style: '政策辩论视角',
+    topic: '高等教育与职业技能',
+    worldview: '高校校园辩论社与生成式工具普及后的评估改革',
+    protagonist: '大学通识课讲师 Prof. Carter',
+    plot: '当论文查重难以分辨机器润色时，部分院系重启口头答辩与现场辩论考核，却引发内向学生评分公平性的争论'
+  },
+  {
+    style: '经济学人社评',
+    topic: '气候政策与绿色转型',
+    worldview: '欧洲边境碳调节机制与中小企业绿色合规成本',
+    protagonist: '贸易政策顾问安娜',
+    plot: '碳关税倒逼大型制造企业加快绿电改造，却因繁琐的碳足迹核查流程让资金有限的小型出口商陷入合规困境'
+  },
+  {
+    style: '社会学田野观察',
+    topic: '老龄化与银发经济',
+    worldview: '老龄化社区的“时间银行”互助养老试点',
+    protagonist: '社工项目负责人许慧',
+    plot: '低龄退休老人通过陪伴高龄独居邻居积攒志愿时长以兑换未来照护，但跨区迁徙时的信用折算难题制约了推广'
+  },
+  {
+    style: '连线科技观察',
+    topic: '医疗科技与隐私边界',
+    worldview: '可穿戴睡眠监测设备与商业健康险动态定价',
+    protagonist: '数字医疗法学者 Dr. Patel',
+    plot: '保险公司以保费折扣鼓励用户共享手环心率与作息数据，隐私倡导者警告“自愿让渡”正在演变为隐性歧视'
+  },
+  {
+    style: '心理科普随笔',
+    topic: '青年心理与情绪消费',
+    worldview: '都市“陪伴型”宠物咖啡馆与轻量化情绪解压服务',
+    protagonist: '消费心理研究者唐悦',
+    plot: '年轻人愿意为短时情绪抚慰支付溢价，但临床心理学家担忧标准化情绪消费难以替代深度现实人际支持'
+  },
+  {
+    style: '政策辩论视角',
+    topic: '算法推荐与信息茧房',
+    worldview: '新闻聚合平台的“随机视角”推荐权重实验',
+    protagonist: '媒介研究者苏航',
+    plot: '平台尝试强制在信息流中插入对立观点文章以打破回音室，结果却意外激化了部分用户的抵触情绪与极化评论'
+  },
+  {
+    style: '历史镜鉴叙事',
+    topic: '高等教育与职业技能',
+    worldview: '工业自动化浪潮下的学徒制复兴与技能重塑',
+    protagonist: '经济史学者 Dr. Reid',
+    plot: '对比十九世纪机械化与当下软件自动化，研究发现真正缓冲失业冲击的并非延长通识学制，而是模块化在职再培训'
+  },
+  {
+    style: '职场案例复盘',
+    topic: '远程办公与职场倦怠',
+    worldview: '试行“每周四天工作制”的中型软件与设计公司',
+    protagonist: '人力资源顾问宋哲',
+    plot: '缩减工时初期员工满意度与专注产出双双攀升，但半年后压缩会议带来的高密度节奏开始引发新的隐性疲惫'
+  },
+  {
+    style: '经济学人社评',
+    topic: '食品供应链与消费主义',
+    worldview: '超市“临期余粮盲盒”与餐饮减损激励机制',
+    protagonist: '可持续商业分析师 Claire',
+    plot: '打折盲盒应用有效减少了烘焙与熟食浪费，但部分商家为维持客流刻意多备货，反而偏离了源头减量的初衷'
+  },
+  {
+    style: '连线科技观察',
+    topic: '人工智能伦理',
+    worldview: '智能家电的云端订阅锁与消费者“维修权”立法',
+    protagonist: '消费者权益律师赵明远',
+    plot: '家电厂商通过固件校验限制第三方零件更换并推行功能订阅，引发消费者围绕硬件所有权与电子垃圾的集体抗议'
+  },
+  {
+    style: '历史镜鉴叙事',
+    topic: '公共图书馆与第三空间',
+    worldview: '百年市政公园的长椅设计与公共空间包容性演变',
+    protagonist: '建筑史评论员梁夏',
+    plot: '回顾城市公共设施从开放共享到防滞留“敌意设计”的变迁，探讨安全管理与城市温度之间究竟该如何划界'
+  },
+  {
+    style: '大西洋月刊深描',
+    topic: '老龄化与银发经济',
+    worldview: '适老化改造的社区大学与跨代际合住公寓',
+    protagonist: '人口学者林晓岚',
+    plot: '欧洲多城推行大学生低租入住空巢老人家庭并提供日常协助的互助项目，运行三年后呈现出意想不到的代际沟通课题'
+  },
+  {
+    style: '轻幽默讽刺专栏',
+    topic: '注意力经济与短视频',
+    worldview: '景点打卡文化与博物馆“十秒出片路线”热潮',
+    protagonist: '艺术史策展人程默',
+    plot: '传统博物馆为吸引年轻客群设立网红拍照点后客流暴涨，却发现多数访客在名画前停留不足八秒便匆匆离开'
+  },
+  {
+    style: '社会学田野观察',
+    topic: '平台与零工经济',
+    worldview: '老城街区独立修鞋铺、裁缝店与本地生活点评体系',
+    protagonist: '都市人类学博士生温宁',
+    plot: '手艺娴熟的老铺因不擅长经营线上评分而在地图搜索中逐渐隐身，促使社区志愿者自发绘制线下口碑指南'
+  },
+  {
+    style: '政策辩论视角',
+    topic: '气候政策与绿色转型',
+    worldview: '城市低排放通行区与老旧燃油车置换补贴争议',
+    protagonist: '交通政策研究员韩川',
+    plot: '中心城区划定低排放收费区后空气质量明显改善，但依赖旧车通勤的郊区蓝领认为补贴门槛未能覆盖真实换车成本'
+  },
+  {
+    style: '心理科普随笔',
+    topic: '青年心理与情绪消费',
+    worldview: '城市天文爱好者协会与夜间“暗夜保护区”观星热',
+    protagonist: '科普专栏作家叶舟',
+    plot: '远离光污染的集体观星活动成为高压职场人的新解压方式，研究指出短暂的“敬畏体验”比被动刷屏更能恢复心理韧性'
   }
 ];
 
@@ -264,6 +419,65 @@ export function normalizeExamCustomConfig(value: unknown): ExamCustomConfig {
     protagonist: cleanText(raw.protagonist, 60),
     plot: cleanText(raw.plot, 180),
     embedMistakes: typeof raw.embedMistakes === 'boolean' ? raw.embedMistakes : true
+  };
+}
+
+export function scenarioSeedKey(
+  seed: Pick<ExamCustomConfig, 'style' | 'topic' | 'worldview' | 'protagonist' | 'plot'>
+): string {
+  return `${seed.topic}::${seed.protagonist}::${seed.worldview}`;
+}
+
+export interface NextRandomScenarioResult {
+  config: ExamCustomConfig;
+  key: string;
+  cycleReset: boolean;
+}
+
+/**
+ * 洗牌去重随机抽样器：
+ * - 优先从未在 recentKeys 中出现过的种子里随机抽取，确保一轮内绝不重复；
+ * - 一轮抽完后自动开启新一轮（cycleReset = true），并避免与上一轮最后一条连续撞车。
+ */
+export function pickNextRandomScenario(
+  recentKeys: readonly string[] = [],
+  rng: () => number = Math.random
+): NextRandomScenarioResult {
+  const entries = RANDOM_SCENARIO_SEEDS.map((seed) => ({
+    seed,
+    key: scenarioSeedKey(seed)
+  }));
+  const seen = new Set(recentKeys.map((k) => String(k ?? '').trim()).filter(Boolean));
+  let candidates = entries.filter((entry) => !seen.has(entry.key));
+  let cycleReset = false;
+
+  if (candidates.length === 0) {
+    cycleReset = true;
+    const lastKey = recentKeys.length > 0 ? String(recentKeys[recentKeys.length - 1] ?? '').trim() : '';
+    candidates = lastKey && entries.length > 1
+      ? entries.filter((entry) => entry.key !== lastKey)
+      : [...entries];
+  }
+
+  // Fisher-Yates 洗牌候选队列后取首项，保证随机分布均匀
+  const shuffled = [...candidates];
+  for (let i = shuffled.length - 1; i > 0; i -= 1) {
+    const raw = Number(rng());
+    const normalized = Number.isFinite(raw) ? Math.min(0.999999, Math.max(0, raw)) : 0;
+    const j = Math.floor(normalized * (i + 1));
+    const tmp = shuffled[i];
+    shuffled[i] = shuffled[j];
+    shuffled[j] = tmp;
+  }
+
+  const picked = shuffled[0] ?? entries[0];
+  return {
+    config: {
+      ...picked.seed,
+      embedMistakes: true
+    },
+    key: picked.key,
+    cycleReset
   };
 }
 
@@ -369,6 +583,12 @@ function isProtectedPassage(record: ReadingPassageRecord): boolean {
   );
 }
 
+function cleanOptionLabelPrefix(value: string): string {
+  return value
+    .replace(/^\s*(?:[\(\[（【]\s*[A-Da-d]\s*[\)\]）】]|[A-Da-d]\s*[\.、\)）:：\-])\s*/, '')
+    .trim();
+}
+
 function sanitizeQuestion(raw: unknown, fallbackIndex: number, maxParagraph: number): ReadingQuestion | null {
   if (!raw || typeof raw !== 'object') return null;
   const q = raw as Record<string, unknown>;
@@ -391,12 +611,26 @@ function sanitizeQuestion(raw: unknown, fallbackIndex: number, maxParagraph: num
   const clampedPara = Number.isFinite(rawPara)
     ? Math.max(0, Math.min(maxParagraph, Math.floor(rawPara)))
     : 0;
+
+  const questionTranslation = cleanText(q.questionTranslation, 400);
+  let optionTranslations: [string, string, string, string] | undefined;
+  if (Array.isArray(q.optionTranslations) && q.optionTranslations.length === 4) {
+    const cleanedTrans = q.optionTranslations.map((item) =>
+      cleanOptionLabelPrefix(cleanText(item, 260))
+    );
+    if (cleanedTrans.every(Boolean)) {
+      optionTranslations = cleanedTrans as [string, string, string, string];
+    }
+  }
+
   return {
     id: cleanText(q.id, 64) || `q_${fallbackIndex + 1}`,
     index: Number.isInteger(Number(q.index)) ? Number(q.index) : fallbackIndex,
     type,
     stem,
     options,
+    ...(questionTranslation ? { questionTranslation } : {}),
+    ...(optionTranslations ? { optionTranslations } : {}),
     answer: answerNum as 0 | 1 | 2 | 3,
     evidenceParagraph: clampedPara,
     evidenceSentence: cleanText(q.evidenceSentence, 400),

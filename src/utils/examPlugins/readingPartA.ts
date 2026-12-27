@@ -261,14 +261,21 @@ export interface BuildReadingPromptParams {
 export function buildReadingPartAPrompt(params: BuildReadingPromptParams = {}): string {
   const cfg = params.config ?? {};
   const lines: string[] = [
-    '你是考研英语（二）阅读理解 Part A 命题专家。请原创一篇对标真题标准的学术评述文章及配套 5 道四选一阅读理解题。',
+    '你是考研英语（二）阅读理解 Part A 命题专家。请原创一篇对标真题标准的主流外刊学术评述文章及配套 5 道四选一阅读理解题。',
     '',
-    '【核心命题原则：趣味为壳，英语二学术评述为骨】',
-    '- 可融入用户指定的题材、世界观、角色或事件作为引子/案例外壳，但全文行文必须保持冷静、克制、客观的英美主流社科/商业评述口吻（类似《经济学人》或《时代》），严禁写成网文、对话剧本或抒情散文。',
-    '- 篇幅严格控制在 350–420 个英文词，共 4–5 个自然段。',
+    '【写作第一铁律（最高优先级）】',
+    '- 必须写出自然、地道、逻辑严密的考研英语（二）主流外刊行文（如 The Economist / The Atlantic / Harvard Business Review / Wired 质感），每个词、每个搭配都必须符合真实英语用法与生活/学术常识。',
+    '- 严禁堆砌空洞的跨学科术语，严禁生造违背常识的伪学术隐喻（反面示范：绝不可写出类似 "clinical semiconductor of social currents" 这种强行拼凑、毫无现实逻辑的怪异短语）。',
+    '- 篇幅严格控制在 350–420 个英文词，共 4–5 个自然段；保持冷静、克制、清晰的论证推进，严禁写成网文、对话剧本或空泛抒情散文。',
+    '',
+    '【风格与世界观原则（趣味为壳，学术评述为骨）】',
+    '- 用户指定的文风、题材、世界观、主角或情节仅用于调节叙事视角、话题切入点与具体案例语境，绝不得破坏正常、清晰、地道的英语表达与严谨的逻辑论证。',
+    '',
+    '【命题与解析要求】',
     '- 设题共 5 道，尽量覆盖：细节理解（detail）、词义猜测（vocab）、推理判断（inference）、观点态度（attitude）、主旨大意（main_idea）。',
     '- 干扰项需具备考研真题质感（偷换概念、过度推断、以偏概全、正反混淆）。',
-    '- 必须提供每段中文参考译文 `translations`（与 `paragraphs` 一一对应），以及每题精确的 `evidenceParagraph`（0 起算段号）、`evidenceSentence`（原文原句摘录）与中文解析 `explanation`。'
+    '- 必须提供每段中文参考译文 `translations`（与 `paragraphs` 一一对应）。',
+    '- 每道题必须提供 `questionTranslation`（题干中文翻译）、`optionTranslations`（4 条与 `options` 一一对应的中文译文，不要带 A./B./C./D. 前缀），以及精确的 `evidenceParagraph`（0 起算段号）、`evidenceSentence`（原文原句摘录）与中文解析 `explanation`。'
   ];
 
   if (cfg.style || cfg.topic || cfg.worldview || cfg.protagonist || cfg.plot) {
@@ -300,8 +307,11 @@ export function buildReadingPartAPrompt(params: BuildReadingPromptParams = {}): 
     if (cleanWords.length > 0) {
       lines.push(
         '',
-        '【必须自然埋入的核心/错词清单（允许合理屈折变化，切忌生硬堆砌）】',
-        cleanWords.join(', ')
+        '【候选错词池（语义优先、择优融入，严禁硬塞）】',
+        '- 请仅从下方候选词中挑选 2–4 个与当前文章题材语义天然契合的词有机编入上下文（允许正常词形屈折变化）。',
+        '- 与当前题材格格不入的词必须直接跳过不埋（例如校园、音乐或人文心理题材遇到 semiconductor 等硬核工科/医学词时必须放弃）；宁可只自然融入 2 个词，也绝不为了凑数写出违和或怪异的句子。',
+        '- 请在 JSON 的 `usedEmbeddedWords`（或 `embeddedWords`）中只填写你实际自然融入文章的那几个词。',
+        `候选词：${cleanWords.join(', ')}`
       );
     }
   }
@@ -323,12 +333,15 @@ export function buildReadingPartAPrompt(params: BuildReadingPromptParams = {}): 
     '  "structure": "论证结构名称",',
     '  "paragraphs": ["Paragraph 1...", "Paragraph 2...", "Paragraph 3...", "Paragraph 4..."],',
     '  "translations": ["第一段中文译文", "第二段中文译文", "第三段中文译文", "第四段中文译文"],',
-    '  "embeddedWords": ["word1", "word2"],',
+    '  "embeddedWords": ["实际自然融入的词1", "实际自然融入的词2"],',
+    '  "usedEmbeddedWords": ["实际自然融入的词1", "实际自然融入的词2"],',
     '  "questions": [',
     '    {',
     '      "type": "detail | vocab | inference | attitude | main_idea",',
     '      "stem": "Question stem in English",',
+    '      "questionTranslation": "题干中文翻译",',
     '      "options": ["Option 1", "Option 2", "Option 3", "Option 4"],',
+    '      "optionTranslations": ["选项A中文译文", "选项B中文译文", "选项C中文译文", "选项D中文译文"],',
     '      "answer": 0,',
     '      "evidenceParagraph": 0,',
     '      "evidenceSentence": "Exact English sentence from that paragraph.",',
@@ -494,12 +507,38 @@ export function parseReadingJson(raw: string, meta: ParseReadingMeta = {}): Read
       ? Math.max(0, Math.min(maxParagraph, Math.floor(paraRaw)))
       : 0;
 
+    const rawQuestionTrans =
+      typeof q.questionTranslation === 'string' && q.questionTranslation.trim()
+        ? q.questionTranslation.trim()
+        : typeof q.stemTranslation === 'string' && q.stemTranslation.trim()
+          ? q.stemTranslation.trim()
+          : typeof q.questionZh === 'string' && q.questionZh.trim()
+            ? q.questionZh.trim()
+            : '';
+
+    const rawOptTrans = Array.isArray(q.optionTranslations)
+      ? q.optionTranslations
+      : Array.isArray(q.optionsTranslation)
+        ? q.optionsTranslation
+        : Array.isArray(q.optionZh)
+          ? q.optionZh
+          : null;
+    let optionTranslations: [string, string, string, string] | undefined;
+    if (rawOptTrans && rawOptTrans.length === 4) {
+      const cleanedOptTrans = rawOptTrans.map((o) => cleanOptionPrefix(String(o ?? '')));
+      if (cleanedOptTrans.every(Boolean)) {
+        optionTranslations = cleanedOptTrans as [string, string, string, string];
+      }
+    }
+
     return {
       id: typeof q.id === 'string' && q.id.trim() ? q.id.trim() : `${id}_q${idx + 1}`,
       index: idx,
       type: normalizeQuestionType(q.type),
       stem,
       options: cleanedOptions as [string, string, string, string],
+      ...(rawQuestionTrans ? { questionTranslation: rawQuestionTrans } : {}),
+      ...(optionTranslations ? { optionTranslations } : {}),
       answer,
       evidenceParagraph,
       evidenceSentence: typeof q.evidenceSentence === 'string' ? q.evidenceSentence.trim() : '',
@@ -517,12 +556,16 @@ export function parseReadingJson(raw: string, meta: ParseReadingMeta = {}): Read
     .split(/\s+/)
     .filter(Boolean).length;
 
+  const modelUsed = Array.isArray(data.usedEmbeddedWords)
+    ? data.usedEmbeddedWords.map((w) => String(w ?? '').trim()).filter(Boolean)
+    : [];
   const modelEmbedded = Array.isArray(data.embeddedWords)
     ? data.embeddedWords.map((w) => String(w ?? '').trim()).filter(Boolean)
     : [];
-  const embeddedWords = Array.from(
-    new Set([...(meta.embeddedWords ?? []).map((w) => w.trim()).filter(Boolean), ...modelEmbedded])
-  );
+  const declaredEmbedded = Array.from(new Set([...modelUsed, ...modelEmbedded]));
+  const embeddedWords = declaredEmbedded.length > 0
+    ? declaredEmbedded
+    : Array.from(new Set((meta.embeddedWords ?? []).map((w) => w.trim()).filter(Boolean)));
 
   return {
     id,

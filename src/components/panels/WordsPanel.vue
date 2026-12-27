@@ -54,7 +54,13 @@
           v-for="entry in entries"
           :key="entry.key"
           class="entry glass-card fade-up"
-          :class="entry.key === 'new' && nextLessonTemp ? `is-temp-${nextLessonTemp.level}` : ''"
+          :class="[
+            `action-${entry.key}`,
+            entry.key === 'new' && nextLessonTemp && nextLessonTemp.level !== 'unlearned'
+              ? ['has-temp', `is-temp-${nextLessonTemp.level}`]
+              : ''
+          ]"
+          :style="entry.key === 'new' && nextLessonTemp ? tempCardStyle(nextLessonTemp) : undefined"
           @click="openEntry(entry.key)"
         >
           <view class="entry-icon" :class="entry.key"><AppIcon :name="entry.icon" :size="26" /></view>
@@ -62,10 +68,11 @@
             <view class="entry-title-row">
               <text class="entry-title">{{ entry.title }}</text>
               <text
-                v-if="entry.key === 'new' && nextLessonTemp && (nextLessonTemp.level === 'burning' || nextLessonTemp.level === 'frozen')"
+                v-if="entry.key === 'new' && nextLessonTemp && nextLessonTemp.level !== 'unlearned'"
                 class="entry-temp-pill"
                 :class="`is-${nextLessonTemp.level}`"
-              >{{ nextLessonTemp.shortText }}</text>
+                :style="tempBadgeStyle(nextLessonTemp)"
+              >{{ nextLessonTemp.icon }} {{ nextLessonTemp.score }}° {{ nextLessonTemp.label }}</text>
             </view>
             <view class="entry-description">{{ entry.description }}</view>
           </view>
@@ -131,23 +138,17 @@
           <text class="entry-arrow exam-entry-arrow">›</text>
         </button>
         <button
-          class="favorites-entry glass-card fade-up"
+          class="favorites-entry is-compact glass-card fade-up"
           :aria-label="`打开收藏夹与 AI 助记本，${favoriteCount} 词收藏，${aiNoteCount} 条助记`"
           @click="openFavorites"
         >
           <view class="favorites-entry-icon" aria-hidden="true">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
               <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
             </svg>
           </view>
-          <view class="favorites-entry-copy">
-            <view class="favorites-entry-head">
-              <text class="favorites-entry-title">收藏夹 &amp; AI 助记</text>
-              <text class="favorites-entry-tag">助记本</text>
-            </view>
-            <view class="favorites-entry-desc">⭐ {{ favoriteCount }} 词收藏 · ✨ {{ aiNoteCount }} 条助记</view>
-          </view>
-          <view v-if="favoriteCount + aiNoteCount > 0" class="favorites-entry-badge">{{ favoriteCount + aiNoteCount }}</view>
+          <text class="favorites-entry-title">收藏夹 &amp; AI 助记</text>
+          <text class="favorites-entry-meta">⭐ {{ favoriteCount }} · ✨ {{ aiNoteCount }}</text>
           <text class="entry-arrow favorites-entry-arrow">›</text>
         </button>
       </view>
@@ -201,8 +202,9 @@
 
         <button
           v-if="continueLessonCard"
-          class="continue-temp-card"
+          class="continue-temp-card has-temp"
           :class="`is-temp-${continueLessonCard.temp.level}`"
+          :style="tempCardStyle(continueLessonCard.temp)"
           :aria-label="`继续学习 ${continueLessonCard.title}，${continueLessonCard.subtitle}`"
           @click="openScope(continueLessonCard.key)"
         >
@@ -212,7 +214,8 @@
               <text
                 class="continue-temp-badge"
                 :class="`is-${continueLessonCard.temp.level}`"
-              >{{ continueLessonCard.badgeText }}</text>
+                :style="tempBadgeStyle(continueLessonCard.temp)"
+              >{{ continueLessonCard.temp.icon }} {{ continueLessonCard.temp.score }}° · {{ continueLessonCard.badgeText }}</text>
             </view>
             <view class="continue-temp-title">{{ continueLessonCard.title }}</view>
             <view class="continue-temp-sub">{{ continueLessonCard.subtitle }}</view>
@@ -240,18 +243,21 @@
               'is-inherited': cell.inherited,
               'is-recommend': cell.recommend,
               'is-active': !cell.done && !cell.inherited && !cell.recommend && cell.left < cell.total,
+              'has-temp': !!cell.temp && cell.temp.level !== 'unlearned',
               'is-temp-burning': cell.temp?.level === 'burning',
               'is-temp-frozen': cell.temp?.level === 'frozen'
             }"
+            :style="cell.temp ? tempCellStyle(cell.temp) : undefined"
             :aria-label="cellAriaLabel(cell)"
             @click="openScope(cell.key)"
           >
             <text
-              v-if="cell.temp?.level === 'burning' || cell.temp?.level === 'frozen'"
+              v-if="cell.temp && cell.temp.level !== 'unlearned'"
               class="temp-badge"
               :class="`is-${cell.temp.level}`"
+              :style="{ color: cell.temp.color }"
               aria-hidden="true"
-            >{{ cell.temp.icon }}</text>
+            >{{ cell.temp.score }}°</text>
             <text class="cell-no">{{ cell.label }}</text>
             <text v-if="cell.best" class="cell-meta">{{ formatBest(cell.best) }}s</text>
             <text v-else-if="cell.temp?.level === 'frozen'" class="cell-meta is-frozen-meta">{{ frozenCellText(cell.temp) }}</text>
@@ -451,14 +457,42 @@ const aiNoteCount = computed(() => store.allAiNoteWordIds.length);
 function frozenCellText(temp: MemoryTempInfo): string {
   return temp.daysSince && temp.daysSince > 0 ? `冰封${temp.daysSince}天` : '待解冻';
 }
+function tempCardStyle(temp: MemoryTempInfo): Record<string, string> | undefined {
+  if (temp.level === 'unlearned') return undefined;
+  return {
+    '--temp-color': temp.color,
+    '--temp-border': temp.borderColor,
+    '--temp-bg': temp.bgColor,
+    borderColor: temp.borderColor,
+    backgroundImage: `linear-gradient(145deg, ${temp.bgColor}, transparent 68%)`
+  };
+}
+function tempCellStyle(temp: MemoryTempInfo): Record<string, string> | undefined {
+  if (temp.level === 'unlearned') return undefined;
+  return {
+    '--temp-color': temp.color,
+    '--temp-border': temp.borderColor,
+    '--temp-bg': temp.bgColor,
+    borderColor: temp.borderColor,
+    backgroundImage: `linear-gradient(160deg, ${temp.bgColor}, transparent 74%)`
+  };
+}
+function tempBadgeStyle(temp: MemoryTempInfo): Record<string, string> | undefined {
+  if (temp.level === 'unlearned') return undefined;
+  return {
+    color: temp.color,
+    backgroundColor: temp.bgColor,
+    borderColor: temp.borderColor
+  };
+}
 function cellAriaLabel(cell: ScopeCell & { temp: MemoryTempInfo | null }): string {
   const base = `${cell.label}`;
   if (cell.temp?.level === 'frozen') {
     const days = cell.temp.daysSince && cell.temp.daysSince > 0 ? `冰封 ${cell.temp.daysSince} 天` : '急需解冻';
-    return `${base}，${days}，点击立即解冻`;
+    return `${base}，记忆温度 ${cell.temp.score} 度，${days}，点击立即解冻`;
   }
-  if (cell.temp?.level === 'burning') {
-    return `${base}，${cell.temp.shortText}`;
+  if (cell.temp && cell.temp.level !== 'unlearned') {
+    return `${base}，记忆温度 ${cell.temp.score} 度，${cell.temp.label}`;
   }
   return base;
 }
@@ -756,14 +790,13 @@ function confirmImport() {
 .entry { width: 100%; min-height: 128rpx; display: flex; align-items: center; padding: 22rpx 26rpx; text-align: left; transition: transform 120ms ease; }
 .entry:active { transform: scale(.98); }
 .entry-icon { width: 76rpx; height: 76rpx; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; border-radius: 22rpx; color: var(--accent-contrast); background: var(--accent-gradient); box-shadow: 6rpx 8rpx 16rpx var(--glow); }
-/* 五个入口图标全部吃主题色：主色 / 第二色 / 第三色两两组合，
-   既跟着主题一起换，又能互相区分。之前这里写死了蓝和粉，
-   换主题后图标不变、只有外发光跟着变，看着像没生效。 */
-.entry-icon.review { background: linear-gradient(145deg, var(--accent-3), var(--accent-2)); }
-.entry-icon.mistakes { background: linear-gradient(145deg, var(--accent-2), var(--accent)); }
+/* 学新词保留主题色图标与连续线性记忆温度；其余 4 张功能卡在非 scoped 样式中采用独立彩色透明玻璃体系 */
 .entry-copy { flex: 1; min-width: 0; margin-left: 22rpx; }
 .entry-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10rpx; }
 .entry-title { font-size: 30rpx; font-weight: 720; }
+.entry.has-temp {
+  border-color: var(--temp-border, var(--line));
+}
 .entry-temp-pill {
   padding: 2rpx 10rpx;
   border-radius: 999rpx;
@@ -771,28 +804,7 @@ function confirmImport() {
   font-size: 18rpx;
   font-weight: 720;
   line-height: 1.3;
-}
-.entry-temp-pill.is-burning {
-  color: #c2410c;
-  background: rgba(249, 115, 22, 0.14);
-  border-color: rgba(249, 115, 22, 0.36);
-}
-.entry-temp-pill.is-frozen {
-  color: #1d4ed8;
-  background: rgba(96, 165, 250, 0.16);
-  border-color: rgba(96, 165, 250, 0.42);
-}
-.entry.is-temp-burning {
-  border-color: rgba(249, 115, 22, 0.40);
-  background:
-    radial-gradient(96% 120% at 0% 0%, rgba(251, 146, 60, 0.16), transparent 58%),
-    linear-gradient(135deg, rgba(244, 63, 94, 0.06), var(--surface) 64%);
-}
-.entry.is-temp-frozen {
-  border-color: rgba(96, 165, 250, 0.44);
-  background:
-    radial-gradient(100% 100% at 50% 0%, rgba(186, 230, 253, 0.28), transparent 60%),
-    linear-gradient(155deg, rgba(96, 165, 250, 0.10), var(--surface) 64%);
+  font-variant-numeric: tabular-nums;
 }
 .entry-description { margin-top: 8rpx; color: var(--text-secondary); font-size: 22rpx; }
 .entry-badge { min-width: 43rpx; height: 43rpx; line-height: 43rpx; padding: 0 10rpx; border-radius: 22rpx; background: var(--surface-strong); color: var(--accent-ink); text-align: center; font-size: 22rpx; font-weight: 750; }
@@ -1016,7 +1028,16 @@ button.temp-summary-pill:active { transform: scale(.96); }
 .cell-no { font-size: 24rpx; font-weight: 700; line-height: 1.15; }
 /* 称号圆点：12rpx 太小看不见、太大抢格子，配一圈浅描边更像"徽章" */
 .rank-dot { position: absolute; top: 9rpx; right: 9rpx; width: 13rpx; height: 13rpx; border-radius: 50%; box-shadow: 0 0 0 2rpx rgba(255, 255, 255, .55), 0 2rpx 6rpx rgba(10, 16, 30, .28); }
-.temp-badge { position: absolute; top: 5rpx; left: 7rpx; font-size: 16rpx; line-height: 1; pointer-events: none; }
+.temp-badge {
+  position: absolute;
+  top: 5rpx;
+  left: 7rpx;
+  font-size: 15rpx;
+  font-weight: 760;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
 .grid-astra .rank-dot { top: 14rpx; right: 16rpx; width: 15rpx; height: 15rpx; }
 .rank-legend { display: flex; align-items: flex-start; gap: 10rpx; margin-top: 16rpx; color: var(--bd-copy); font-size: 18rpx; line-height: 1.5; }
 .rank-legend-dot { flex: 0 0 auto; width: 12rpx; height: 12rpx; margin-top: 5rpx; border-radius: 50%; background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 0 0 2rpx rgba(255, 255, 255, .5); }
@@ -1032,22 +1053,19 @@ button.temp-summary-pill:active { transform: scale(.96); }
 /* 推荐学习：词已学过、但这块还没按整块走过。虚线边框和「完成」的实线绿区分开 */
 .board-cell.is-recommend { border-color: var(--bd-live-border); border-style: dashed; background: var(--bd-live-bg); color: var(--bd-live-fg); }
 .board-cell.is-recommend .cell-meta { opacity: 1; font-weight: 700; }
-/* ── 记忆温度纯静态冰火视觉（零 blur 动效） ── */
+/* ── 连续线性记忆温度视觉（纯静态 CSS 变量，零 blur 动效） ── */
+.board-cell.has-temp {
+  border-color: var(--temp-border, var(--bd-cell-border));
+  box-shadow: inset 0 2rpx 0 var(--temp-border, transparent);
+}
+.board-cell.has-temp .cell-no {
+  color: var(--text);
+}
 .board-cell.is-temp-burning {
-  border-color: rgba(249, 115, 22, 0.62);
-  background:
-    radial-gradient(100% 90% at 15% 0%, rgba(251, 146, 60, 0.28), transparent 62%),
-    linear-gradient(155deg, rgba(249, 115, 22, 0.16), rgba(244, 63, 94, 0.10));
-  box-shadow: inset 0 1rpx 0 rgba(255, 237, 213, 0.72), 0 4rpx 14rpx -6rpx rgba(249, 115, 22, 0.42);
-  color: #c2410c;
+  color: var(--temp-color, #FF6B4A);
 }
 .board-cell.is-temp-frozen {
-  border-color: rgba(56, 189, 248, 0.68);
-  background:
-    radial-gradient(115% 88% at 50% 0%, rgba(186, 230, 253, 0.46), transparent 62%),
-    linear-gradient(165deg, rgba(125, 211, 252, 0.24), rgba(59, 130, 246, 0.12));
-  box-shadow: inset 0 1rpx 0 rgba(240, 249, 255, 0.85), 0 4rpx 14rpx -6rpx rgba(56, 189, 248, 0.40);
-  color: #1d4ed8;
+  color: var(--temp-color, #93C5FD);
 }
 
 /* ── Lesson：默认一档，只铺一层极淡的冷紫，点回来时有落定感 ── */
@@ -1343,13 +1361,37 @@ html.is-tablet.is-landscape .board-copy { display: none; }
     radial-gradient(90% 120% at 100% 100%, rgba(var(--accent-rgb), .12), transparent 62%),
     linear-gradient(135deg, rgba(67, 182, 141, .08), var(--surface) 66%);
 }
-.words-panel .favorites-entry {
+.words-panel .favorites-entry.is-compact {
   --fade-delay: 465ms;
-  border-color: rgba(245, 158, 11, .36);
-  background:
-    radial-gradient(110% 140% at 0% 0%, rgba(245, 158, 11, .18), transparent 58%),
-    radial-gradient(90% 120% at 100% 100%, rgba(168, 85, 247, .12), transparent 62%),
-    linear-gradient(135deg, rgba(251, 191, 36, .08), var(--surface) 66%);
+  min-height: 76rpx;
+  padding: 12rpx 22rpx;
+  gap: 12rpx;
+  border-radius: 20rpx;
+  border-color: rgba(245, 158, 11, .28);
+  background: linear-gradient(135deg, rgba(245, 158, 11, .10), var(--surface) 72%);
+}
+.words-panel .favorites-entry.is-compact .favorites-entry-icon {
+  width: 44rpx;
+  height: 44rpx;
+  border-radius: 13rpx;
+  box-shadow: 0 4rpx 10rpx rgba(245, 158, 11, .22);
+}
+.words-panel .favorites-entry.is-compact .favorites-entry-title {
+  flex: 1;
+  font-size: 24rpx;
+  font-weight: 700;
+}
+.words-panel .favorites-entry-meta {
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+  font-size: 20rpx;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.words-panel .favorites-entry.is-compact .favorites-entry-arrow {
+  margin-left: 4rpx;
+  font-size: 32rpx;
 }
 .words-panel .starmap-entry-icon,
 .words-panel .emergency-entry-icon,
@@ -1556,72 +1598,18 @@ html.has-photo.photo-dark .words-panel .exam-entry-arrow { color: #7EE3BD; }
 html[data-theme="dark"] .words-panel .favorites-entry-arrow,
 html.has-photo.photo-dark .words-panel .favorites-entry-arrow { color: #FCD34D; }
 
-/* ── 深色模式 & 深色壁纸：冰火记忆温度可读性覆盖 ── */
-html[data-theme="dark"] .words-panel .entry-temp-pill.is-burning,
-html.has-photo.photo-dark .words-panel .entry-temp-pill.is-burning,
-html[data-theme="dark"] .words-panel .continue-temp-badge.is-burning,
-html.has-photo.photo-dark .words-panel .continue-temp-badge.is-burning,
+/* ── 深色模式 & 深色壁纸：汇总胶囊可读性覆盖（卡片/格子采用连续内联变量色） ── */
 html[data-theme="dark"] .words-panel .temp-summary-pill.is-burning,
 html.has-photo.photo-dark .words-panel .temp-summary-pill.is-burning {
   color: #FDBA74;
-  background: rgba(249, 115, 22, 0.22);
-  border-color: rgba(251, 146, 60, 0.44);
+  background: rgba(255, 107, 74, 0.22);
+  border-color: rgba(255, 107, 74, 0.44);
 }
-html[data-theme="dark"] .words-panel .entry-temp-pill.is-frozen,
-html.has-photo.photo-dark .words-panel .entry-temp-pill.is-frozen,
-html[data-theme="dark"] .words-panel .continue-temp-badge.is-frozen,
-html.has-photo.photo-dark .words-panel .continue-temp-badge.is-frozen,
 html[data-theme="dark"] .words-panel .temp-summary-pill.is-frozen,
 html.has-photo.photo-dark .words-panel .temp-summary-pill.is-frozen {
   color: #BAE6FD;
-  background: rgba(56, 189, 248, 0.22);
-  border-color: rgba(125, 211, 252, 0.46);
-}
-html[data-theme="dark"] .words-panel .continue-temp-badge.is-warm,
-html.has-photo.photo-dark .words-panel .continue-temp-badge.is-warm {
-  color: #FDE047;
-  background: rgba(234, 179, 8, 0.20);
-  border-color: rgba(250, 204, 21, 0.42);
-}
-html[data-theme="dark"] .words-panel .continue-temp-badge.is-cool,
-html.has-photo.photo-dark .words-panel .continue-temp-badge.is-cool {
-  color: #7DD3FC;
-  background: rgba(56, 189, 248, 0.20);
-  border-color: rgba(56, 189, 248, 0.42);
-}
-html[data-theme="dark"] .words-panel .continue-temp-card.is-temp-burning,
-html.has-photo.photo-dark .words-panel .continue-temp-card.is-temp-burning {
-  border-color: rgba(251, 146, 60, 0.52);
-  background:
-    radial-gradient(96% 120% at 0% 0%, rgba(249, 115, 22, 0.28), transparent 58%),
-    linear-gradient(135deg, rgba(225, 29, 72, 0.16), rgba(30, 18, 16, 0.56) 68%);
-  box-shadow: inset 0 1rpx 0 rgba(254, 215, 170, 0.22), 0 8rpx 22rpx -14rpx rgba(249, 115, 22, 0.58);
-}
-html[data-theme="dark"] .words-panel .continue-temp-card.is-temp-frozen,
-html.has-photo.photo-dark .words-panel .continue-temp-card.is-temp-frozen {
-  border-color: rgba(125, 211, 252, 0.54);
-  background:
-    radial-gradient(110% 110% at 50% 0%, rgba(125, 211, 252, 0.26), transparent 62%),
-    linear-gradient(155deg, rgba(56, 189, 248, 0.20), rgba(15, 28, 52, 0.58));
-  box-shadow: inset 0 1rpx 0 rgba(224, 242, 254, 0.24), 0 8rpx 22rpx -14rpx rgba(56, 189, 248, 0.52);
-}
-html[data-theme="dark"] .words-panel .board-cell.is-temp-burning,
-html.has-photo.photo-dark .words-panel .board-cell.is-temp-burning {
-  border-color: rgba(251, 146, 60, 0.58);
-  background:
-    radial-gradient(100% 90% at 15% 0%, rgba(249, 115, 22, 0.30), transparent 62%),
-    linear-gradient(155deg, rgba(249, 115, 22, 0.18), rgba(225, 29, 72, 0.14));
-  box-shadow: inset 0 1rpx 0 rgba(254, 215, 170, 0.22), 0 4rpx 14rpx -6rpx rgba(249, 115, 22, 0.50);
-  color: #FED7AA;
-}
-html[data-theme="dark"] .words-panel .board-cell.is-temp-frozen,
-html.has-photo.photo-dark .words-panel .board-cell.is-temp-frozen {
-  border-color: rgba(125, 211, 252, 0.62);
-  background:
-    radial-gradient(115% 88% at 50% 0%, rgba(125, 211, 252, 0.32), transparent 62%),
-    linear-gradient(165deg, rgba(56, 189, 248, 0.22), rgba(30, 64, 175, 0.18));
-  box-shadow: inset 0 1rpx 0 rgba(224, 242, 254, 0.26), 0 4rpx 14rpx -6rpx rgba(56, 189, 248, 0.48);
-  color: #E0F2FE;
+  background: rgba(147, 197, 253, 0.22);
+  border-color: rgba(147, 197, 253, 0.46);
 }
 
 /* ── 宽屏/平板网格接入顶部全局搜索条 ── */
@@ -1667,15 +1655,17 @@ html.is-tablet.is-landscape .words-panel .galaxy-hub {
 }
 html.is-tablet.is-landscape .words-panel .starmap-entry,
 html.is-tablet.is-landscape .words-panel .emergency-entry,
-html.is-tablet.is-landscape .words-panel .exam-entry,
-html.is-tablet.is-landscape .words-panel .favorites-entry {
+html.is-tablet.is-landscape .words-panel .exam-entry {
   min-height: 98rpx;
   padding: 15rpx 22rpx;
 }
+html.is-tablet.is-landscape .words-panel .favorites-entry.is-compact {
+  min-height: 70rpx;
+  padding: 10rpx 20rpx;
+}
 html.is-tablet.is-landscape .words-panel .starmap-entry-icon,
 html.is-tablet.is-landscape .words-panel .emergency-entry-icon,
-html.is-tablet.is-landscape .words-panel .exam-entry-icon,
-html.is-tablet.is-landscape .words-panel .favorites-entry-icon {
+html.is-tablet.is-landscape .words-panel .exam-entry-icon {
   width: 64rpx;
   height: 64rpx;
   border-radius: 20rpx;
@@ -1700,5 +1690,286 @@ html.glass-off .words-panel .exam-entry {
 html.glass-off .words-panel .favorites-entry {
   background: var(--surface-strong);
   border-color: rgba(245, 158, 11, .42);
+}
+
+/* ── 首页「今日学习」4 张老功能卡片：彩色透明玻璃体系（学新词保留记忆温度特效）──
+   延续下方新功能卡片的静态 CSS 渐变/发光描边/同色图标规范，零 blur 动效。 */
+
+/* 1. 今日复习：清透天青 / 蔚蓝玻璃 (#0EA5E9 / #38BDF8 / #2563EB) */
+.words-panel .entry.glass-card.action-review {
+  border-color: rgba(14, 165, 233, .38);
+  background:
+    radial-gradient(110% 140% at 0% 0%, rgba(56, 189, 248, .22), transparent 58%),
+    radial-gradient(90% 120% at 100% 100%, rgba(37, 99, 235, .14), transparent 62%),
+    linear-gradient(135deg, rgba(14, 165, 233, .12), var(--surface) 66%);
+  box-shadow:
+    10rpx 14rpx 34rpx var(--shadow-dark),
+    0 8rpx 22rpx -12rpx rgba(14, 165, 233, .30),
+    inset 0 1rpx 0 var(--glass-sheen);
+}
+.words-panel .entry.action-review .entry-icon {
+  color: #FFFFFF;
+  background: linear-gradient(145deg, #38BDF8, #2563EB);
+  box-shadow: 6rpx 8rpx 18rpx rgba(14, 165, 233, .34);
+}
+.words-panel .entry.action-review .entry-badge {
+  border: 1rpx solid rgba(14, 165, 233, .34);
+  background: rgba(14, 165, 233, .15);
+  color: #0369A1;
+}
+.words-panel .entry.action-review .entry-arrow {
+  color: #0284C7;
+}
+
+/* 2. 看单词：柔和冰蓝青 / 薄荷青玻璃 (#06B6D4 / #2DD4BF) */
+.words-panel .entry.glass-card.action-words {
+  border-color: rgba(6, 182, 212, .38);
+  background:
+    radial-gradient(110% 140% at 0% 0%, rgba(45, 212, 191, .20), transparent 58%),
+    radial-gradient(90% 120% at 100% 100%, rgba(6, 182, 212, .14), transparent 62%),
+    linear-gradient(135deg, rgba(6, 182, 212, .11), var(--surface) 66%);
+  box-shadow:
+    10rpx 14rpx 34rpx var(--shadow-dark),
+    0 8rpx 22rpx -12rpx rgba(6, 182, 212, .28),
+    inset 0 1rpx 0 var(--glass-sheen);
+}
+.words-panel .entry.action-words .entry-icon {
+  color: #FFFFFF;
+  background: linear-gradient(145deg, #2DD4BF, #06B6D4);
+  box-shadow: 6rpx 8rpx 18rpx rgba(6, 182, 212, .32);
+}
+.words-panel .entry.action-words .entry-arrow {
+  color: #0891B2;
+}
+
+/* 3. 错题本：炽橙 / 琥珀赤橙玻璃 (#F97316 / #EA580C) */
+.words-panel .entry.glass-card.action-mistakes {
+  border-color: rgba(249, 115, 22, .38);
+  background:
+    radial-gradient(110% 140% at 0% 0%, rgba(249, 115, 22, .20), transparent 58%),
+    radial-gradient(90% 120% at 100% 100%, rgba(234, 88, 12, .14), transparent 62%),
+    linear-gradient(135deg, rgba(249, 115, 22, .11), var(--surface) 66%);
+  box-shadow:
+    10rpx 14rpx 34rpx var(--shadow-dark),
+    0 8rpx 22rpx -12rpx rgba(249, 115, 22, .30),
+    inset 0 1rpx 0 var(--glass-sheen);
+}
+.words-panel .entry.action-mistakes .entry-icon {
+  color: #FFFFFF;
+  background: linear-gradient(145deg, #FB923C, #EA580C);
+  box-shadow: 6rpx 8rpx 18rpx rgba(249, 115, 22, .34);
+}
+.words-panel .entry.action-mistakes .entry-badge {
+  border: 1rpx solid rgba(249, 115, 22, .34);
+  background: rgba(249, 115, 22, .15);
+  color: #C2410C;
+}
+.words-panel .entry.action-mistakes .entry-arrow {
+  color: #EA580C;
+}
+
+/* 4. 快速测验：流金 / 琥珀暖金玻璃 (#F59E0B / #D97706) */
+.words-panel .entry.glass-card.action-quiz {
+  border-color: rgba(245, 158, 11, .38);
+  background:
+    radial-gradient(110% 140% at 0% 0%, rgba(251, 191, 36, .22), transparent 58%),
+    radial-gradient(90% 120% at 100% 100%, rgba(217, 119, 6, .14), transparent 62%),
+    linear-gradient(135deg, rgba(245, 158, 11, .11), var(--surface) 66%);
+  box-shadow:
+    10rpx 14rpx 34rpx var(--shadow-dark),
+    0 8rpx 22rpx -12rpx rgba(245, 158, 11, .28),
+    inset 0 1rpx 0 var(--glass-sheen);
+}
+.words-panel .entry.action-quiz .entry-icon {
+  color: #FFFFFF;
+  background: linear-gradient(145deg, #FBBF24, #D97706);
+  box-shadow: 6rpx 8rpx 18rpx rgba(245, 158, 11, .34);
+}
+.words-panel .entry.action-quiz .entry-arrow {
+  color: #D97706;
+}
+
+/* ── 深色主题 & 深色壁纸适配 ── */
+html[data-theme="dark"] .words-panel .entry.glass-card.action-review,
+html.has-photo.photo-dark .words-panel .entry.glass-card.action-review {
+  border-color: rgba(56, 189, 248, .38);
+  background:
+    radial-gradient(110% 140% at 0% 0%, rgba(56, 189, 248, .24), transparent 58%),
+    radial-gradient(90% 120% at 100% 100%, rgba(37, 99, 235, .18), transparent 62%),
+    linear-gradient(135deg, rgba(12, 42, 74, .46), var(--surface) 66%);
+  box-shadow:
+    10rpx 14rpx 34rpx var(--shadow-dark),
+    0 8rpx 24rpx -12rpx rgba(56, 189, 248, .26),
+    inset 0 1rpx 0 var(--glass-sheen);
+}
+html[data-theme="dark"] .words-panel .entry.glass-card.action-words,
+html.has-photo.photo-dark .words-panel .entry.glass-card.action-words {
+  border-color: rgba(45, 212, 191, .38);
+  background:
+    radial-gradient(110% 140% at 0% 0%, rgba(45, 212, 191, .22), transparent 58%),
+    radial-gradient(90% 120% at 100% 100%, rgba(6, 182, 212, .18), transparent 62%),
+    linear-gradient(135deg, rgba(10, 46, 54, .46), var(--surface) 66%);
+  box-shadow:
+    10rpx 14rpx 34rpx var(--shadow-dark),
+    0 8rpx 24rpx -12rpx rgba(45, 212, 191, .24),
+    inset 0 1rpx 0 var(--glass-sheen);
+}
+html[data-theme="dark"] .words-panel .entry.glass-card.action-mistakes,
+html.has-photo.photo-dark .words-panel .entry.glass-card.action-mistakes {
+  border-color: rgba(251, 146, 60, .38);
+  background:
+    radial-gradient(110% 140% at 0% 0%, rgba(249, 115, 22, .24), transparent 58%),
+    radial-gradient(90% 120% at 100% 100%, rgba(234, 88, 12, .18), transparent 62%),
+    linear-gradient(135deg, rgba(58, 24, 10, .46), var(--surface) 66%);
+  box-shadow:
+    10rpx 14rpx 34rpx var(--shadow-dark),
+    0 8rpx 24rpx -12rpx rgba(251, 146, 60, .26),
+    inset 0 1rpx 0 var(--glass-sheen);
+}
+html[data-theme="dark"] .words-panel .entry.glass-card.action-quiz,
+html.has-photo.photo-dark .words-panel .entry.glass-card.action-quiz {
+  border-color: rgba(251, 191, 36, .38);
+  background:
+    radial-gradient(110% 140% at 0% 0%, rgba(245, 158, 11, .24), transparent 58%),
+    radial-gradient(90% 120% at 100% 100%, rgba(217, 119, 6, .18), transparent 62%),
+    linear-gradient(135deg, rgba(52, 34, 8, .46), var(--surface) 66%);
+  box-shadow:
+    10rpx 14rpx 34rpx var(--shadow-dark),
+    0 8rpx 24rpx -12rpx rgba(251, 191, 36, .24),
+    inset 0 1rpx 0 var(--glass-sheen);
+}
+
+html[data-theme="dark"] .words-panel .entry.action-review .entry-badge,
+html.has-photo.photo-dark .words-panel .entry.action-review .entry-badge {
+  color: #7DD3FC;
+  background: rgba(14, 165, 233, .24);
+  border-color: rgba(56, 189, 248, .44);
+}
+html[data-theme="dark"] .words-panel .entry.action-mistakes .entry-badge,
+html.has-photo.photo-dark .words-panel .entry.action-mistakes .entry-badge {
+  color: #FDBA74;
+  background: rgba(249, 115, 22, .24);
+  border-color: rgba(251, 146, 60, .44);
+}
+html[data-theme="dark"] .words-panel .entry.action-review .entry-arrow,
+html.has-photo.photo-dark .words-panel .entry.action-review .entry-arrow { color: #7DD3FC; }
+html[data-theme="dark"] .words-panel .entry.action-words .entry-arrow,
+html.has-photo.photo-dark .words-panel .entry.action-words .entry-arrow { color: #5EEAD4; }
+html[data-theme="dark"] .words-panel .entry.action-mistakes .entry-arrow,
+html.has-photo.photo-dark .words-panel .entry.action-mistakes .entry-arrow { color: #FDBA74; }
+html[data-theme="dark"] .words-panel .entry.action-quiz .entry-arrow,
+html.has-photo.photo-dark .words-panel .entry.action-quiz .entry-arrow { color: #FCD34D; }
+
+/* ── 液态玻璃适配（保留彩色通透层 + 斜向镜面高光，避免被全局白高光洗淡）── */
+html.glass-liquid .words-panel .entry.glass-card.action-review {
+  border-color: rgba(56, 189, 248, .54);
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .28), rgba(255, 255, 255, .04) 46%, rgba(56, 189, 248, .12)),
+    radial-gradient(110% 140% at 0% 0%, rgba(56, 189, 248, .22), transparent 60%),
+    linear-gradient(135deg, rgba(14, 165, 233, .12), var(--surface) 68%);
+  box-shadow:
+    10rpx 14rpx 34rpx var(--shadow-dark),
+    0 8rpx 24rpx -12rpx rgba(14, 165, 233, .28),
+    inset 0 1rpx 0 var(--glass-sheen),
+    inset 0 -1rpx 0 rgba(56, 189, 248, .24);
+}
+html.glass-liquid .words-panel .entry.glass-card.action-words {
+  border-color: rgba(45, 212, 191, .54);
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .28), rgba(255, 255, 255, .04) 46%, rgba(45, 212, 191, .12)),
+    radial-gradient(110% 140% at 0% 0%, rgba(45, 212, 191, .20), transparent 60%),
+    linear-gradient(135deg, rgba(6, 182, 212, .11), var(--surface) 68%);
+  box-shadow:
+    10rpx 14rpx 34rpx var(--shadow-dark),
+    0 8rpx 24rpx -12rpx rgba(6, 182, 212, .26),
+    inset 0 1rpx 0 var(--glass-sheen),
+    inset 0 -1rpx 0 rgba(45, 212, 191, .24);
+}
+html.glass-liquid .words-panel .entry.glass-card.action-mistakes {
+  border-color: rgba(251, 146, 60, .54);
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .28), rgba(255, 255, 255, .04) 46%, rgba(249, 115, 22, .12)),
+    radial-gradient(110% 140% at 0% 0%, rgba(249, 115, 22, .20), transparent 60%),
+    linear-gradient(135deg, rgba(249, 115, 22, .11), var(--surface) 68%);
+  box-shadow:
+    10rpx 14rpx 34rpx var(--shadow-dark),
+    0 8rpx 24rpx -12rpx rgba(249, 115, 22, .28),
+    inset 0 1rpx 0 var(--glass-sheen),
+    inset 0 -1rpx 0 rgba(251, 146, 60, .24);
+}
+html.glass-liquid .words-panel .entry.glass-card.action-quiz {
+  border-color: rgba(251, 191, 36, .56);
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .28), rgba(255, 255, 255, .04) 46%, rgba(245, 158, 11, .12)),
+    radial-gradient(110% 140% at 0% 0%, rgba(251, 191, 36, .22), transparent 60%),
+    linear-gradient(135deg, rgba(245, 158, 11, .11), var(--surface) 68%);
+  box-shadow:
+    10rpx 14rpx 34rpx var(--shadow-dark),
+    0 8rpx 24rpx -12rpx rgba(245, 158, 11, .28),
+    inset 0 1rpx 0 var(--glass-sheen),
+    inset 0 -1rpx 0 rgba(251, 191, 36, .24);
+}
+
+html.glass-liquid[data-theme="dark"] .words-panel .entry.glass-card.action-review,
+html.glass-liquid.has-photo.photo-dark .words-panel .entry.glass-card.action-review {
+  border-color: rgba(125, 211, 252, .44);
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .02) 46%, rgba(56, 189, 248, .10)),
+    radial-gradient(110% 140% at 0% 0%, rgba(56, 189, 248, .22), transparent 60%),
+    linear-gradient(135deg, rgba(12, 42, 74, .34), var(--surface) 68%);
+}
+html.glass-liquid[data-theme="dark"] .words-panel .entry.glass-card.action-words,
+html.glass-liquid.has-photo.photo-dark .words-panel .entry.glass-card.action-words {
+  border-color: rgba(94, 234, 212, .44);
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .02) 46%, rgba(45, 212, 191, .10)),
+    radial-gradient(110% 140% at 0% 0%, rgba(45, 212, 191, .20), transparent 60%),
+    linear-gradient(135deg, rgba(10, 46, 54, .34), var(--surface) 68%);
+}
+html.glass-liquid[data-theme="dark"] .words-panel .entry.glass-card.action-mistakes,
+html.glass-liquid.has-photo.photo-dark .words-panel .entry.glass-card.action-mistakes {
+  border-color: rgba(253, 186, 116, .44);
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .02) 46%, rgba(249, 115, 22, .10)),
+    radial-gradient(110% 140% at 0% 0%, rgba(249, 115, 22, .22), transparent 60%),
+    linear-gradient(135deg, rgba(58, 24, 10, .34), var(--surface) 68%);
+}
+html.glass-liquid[data-theme="dark"] .words-panel .entry.glass-card.action-quiz,
+html.glass-liquid.has-photo.photo-dark .words-panel .entry.glass-card.action-quiz {
+  border-color: rgba(252, 211, 77, .44);
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .02) 46%, rgba(245, 158, 11, .10)),
+    radial-gradient(110% 140% at 0% 0%, rgba(245, 158, 11, .22), transparent 60%),
+    linear-gradient(135deg, rgba(52, 34, 8, .34), var(--surface) 68%);
+}
+
+/* ── 关闭玻璃实色底适配（全主题保持 100% 不透明高对比 + 同色系描边与微光）── */
+html.glass-off .words-panel .entry.glass-card.action-review,
+html.glass-off[data-theme="dark"] .words-panel .entry.glass-card.action-review,
+html.glass-off.has-photo.photo-dark .words-panel .entry.glass-card.action-review {
+  background-color: var(--surface-strong);
+  background-image: linear-gradient(135deg, rgba(14, 165, 233, .12), transparent 62%);
+  border-color: rgba(14, 165, 233, .44);
+}
+html.glass-off .words-panel .entry.glass-card.action-words,
+html.glass-off[data-theme="dark"] .words-panel .entry.glass-card.action-words,
+html.glass-off.has-photo.photo-dark .words-panel .entry.glass-card.action-words {
+  background-color: var(--surface-strong);
+  background-image: linear-gradient(135deg, rgba(6, 182, 212, .12), transparent 62%);
+  border-color: rgba(6, 182, 212, .44);
+}
+html.glass-off .words-panel .entry.glass-card.action-mistakes,
+html.glass-off[data-theme="dark"] .words-panel .entry.glass-card.action-mistakes,
+html.glass-off.has-photo.photo-dark .words-panel .entry.glass-card.action-mistakes {
+  background-color: var(--surface-strong);
+  background-image: linear-gradient(135deg, rgba(249, 115, 22, .12), transparent 62%);
+  border-color: rgba(249, 115, 22, .44);
+}
+html.glass-off .words-panel .entry.glass-card.action-quiz,
+html.glass-off[data-theme="dark"] .words-panel .entry.glass-card.action-quiz,
+html.glass-off.has-photo.photo-dark .words-panel .entry.glass-card.action-quiz {
+  background-color: var(--surface-strong);
+  background-image: linear-gradient(135deg, rgba(245, 158, 11, .12), transparent 62%);
+  border-color: rgba(245, 158, 11, .44);
 }
 </style>

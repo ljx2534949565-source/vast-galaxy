@@ -8,6 +8,7 @@
 
 import { normalizeModel } from '@/utils/ai';
 import {
+  AI_ALL_TOOL_IDS,
   AI_TOOL_META,
   getActiveAiToolIds,
   type AiFeatureFlags,
@@ -77,6 +78,21 @@ export const AI_TOOL_DEFINITIONS: Readonly<Record<AiToolId, OpenAiToolDefinition
       }
     }
   },
+  web_search: {
+    type: 'function',
+    function: {
+      name: 'web_search',
+      description: '按需联网检索考情政策、词源辨析、现实百科或最新资讯（仅当需要外部或实时事实时调用）。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: '简洁明确的检索关键词' }
+        },
+        required: ['query'],
+        additionalProperties: false
+      }
+    }
+  },
   favorite_word: {
     type: 'function',
     function: {
@@ -142,37 +158,78 @@ export const AI_TOOL_DEFINITIONS: Readonly<Record<AiToolId, OpenAiToolDefinition
   }
 };
 
-export function getActiveAiTools(features: AiFeatureFlags): OpenAiToolDefinition[] {
-  return getActiveAiToolIds(features).map((id) => AI_TOOL_DEFINITIONS[id]);
+export interface ActiveAiToolsOptions {
+  webSearchReady?: boolean;
+}
+
+export interface AgentPromptOptions extends ActiveAiToolsOptions {
+  protocol?: 'openai' | 'text';
+}
+
+function getEffectiveActiveToolIds(
+  features: AiFeatureFlags,
+  options?: ActiveAiToolsOptions
+): AiToolId[] {
+  const ids = getActiveAiToolIds(features);
+  if (options?.webSearchReady === false) {
+    return ids.filter((id) => id !== 'web_search');
+  }
+  return ids;
+}
+
+export function getActiveAiTools(
+  features: AiFeatureFlags,
+  options?: ActiveAiToolsOptions
+): OpenAiToolDefinition[] {
+  return getEffectiveActiveToolIds(features, options).map((id) => AI_TOOL_DEFINITIONS[id]);
 }
 
 /**
  * 构建系统提示词：
- * 当激活工具数为 0 时，绝不注入任何工具调用说明、协议标签或工具名！
+ * 1. 当激活工具数为 0 时，绝不注入任何工具调用说明、协议标签或工具名！
+ * 2. 云端原生 function calling 模式（protocol: 'openai'，默认）绝不混入 ```tool_call``` 文本块模板，
+ *    避免诱使代理/模型在正文中吐出裸 JSON 与控制符号；仅离线本地模型模式（protocol: 'text'）注入轻量文本块协议。
  */
 export function buildAgentSystemPrompt(
   basePrompt: string,
   features: AiFeatureFlags,
-  contextText?: string
+  contextText?: string,
+  options?: AgentPromptOptions
 ): string {
   const sections: string[] = [String(basePrompt ?? '').trim()].filter(Boolean);
   if (contextText && contextText.trim()) {
     sections.push(contextText.trim());
   }
 
-  const activeIds = getActiveAiToolIds(features);
+  const activeIds = getEffectiveActiveToolIds(features, options);
   if (activeIds.length > 0) {
+    const protocol = options?.protocol ?? 'openai';
     const toolLines = activeIds.map((id) => `- ${id}：${AI_TOOL_META[id].description}`);
-    sections.push(
-      [
-        '你可以按需调用以下已启用工具（仅限下列工具）：',
-        ...toolLines,
-        '若接口不支持原生 function calling，可输出代码块：',
-        '```tool_call',
-        '{"name":"<tool_name>","arguments":{}}',
-        '```'
-      ].join('\n')
-    );
+    const baseGuard =
+      '重要原则：普通闲聊、打招呼（如「你好」「在吗」）或可直接回答的问题，严禁调用任何工具，直接用简体中文自然回复；仅当用户明确查询学情、查词定位、收藏/加错题或需要实时联网检索时才按需调用工具。';
+
+    if (protocol === 'text') {
+      sections.push(
+        [
+          baseGuard,
+          '仅在确实需要时调用以下已启用工具（仅限下列工具）：',
+          ...toolLines,
+          '调用工具时请输出独立代码块：',
+          '```tool_call',
+          '{"name":"<tool_name>","arguments":{}}',
+          '```'
+        ].join('\n')
+      );
+    } else {
+      sections.push(
+        [
+          baseGuard,
+          '你可以按需通过标准 function calling 调用以下已启用工具（仅限下列工具）：',
+          ...toolLines,
+          '严禁在回复正文中输出任何 JSON 工具调用代码、tool_call 标记或特殊控制符号。'
+        ].join('\n')
+      );
+    }
   }
 
   return sections.join('\n\n');
@@ -180,7 +237,7 @@ export function buildAgentSystemPrompt(
 
 export interface AgentMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
-  content: string;
+  content: string | null;
   tool_call_id?: string;
   name?: string;
   tool_calls?: unknown[];
@@ -194,21 +251,38 @@ export interface BuildAgentRequestBodyParams {
   contextText?: string;
   stream?: boolean;
   temperature?: number;
+  protocol?: 'openai' | 'text';
+  webSearchReady?: boolean;
 }
 
 /**
  * 构建请求载荷：
- * 当 getActiveAiTools(features).length === 0 时，返回对象中绝不包含 `tools` 或 `tool_choice` 字段。
+ * - 当 getActiveAiTools(features, options).length === 0 时，返回对象中绝不包含 `tools` 或 `tool_choice` 字段。
+ * - 发送历史对话前，用 sanitizeAssistantOutput 清理历史助手气泡，防止脏 JSON 诱导模型模仿。
  */
 export function buildAgentRequestBody(params: BuildAgentRequestBodyParams): Record<string, unknown> {
-  const tools = getActiveAiTools(params.features);
-  const sys = buildAgentSystemPrompt(params.systemPrompt ?? '', params.features, params.contextText);
+  const toolOptions: ActiveAiToolsOptions = {
+    ...(params.webSearchReady !== undefined ? { webSearchReady: params.webSearchReady } : {})
+  };
+  const tools = getActiveAiTools(params.features, toolOptions);
+  const sys = buildAgentSystemPrompt(params.systemPrompt ?? '', params.features, params.contextText, {
+    protocol: params.protocol ?? 'openai',
+    ...toolOptions
+  });
   const messages: AgentMessage[] = [];
   if (sys) {
     messages.push({ role: 'system', content: sys });
   }
   for (const msg of params.messages) {
-    messages.push(msg);
+    if (msg.role === 'assistant' && typeof msg.content === 'string') {
+      const cleaned = sanitizeAssistantOutput(msg.content);
+      messages.push({
+        ...msg,
+        content: cleaned || (msg.tool_calls?.length ? null : '')
+      });
+    } else {
+      messages.push(msg);
+    }
   }
 
   const body: Record<string, unknown> = {
@@ -226,19 +300,63 @@ export function buildAgentRequestBody(params: BuildAgentRequestBodyParams): Reco
   return body;
 }
 
-/* ── 双轨 tool_call 解析 ── */
+/* ── 强力输出清洗与双轨 tool_call 解析 ── */
 
 export interface ParsedToolCall {
   id: string;
   name: string;
   arguments: Record<string, unknown>;
   rawArguments?: string;
-  source: 'openai' | 'fence' | 'tag';
+  source: 'openai' | 'fence' | 'tag' | 'bare';
 }
 
 export interface ParsedAgentResponse {
   content: string;
   toolCalls: ParsedToolCall[];
+}
+
+const KNOWN_TOOL_NAME_SET = new Set<string>(AI_ALL_TOOL_IDS);
+const TOOL_OBJECT_KEYS = new Set<string>([
+  'id',
+  'type',
+  'name',
+  'tool',
+  'function',
+  'arguments',
+  'args',
+  'params',
+  'parameters'
+]);
+const TOOL_NAME_SHAPE_RE = /^[a-z][a-z0-9_]{2,48}$/;
+
+function isLikelySingleToolCallObject(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj);
+  if (keys.length === 0) return false;
+  if (!keys.every((k) => TOOL_OBJECT_KEYS.has(k))) return false;
+
+  const rawName = typeof obj.name === 'string'
+    ? obj.name.trim()
+    : typeof obj.tool === 'string'
+      ? obj.tool.trim()
+      : (obj.function && typeof obj.function === 'object' && typeof (obj.function as Record<string, unknown>).name === 'string')
+        ? String((obj.function as Record<string, unknown>).name).trim()
+        : '';
+  if (!rawName) return false;
+
+  if (KNOWN_TOOL_NAME_SET.has(rawName)) return true;
+
+  const hasArgsField = 'arguments' in obj || 'args' in obj || 'params' in obj || 'parameters' in obj
+    || (obj.function && typeof obj.function === 'object' && 'arguments' in (obj.function as Record<string, unknown>));
+  return Boolean(hasArgsField && TOOL_NAME_SHAPE_RE.test(rawName));
+}
+
+function isLikelyToolCallPayload(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.length > 0 && value.every((item) => isLikelySingleToolCallObject(item));
+  }
+  return isLikelySingleToolCallObject(value);
 }
 
 function safeParseArgs(raw: unknown): Record<string, unknown> {
@@ -258,7 +376,7 @@ function safeParseArgs(raw: unknown): Record<string, unknown> {
 
 function normalizeParsedBlock(
   rawJson: string,
-  source: 'fence' | 'tag',
+  source: 'fence' | 'tag' | 'bare',
   startIndex: number
 ): ParsedToolCall[] {
   let parsed: unknown;
@@ -272,13 +390,18 @@ function normalizeParsedBlock(
   items.forEach((entry, offset) => {
     if (!entry || typeof entry !== 'object') return;
     const obj = entry as Record<string, unknown>;
+    const fnObj = obj.function && typeof obj.function === 'object'
+      ? (obj.function as Record<string, unknown>)
+      : null;
     const name = typeof obj.name === 'string'
       ? obj.name.trim()
       : typeof obj.tool === 'string'
         ? obj.tool.trim()
-        : '';
+        : typeof fnObj?.name === 'string'
+          ? fnObj.name.trim()
+          : '';
     if (!name) return;
-    const argsRaw = obj.arguments ?? obj.args ?? obj.params ?? {};
+    const argsRaw = obj.arguments ?? obj.args ?? obj.params ?? obj.parameters ?? fnObj?.arguments ?? {};
     calls.push({
       id: typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : `${source}_${startIndex + offset}`,
       name,
@@ -288,6 +411,148 @@ function normalizeParsedBlock(
     });
   });
   return calls;
+}
+
+/**
+ * 使用括号配平扫描器定位并提取/剥离正文中裸露的 JSON 工具调用对象（支持嵌套 arguments，
+ * 并一并吞掉紧随其后的 `◇}` / `◇` / `◆}` 等异常控制尾缀）。
+ */
+function stripAndExtractBareToolJson(
+  text: string,
+  startIndex: number
+): { cleaned: string; calls: ParsedToolCall[] } {
+  const calls: ParsedToolCall[] = [];
+  const out: string[] = [];
+  let cursor = 0;
+  let i = 0;
+
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch !== '{') {
+      i += 1;
+      continue;
+    }
+
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let end = -1;
+
+    for (let j = i; j < text.length; j += 1) {
+      const c = text[j];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (c === '\\') {
+          escaped = true;
+        } else if (c === '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (c === '"') {
+        inString = true;
+      } else if (c === '{') {
+        depth += 1;
+      } else if (c === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          end = j;
+          break;
+        }
+      }
+    }
+
+    if (end < 0) {
+      i += 1;
+      continue;
+    }
+
+    const candidate = text.slice(i, end + 1);
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(candidate);
+    } catch {
+      parsed = null;
+    }
+
+    if (parsed && isLikelyToolCallPayload(parsed)) {
+      const extracted = normalizeParsedBlock(candidate, 'bare', startIndex + calls.length);
+      if (extracted.length > 0) {
+        calls.push(...extracted);
+      }
+      out.push(text.slice(cursor, i));
+      let nextPos = end + 1;
+      // 吞掉紧跟在裸 JSON 后的异常控制符号（如 ` ◇}` / ` ◇` / ` ◆}`）
+      const tailMatch = text.slice(nextPos).match(/^(?:\s*[◇◆]+\s*\}?)+/);
+      if (tailMatch) {
+        nextPos += tailMatch[0].length;
+      }
+      cursor = nextPos;
+      i = nextPos;
+      continue;
+    }
+
+    i += 1;
+  }
+
+  out.push(text.slice(cursor));
+  return { cleaned: out.join(''), calls };
+}
+
+const CONTROL_TOKEN_RE = /<\|(?:eot_id|endoftext|im_end|im_start|end|assistant|user|system|tool_call|\/tool_call|tool_calls_section_begin|tool_calls_section_end|tool_call_begin|tool_call_end|tool_call_argument_begin|tool_call_argument_end|call|\/call|plugin|\/plugin)\|>|<\/?tool_call>|<\/s>/gi;
+const STRAY_DIAMOND_RE = /[◇◆]+\s*\}?/g;
+
+/**
+ * 强力清洗助手输出，彻底断绝原始工具调用 JSON、标签与模型控制符泄漏到气泡中：
+ * - ```tool_call ... ``` / ```tool-call ... ``` / ```toolcall ... ```
+ * - 含工具调用对象的 ```json ... ``` 围栏块
+ * - [[TOOL_CALL:...]] / <tool_call>...</tool_call> / <|tool_call|>...<|/tool_call|>
+ * - 裸露的 JSON 工具调用对象（含嵌套参数）及尾随 `◇}` / `◇` / `<|eot_id|>` / `<|endoftext|>` 等控制符
+ */
+export function sanitizeAssistantOutput(raw: string): string {
+  let text = String(raw ?? '');
+  if (!text) return '';
+
+  // 1. 剥离显式 tool_call 代码块
+  text = text.replace(/```(?:tool_call|tool-call|toolcall)\s*[\s\S]*?```/gi, '');
+
+  // 2. 剥离普通 ```json ... ``` 代码块中实际为工具调用对象的块（保留正常示例代码块）
+  text = text.replace(/```(?:json)?\s*([\s\S]*?)\s*```/gi, (full, body: string) => {
+    try {
+      const parsed = JSON.parse(body.trim());
+      if (isLikelyToolCallPayload(parsed)) return '';
+    } catch {
+      // 普通代码块保持原样
+    }
+    return full;
+  });
+
+  // 3. 剥离标签包裹的工具调用
+  text = text.replace(/\[\[TOOL_CALL\s*:\s*[\s\S]*?\]\]/gi, '');
+  text = text.replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '');
+  text = text.replace(/<\|tool_call\|>[\s\S]*?<\|\/tool_call\|>/gi, '');
+  text = text.replace(/<\|tool_calls_section_begin\|>[\s\S]*?<\|tool_calls_section_end\|>/gi, '');
+
+  // 4. 剥离正文中裸露的 JSON 工具调用对象及紧随的 `◇}`
+  text = stripAndExtractBareToolJson(text, 0).cleaned;
+
+  // 5. 剥离残留的模型控制符与孤立 `◇}` / `◇`
+  text = text.replace(CONTROL_TOKEN_RE, '');
+  text = text.replace(STRAY_DIAMOND_RE, '');
+
+  // 6. 收敛多余空行与首尾空白
+  return text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function appendUniqueCalls(target: ParsedToolCall[], incoming: ParsedToolCall[]): void {
+  const seen = new Set(target.map((c) => `${c.name}::${JSON.stringify(c.arguments || {})}`));
+  for (const call of incoming) {
+    const key = `${call.name}::${JSON.stringify(call.arguments || {})}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    target.push(call);
+  }
 }
 
 export function parseToolCallsFromResponse(payloadOrText: unknown): ParsedAgentResponse {
@@ -333,18 +598,46 @@ export function parseToolCallsFromResponse(payloadOrText: unknown): ParsedAgentR
   // 解析 ```tool_call ... ``` 围栏块并从正文剔除
   let cleanedText = text.replace(/```(?:tool_call|tool-call|toolcall)\s*([\s\S]*?)\s*```/gi, (_, jsonBody: string) => {
     const extracted = normalizeParsedBlock(jsonBody, 'fence', toolCalls.length);
-    toolCalls.push(...extracted);
-    return extracted.length > 0 ? '' : _;
+    appendUniqueCalls(toolCalls, extracted);
+    return '';
   });
 
-  // 解析 [[TOOL_CALL:...]] 标签块并从正文剔除
-  cleanedText = cleanedText.replace(/\[\[TOOL_CALL\s*:\s*([\s\S]*?)\]\]/gi, (full, jsonBody: string) => {
+  // 解析 ```json ... ``` 围栏中伪装成普通代码块的合法工具调用
+  cleanedText = cleanedText.replace(/```(?:json)?\s*([\s\S]*?)\s*```/gi, (full, jsonBody: string) => {
+    try {
+      const parsed = JSON.parse(jsonBody.trim());
+      if (isLikelyToolCallPayload(parsed)) {
+        const extracted = normalizeParsedBlock(jsonBody, 'fence', toolCalls.length);
+        appendUniqueCalls(toolCalls, extracted);
+        return '';
+      }
+    } catch {
+      // 普通代码块保留
+    }
+    return full;
+  });
+
+  // 解析 [[TOOL_CALL:...]] / <tool_call>...</tool_call> / <|tool_call|>...<|/tool_call|> 标签块
+  cleanedText = cleanedText.replace(/\[\[TOOL_CALL\s*:\s*([\s\S]*?)\]\]/gi, (_, jsonBody: string) => {
     const extracted = normalizeParsedBlock(jsonBody, 'tag', toolCalls.length);
-    toolCalls.push(...extracted);
-    return extracted.length > 0 ? '' : full;
+    appendUniqueCalls(toolCalls, extracted);
+    return '';
+  });
+  cleanedText = cleanedText.replace(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/gi, (_, jsonBody: string) => {
+    const extracted = normalizeParsedBlock(jsonBody, 'tag', toolCalls.length);
+    appendUniqueCalls(toolCalls, extracted);
+    return '';
+  });
+  cleanedText = cleanedText.replace(/<\|tool_call\|>\s*([\s\S]*?)\s*<\|\/tool_call\|>/gi, (_, jsonBody: string) => {
+    const extracted = normalizeParsedBlock(jsonBody, 'tag', toolCalls.length);
+    appendUniqueCalls(toolCalls, extracted);
+    return '';
   });
 
-  cleanedText = cleanedText.replace(/\n{3,}/g, '\n\n').trim();
+  // 解析正文中裸露的 JSON 工具调用对象（如 `{"name":"get_study_summary","arguments":{}} ◇}`）
+  const bareScan = stripAndExtractBareToolJson(cleanedText, toolCalls.length);
+  appendUniqueCalls(toolCalls, bareScan.calls);
+  cleanedText = sanitizeAssistantOutput(bareScan.cleaned);
 
   return {
     content: cleanedText,
@@ -378,6 +671,7 @@ export interface AiToolRuntime {
   getCurrentContext?: () => unknown | Promise<unknown>;
   lookupWordLocation?: (args: { word: string }) => unknown | Promise<unknown>;
   getExamMistakes?: (args: { limit?: number }) => unknown | Promise<unknown>;
+  webSearch?: (args: { query: string }) => unknown | Promise<unknown>;
   favoriteWord?: (args: { word: string; note?: string }) => ToolWriteCallbackResult | void | Promise<ToolWriteCallbackResult | void>;
   addWordMistake?: (args: { word: string; reason?: string }) => ToolWriteCallbackResult | void | Promise<ToolWriteCallbackResult | void>;
   favoriteQuestion?: (args: { passageId?: string; questionId: string }) => ToolWriteCallbackResult | void | Promise<ToolWriteCallbackResult | void>;
@@ -470,6 +764,63 @@ export async function executeAiToolCall(
       const data = await runtime.getExamMistakes({ limit });
       return { ok: true, toolId: name, group: 'read', summary: '已读取真题错题记录。', data };
     }
+    if (name === 'web_search') {
+      const query = String(args.query ?? args.q ?? args.keyword ?? '').trim();
+      if (!query) throw new Error('缺少 query 参数');
+      if (!runtime.webSearch) throw new Error('未挂载 webSearch 回调');
+      const raw = await runtime.webSearch({ query });
+      if (raw && typeof raw === 'object') {
+        const res = raw as Record<string, unknown>;
+        if (res.ok === false) {
+          const errMsg = typeof res.error === 'string' && res.error.trim()
+            ? res.error.trim()
+            : '联网搜索失败';
+          return {
+            ok: false,
+            toolId: name,
+            group: 'read',
+            summary: `联网检索「${query}」失败：${errMsg}`,
+            error: errMsg
+          };
+        }
+        const rawList = Array.isArray(res.sources)
+          ? res.sources
+          : Array.isArray(res.snippets)
+            ? res.snippets
+            : Array.isArray(res.items)
+              ? res.items
+              : [];
+        const sources = rawList
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+          .map((item) => ({
+            title: String(item.title ?? '').trim(),
+            ...(typeof item.url === 'string' && item.url.trim() ? { url: item.url.trim() } : {}),
+            ...(typeof item.snippet === 'string' && item.snippet.trim() ? { snippet: item.snippet.trim() } : {})
+          }))
+          .filter((item) => item.title || item.snippet || item.url);
+        const searchSummary = typeof res.summary === 'string' ? res.summary.trim() : '';
+        return {
+          ok: true,
+          toolId: name,
+          group: 'read',
+          summary: sources.length > 0
+            ? `已联网检索「${query}」（${sources.length} 条参考来源）。`
+            : `已联网检索「${query}」。`,
+          data: {
+            query,
+            ...(searchSummary ? { summary: searchSummary } : {}),
+            sources
+          }
+        };
+      }
+      return {
+        ok: true,
+        toolId: name,
+        group: 'read',
+        summary: `已联网检索「${query}」。`,
+        data: { query, sources: [], result: raw }
+      };
+    }
 
     const fallbackUndo = defaultUndo(name, args);
     let writeResult: ToolWriteCallbackResult | void;
@@ -519,4 +870,255 @@ export async function executeAiToolCall(
       error: message
     };
   }
+}
+
+/* ── 工具回执展示去重（避免出现「已读取 已读取学情总览。」） ── */
+
+const READ_PREFIX_RE = /^(?:已读取|已查询|已获取|已检索)\s*/;
+const WRITE_PREFIX_RE = /^(?:已执行|已完成)\s*/;
+const ANY_DONE_VERB_RE = /^(?:已读取|已查询|已获取|已检索|已收藏|已加入|已记入|已执行|已完成|已将|已撤销|已撤回)/;
+
+export interface ToolReceiptDisplay {
+  tag: string;
+  text: string;
+  showReadIcon: boolean;
+}
+
+export function formatToolReceiptDisplay(receipt: {
+  group: 'read' | 'write';
+  ok: boolean;
+  summary: string;
+  blocked?: boolean;
+  undone?: boolean;
+}): ToolReceiptDisplay {
+  const rawSummary = String(receipt?.summary ?? '').trim();
+
+  if (receipt.undone) {
+    return {
+      tag: '已撤销',
+      text: rawSummary.replace(/^已撤销\s*/, '') || rawSummary,
+      showReadIcon: false
+    };
+  }
+
+  if (!receipt.ok) {
+    return {
+      tag: receipt.blocked ? '已拦截' : '失败',
+      text: rawSummary,
+      showReadIcon: false
+    };
+  }
+
+  if (receipt.group === 'read') {
+    if (READ_PREFIX_RE.test(rawSummary) || ANY_DONE_VERB_RE.test(rawSummary)) {
+      return {
+        tag: '',
+        text: rawSummary,
+        showReadIcon: true
+      };
+    }
+    return {
+      tag: '学情查询',
+      text: rawSummary,
+      showReadIcon: true
+    };
+  }
+
+  // write && ok
+  const cleanedWrite = rawSummary.replace(WRITE_PREFIX_RE, '').trim();
+  return {
+    tag: '已执行',
+    text: cleanedWrite || rawSummary,
+    showReadIcon: false
+  };
+}
+
+/* ── 工具二轮回传与厂商不兼容自动降级 ── */
+
+export interface ToolFollowUpRequest {
+  apiMessages: AgentMessage[];
+  assistantContent: string;
+  toolCalls: ParsedToolCall[];
+  receipts: ToolExecutionReceipt[];
+  model: string;
+  features: AiFeatureFlags;
+  systemPrompt: string;
+  contextText?: string;
+  maxTokens?: number;
+}
+
+export interface ToolFollowUpOutcome {
+  ok: boolean;
+  content: string;
+  truncated: boolean;
+  usedFallback: boolean;
+  error?: string;
+}
+
+export interface ToolFollowUpDeps {
+  postStandardFollowUp: (body: Record<string, unknown>) => Promise<{ ok: boolean; status?: number; payload?: unknown; error?: string }>;
+  streamFallback: (
+    messages: Array<{ role: 'user' | 'assistant'; content: string }>,
+    systemPrompt: string
+  ) => Promise<{ ok: boolean; text: string; truncated?: boolean; error?: string }>;
+  isCancelled?: () => boolean;
+}
+
+export function buildToolFallbackUserPrompt(receipts: ToolExecutionReceipt[]): string {
+  const payload = receipts.map((r) => ({
+    tool: r.toolId,
+    ok: r.ok,
+    summary: r.summary,
+    ...(r.data !== undefined ? { data: r.data } : {}),
+    ...(r.error ? { error: r.error } : {})
+  }));
+  return [
+    '以下是刚才为你查询/执行工具得到的结构化结果，请直接基于这些真实数据用简体中文给出清晰、有用的分析与建议（不要输出工具调用语法，也不要重复工具回执前缀）：',
+    '```json',
+    JSON.stringify(payload, null, 2),
+    '```'
+  ].join('\n');
+}
+
+function checkTruncatedPayload(payload: unknown): boolean {
+  if (!payload || typeof payload !== 'object') return false;
+  const choices = (payload as Record<string, unknown>).choices;
+  if (!Array.isArray(choices) || !choices.length) return false;
+  const raw = (choices[0] as Record<string, unknown>)?.finish_reason;
+  return typeof raw === 'string' && raw.trim().toLowerCase() === 'length';
+}
+
+/**
+ * 稳健的工具调用二轮汇总：
+ * 1. 先按标准 OpenAI `assistant(tool_calls) + role: 'tool'` 发送不带 tools 的请求，防止无限递归；
+ * 2. 若返回 HTTP 错误、空正文或厂商不兼容 `role: 'tool'`，立刻降级用标准 user 消息携带结构化数据走流式吐字；
+ * 3. 若降级仍失败，回落到第一轮正文或回执摘要，确保永不卡死在空正文/思考中。
+ */
+export async function runToolFollowUp(
+  req: ToolFollowUpRequest,
+  deps: ToolFollowUpDeps
+): Promise<ToolFollowUpOutcome> {
+  const cappedCalls = req.toolCalls.slice(0, 6);
+  const cappedReceipts = req.receipts.slice(0, 6);
+
+  const openaiCalls = cappedCalls.map((c, idx) => ({
+    id: c.id || `call_${idx}`,
+    type: 'function',
+    function: {
+      name: c.name,
+      arguments: typeof c.rawArguments === 'string' && c.rawArguments.trim()
+        ? c.rawArguments
+        : JSON.stringify(c.arguments || {})
+    }
+  }));
+
+  const toolReplyMessages: AgentMessage[] = cappedCalls.map((call, idx) => {
+    const receipt = cappedReceipts[idx];
+    return {
+      role: 'tool',
+      tool_call_id: call.id || `call_${idx}`,
+      name: call.name,
+      content: JSON.stringify({
+        ok: receipt?.ok ?? false,
+        summary: receipt?.summary ?? '',
+        ...(receipt?.data !== undefined ? { data: receipt.data } : {}),
+        ...(receipt?.error ? { error: receipt.error } : {})
+      })
+    };
+  });
+
+  const followUpBody = buildAgentRequestBody({
+    messages: [
+      ...req.apiMessages,
+      {
+        role: 'assistant',
+        content: req.assistantContent || null,
+        tool_calls: openaiCalls
+      },
+      ...toolReplyMessages
+    ],
+    model: req.model,
+    features: req.features,
+    systemPrompt: req.systemPrompt,
+    contextText: req.contextText,
+    stream: false
+  });
+  if (Number.isFinite(req.maxTokens)) {
+    followUpBody.max_tokens = req.maxTokens;
+  }
+  // 禁止递归再调工具，避免死循环与 Gemini 无 tools 时带 tool_choice 报 400
+  delete followUpBody.tools;
+  delete followUpBody.tool_choice;
+
+  const firstAttempt = await deps.postStandardFollowUp(followUpBody);
+  if (deps.isCancelled?.()) {
+    return { ok: false, content: '', truncated: false, usedFallback: false, error: '已停止生成' };
+  }
+
+  if (firstAttempt.ok) {
+    const parsed = parseToolCallsFromResponse(firstAttempt.payload);
+    const cleanFinal = sanitizeAssistantOutput(parsed.content || '');
+    if (cleanFinal) {
+      return {
+        ok: true,
+        content: cleanFinal,
+        truncated: checkTruncatedPayload(firstAttempt.payload),
+        usedFallback: false
+      };
+    }
+  }
+
+  // 双保险降级：不带 tools，把工具返回的结构化数据作为 user 消息喂给流式对话
+  const fallbackSys = buildAgentSystemPrompt(
+    req.systemPrompt,
+    { ...req.features, aiReadToolsEnabled: false, aiWriteToolsEnabled: false },
+    req.contextText
+  );
+  const fallbackMessages: Array<{ role: 'user' | 'assistant'; content: string }> = [
+    ...req.apiMessages
+      .filter((m): m is AgentMessage & { role: 'user' | 'assistant' } => m.role === 'user' || m.role === 'assistant')
+      .map((m) => ({
+        role: m.role,
+        content: m.role === 'assistant' ? sanitizeAssistantOutput(String(m.content ?? '')) : String(m.content ?? '')
+      }))
+      .filter((m) => m.content.trim().length > 0),
+    {
+      role: 'user',
+      content: buildToolFallbackUserPrompt(cappedReceipts)
+    }
+  ];
+
+  const fallbackRes = await deps.streamFallback(fallbackMessages, fallbackSys);
+  if (deps.isCancelled?.()) {
+    return { ok: false, content: '', truncated: false, usedFallback: true, error: '已停止生成' };
+  }
+
+  const fallbackText = sanitizeAssistantOutput(fallbackRes.text || '');
+  if (fallbackRes.ok && fallbackText) {
+    return {
+      ok: true,
+      content: fallbackText,
+      truncated: fallbackRes.truncated === true,
+      usedFallback: true
+    };
+  }
+  if (fallbackText) {
+    return {
+      ok: true,
+      content: fallbackText,
+      truncated: fallbackRes.truncated === true,
+      usedFallback: true,
+      error: fallbackRes.error
+    };
+  }
+
+  const emergency = sanitizeAssistantOutput(req.assistantContent || '')
+    || cappedReceipts.map((r) => r.summary).filter(Boolean).join('\n');
+  return {
+    ok: Boolean(emergency),
+    content: emergency || '工具已执行，但汇总回复暂时不可用，请重试。',
+    truncated: false,
+    usedFallback: true,
+    error: fallbackRes.error || firstAttempt.error
+  };
 }

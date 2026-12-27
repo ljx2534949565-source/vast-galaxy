@@ -14,11 +14,20 @@
         </view>
         <view class="exam-head-actions">
           <button
+            class="exam-head-btn is-lore"
+            aria-label="管理角色设定卡"
+            @click="openLoreManager()"
+          >
+            <AppIcon name="book" :size="15" />
+            <text class="exam-head-btn-text">设定卡</text>
+            <text class="exam-head-badge">{{ exam.loreCards.length }}</text>
+          </button>
+          <button
             class="exam-head-btn is-ghost"
             aria-label="打开 Prompt 与导入 JSON"
             @click="openImportModal"
           >
-            <AppIcon name="upload" :size="16" />
+            <AppIcon name="upload" :size="15" />
             <text class="exam-head-btn-text">导入</text>
           </button>
           <button
@@ -27,7 +36,7 @@
             aria-label="生成新阅读真题"
             @click="onClickGenerateEntry"
           >
-            <AppIcon name="sparkles" :size="16" />
+            <AppIcon name="sparkles" :size="15" />
             <text class="exam-head-btn-text">{{ generating ? '生成中' : '新阅读' }}</text>
           </button>
         </view>
@@ -69,6 +78,29 @@
         >
           <text class="exam-tab-label">{{ tab.label }}</text>
           <text v-if="tab.count > 0" class="exam-tab-count">{{ tab.count }}</text>
+        </button>
+      </view>
+
+      <!-- 联网自动收录设定卡提示条 -->
+      <view
+        v-if="recentWebLoreCards.length > 0"
+        class="exam-lore-toast-banner glass-card"
+        role="status"
+      >
+        <button
+          class="exam-lore-toast-main"
+          @click="openLoreManager(recentWebLoreCards[0].id)"
+        >
+          <text class="exam-lore-toast-text">
+            🌐 已联网收录设定卡「{{ recentWebLoreCards.map((c) => c.keyword).join('、') }}」· 点此查看
+          </text>
+        </button>
+        <button
+          class="exam-lore-toast-close"
+          aria-label="关闭设定卡提示"
+          @click="recentWebLoreCards = []"
+        >
+          <AppIcon name="close" :size="13" />
         </button>
       </view>
 
@@ -415,6 +447,36 @@
                     </text>
                     <text v-else class="exam-explain-user is-miss">未作答</text>
                   </view>
+
+                  <!-- 题干与选项逐项中文译文（兼容旧篇章，缺字段自动隐藏） -->
+                  <view
+                    v-if="q.questionTranslation || (q.optionTranslations && q.optionTranslations.length === 4)"
+                    class="exam-q-trans-block"
+                  >
+                    <view v-if="q.questionTranslation" class="exam-q-trans-stem">
+                      <text class="exam-q-trans-tag">题干译文</text>
+                      <text class="exam-q-trans-stem-text">{{ q.questionTranslation }}</text>
+                    </view>
+                    <view
+                      v-if="q.optionTranslations && q.optionTranslations.length === 4"
+                      class="exam-q-trans-opts"
+                    >
+                      <view
+                        v-for="(optZh, oIdx) in q.optionTranslations"
+                        :key="oIdx"
+                        class="exam-q-trans-opt"
+                        :class="{
+                          'is-ans': oIdx === q.answer,
+                          'is-picked-wrong': currentAnswerOf(q) === oIdx && oIdx !== q.answer
+                        }"
+                      >
+                        <text class="exam-q-trans-letter">{{ LETTERS[oIdx] }}.</text>
+                        <text class="exam-q-trans-opt-text">{{ optZh }}</text>
+                        <text v-if="oIdx === q.answer" class="exam-q-trans-ans-tag">正解</text>
+                      </view>
+                    </view>
+                  </view>
+
                   <text class="exam-explain-text">{{ q.explanation || '暂无中文解析。' }}</text>
                   <view class="exam-explain-actions">
                     <button
@@ -488,6 +550,20 @@
               </text>
             </view>
             <text class="exam-item-stem serif">{{ item.question.stem }}</text>
+            <text v-if="item.question.questionTranslation" class="exam-item-stem-zh">
+              译：{{ item.question.questionTranslation }}
+            </text>
+            <view
+              v-if="item.question.optionTranslations && item.question.optionTranslations.length === 4"
+              class="exam-item-opts-zh"
+            >
+              <text
+                v-for="(optZh, oIdx) in item.question.optionTranslations"
+                :key="oIdx"
+                class="exam-item-opt-zh"
+                :class="{ 'is-ans': oIdx === item.question.answer }"
+              >{{ LETTERS[oIdx] }}. {{ optZh }}</text>
+            </view>
             <view class="exam-item-meta-row">
               <text class="exam-item-ans">
                 原选：{{ item.userAnswer !== null ? LETTERS[item.userAnswer] : '未答' }}
@@ -544,6 +620,20 @@
               </text>
             </view>
             <text class="exam-item-stem serif">{{ item.question.stem }}</text>
+            <text v-if="item.question.questionTranslation" class="exam-item-stem-zh">
+              译：{{ item.question.questionTranslation }}
+            </text>
+            <view
+              v-if="item.question.optionTranslations && item.question.optionTranslations.length === 4"
+              class="exam-item-opts-zh"
+            >
+              <text
+                v-for="(optZh, oIdx) in item.question.optionTranslations"
+                :key="oIdx"
+                class="exam-item-opt-zh"
+                :class="{ 'is-ans': oIdx === item.question.answer }"
+              >{{ LETTERS[oIdx] }}. {{ optZh }}</text>
+            </view>
             <text v-if="item.question.explanation" class="exam-item-preview">
               {{ truncateText(item.question.explanation, 140) }}
             </text>
@@ -666,10 +756,152 @@
       </view>
     </view>
 
+    <!-- 角色设定卡管理抽屉/弹窗 -->
+    <view
+      v-if="loreManagerOpen"
+      class="exam-lore-mask"
+      data-no-bounce
+      @click="closeLoreManager"
+    >
+      <view
+        class="exam-lore-card glass-card"
+        role="dialog"
+        aria-modal="true"
+        aria-label="角色设定卡管理"
+        @click.stop
+      >
+        <view class="exam-lore-glow-bar" aria-hidden="true" />
+        <view class="exam-lore-head">
+          <view class="exam-lore-head-meta">
+            <view class="exam-lore-title-row">
+              <text class="exam-lore-title">角色设定卡</text>
+              <text class="exam-lore-count-pill">{{ exam.loreCards.length }}</text>
+            </view>
+            <text class="exam-lore-sub">管理本地缓存与手动创建的角色/世界观背景，出题时自动注入</text>
+          </view>
+          <view class="exam-lore-head-actions">
+            <button
+              class="exam-mini-btn is-accent"
+              @click="toggleLoreCreateForm"
+            >
+              <AppIcon name="plus" :size="13" />
+              <text>{{ loreFormOpen && !loreEditingId ? '收起' : '新建' }}</text>
+            </button>
+            <button
+              class="exam-lore-close-btn"
+              aria-label="关闭角色设定卡管理"
+              @click="closeLoreManager"
+            >
+              <AppIcon name="close" :size="17" />
+            </button>
+          </view>
+        </view>
+
+        <!-- 关键词筛选 -->
+        <view class="exam-lore-search-row">
+          <input
+            v-model="loreFilterQuery"
+            class="exam-lore-input"
+            maxlength="40"
+            placeholder="按角色名、世界观或背景摘要筛选…"
+            aria-label="筛选角色设定卡"
+          />
+          <button
+            v-if="loreFilterQuery.trim()"
+            class="exam-mini-btn"
+            @click="loreFilterQuery = ''"
+          >清空</button>
+        </view>
+
+        <!-- 新建 / 编辑设定卡表单 -->
+        <view v-if="loreFormOpen" class="exam-lore-editor">
+          <input
+            v-model="loreKeywordDraft"
+            class="exam-lore-input"
+            maxlength="40"
+            placeholder="关键词（如角色名、乐队、作品或机构）"
+            aria-label="设定卡关键词"
+          />
+          <textarea
+            v-model="loreSummaryDraft"
+            class="exam-lore-textarea"
+            maxlength="280"
+            placeholder="简短背景设定（80–200 字为佳，命题时保持事实与气质一致）"
+            aria-label="设定卡背景摘要"
+          />
+          <view class="exam-lore-editor-actions">
+            <button class="exam-mini-btn" @click="closeLoreForm">取消</button>
+            <button
+              class="exam-mini-btn is-primary"
+              :disabled="!loreKeywordDraft.trim() || !loreSummaryDraft.trim()"
+              @click="onSaveLoreCard"
+            >{{ loreEditingId ? '保存修改' : '保存设定卡' }}</button>
+          </view>
+        </view>
+
+        <!-- 设定卡列表 -->
+        <view class="exam-lore-scroll">
+          <view v-if="filteredLoreCards.length === 0" class="exam-lore-empty">
+            <text class="exam-lore-empty-title">
+              {{ exam.loreCards.length === 0 ? '还没有保存的角色设定卡' : '未找到匹配的设定卡' }}
+            </text>
+            <text class="exam-lore-empty-desc">
+              {{ exam.loreCards.length === 0 ? '点右上角「+ 新建」手动录入，或在开启联网查设出题时自动收录。' : '换个关键词试试，或清空筛选查看全部设定卡。' }}
+            </text>
+          </view>
+
+          <view v-else class="exam-lore-list">
+            <view
+              v-for="card in filteredLoreCards"
+              :key="card.id"
+              class="exam-lore-item"
+              :class="{ 'is-highlighted': highlightedLoreId === card.id }"
+            >
+              <view class="exam-lore-item-top">
+                <view class="exam-lore-item-title-wrap">
+                  <text class="exam-lore-item-key">{{ card.keyword }}</text>
+                  <text
+                    class="exam-lore-source-pill"
+                    :class="card.source === 'web' ? 'is-web' : 'is-manual'"
+                  >{{ card.source === 'web' ? '🌐 联网查设' : '✏️ 手动创建' }}</text>
+                </view>
+                <text class="exam-lore-item-time">{{ formatDate(card.updatedAt) }}</text>
+              </view>
+              <text class="exam-lore-item-summary">{{ card.summary }}</text>
+              <view class="exam-lore-item-actions">
+                <button
+                  class="exam-mini-btn is-primary"
+                  :disabled="generating"
+                  @click="onUseLoreCardForExam(card)"
+                >
+                  <AppIcon name="sparkles" :size="12" />
+                  <text>用它出题</text>
+                </button>
+                <button
+                  class="exam-mini-btn"
+                  @click="onEditLoreCard(card)"
+                >
+                  <AppIcon name="pen" :size="12" />
+                  <text>编辑</text>
+                </button>
+                <button
+                  class="exam-mini-btn is-danger-outline"
+                  @click="askDeleteLoreCard(card)"
+                >
+                  <AppIcon name="trash" :size="12" />
+                  <text>删除</text>
+                </button>
+              </view>
+            </view>
+          </view>
+        </view>
+      </view>
+    </view>
+
     <!-- 底部挂载组件 -->
     <ExamCustomizerModal
       :visible="customizerOpen"
-      :initial-config="exam.lastCustomConfig"
+      :initial-config="customizerInitialConfig"
       :generating="generating"
       @close="customizerOpen = false"
       @generate="onGenerateFromModal"
@@ -758,7 +990,7 @@ interface DialogState {
 }
 
 const LETTERS = ['A', 'B', 'C', 'D'] as const;
-const EXAM_SYSTEM_PROMPT = '你是考研英语（二）阅读理解 Part A 命题专家。请严格按照用户要求只输出一个合法 JSON 对象，不要包含 markdown 代码围栏、解释说明或多余寒暄。';
+const EXAM_SYSTEM_PROMPT = '你是考研英语（二）阅读理解 Part A 命题专家。请写出自然、地道、逻辑严密的主流外刊学术评述文章（严禁生造伪学术隐喻或硬塞无关词汇），并严格按照用户要求只输出一个合法 JSON 对象，不要包含 markdown 代码围栏、解释说明或多余寒暄。';
 
 const exam = useExamStore();
 const progress = useProgressStore();
@@ -784,11 +1016,22 @@ const retryDraft = reactive<Record<string, number>>({});
 
 // 弹窗状态
 const customizerOpen = ref(false);
+const customizerInitialConfig = ref<ExamCustomConfig | undefined>(undefined);
 const importModalOpen = ref(false);
 const wordSheetOpen = ref(false);
 const selectedSurfaceWord = ref('');
 const selectedWordItem = ref<WordItem | null>(null);
 const dialog = ref<DialogState | null>(null);
+
+// 角色设定卡管理抽屉 & 联网新收录反馈
+const loreManagerOpen = ref(false);
+const loreFilterQuery = ref('');
+const loreFormOpen = ref(false);
+const loreEditingId = ref('');
+const loreKeywordDraft = ref('');
+const loreSummaryDraft = ref('');
+const highlightedLoreId = ref('');
+const recentWebLoreCards = ref<LoreCard[]>([]);
 
 // 生成管线状态
 const generating = ref(false);
@@ -928,6 +1171,15 @@ const showAnswerMarks = computed(() => Boolean(activePassage.value?.submitted &&
 const filteredArchive = computed<ReadingPassageRecord[]>(() =>
   archiveFilter.value === 'fav' ? exam.favoritePassages : exam.archive
 );
+
+const filteredLoreCards = computed<LoreCard[]>(() => {
+  const q = loreFilterQuery.value.trim().toLowerCase();
+  if (!q) return exam.loreCards;
+  return exam.loreCards.filter((card) =>
+    card.keyword.toLowerCase().includes(q)
+    || card.summary.toLowerCase().includes(q)
+  );
+});
 
 const focusedQuestion = computed<ReadingQuestion | null>(() => {
   const p = activePassage.value;
@@ -1162,6 +1414,100 @@ function onImportedPassage(record: ReadingPassageRecord) {
   resetPassageViewState(record);
 }
 
+/* ── 角色设定卡管理弹窗 ── */
+function resetLoreForm() {
+  loreEditingId.value = '';
+  loreKeywordDraft.value = '';
+  loreSummaryDraft.value = '';
+}
+
+function closeLoreForm() {
+  loreFormOpen.value = false;
+  resetLoreForm();
+}
+
+function openLoreManager(highlightId = '') {
+  if (!exam.loaded) exam.init();
+  highlightedLoreId.value = highlightId;
+  loreFilterQuery.value = '';
+  closeLoreForm();
+  loreManagerOpen.value = true;
+}
+
+function closeLoreManager() {
+  loreManagerOpen.value = false;
+  highlightedLoreId.value = '';
+  closeLoreForm();
+}
+
+function toggleLoreCreateForm() {
+  if (loreFormOpen.value && !loreEditingId.value) {
+    closeLoreForm();
+    return;
+  }
+  resetLoreForm();
+  loreFormOpen.value = true;
+}
+
+function onEditLoreCard(card: LoreCard) {
+  loreEditingId.value = card.id;
+  loreKeywordDraft.value = card.keyword;
+  loreSummaryDraft.value = card.summary;
+  loreFormOpen.value = true;
+}
+
+function onSaveLoreCard() {
+  const keyword = loreKeywordDraft.value.trim();
+  const summary = loreSummaryDraft.value.trim();
+  if (!keyword || !summary) return;
+  const existing = loreEditingId.value
+    ? exam.loreCards.find((c) => c.id === loreEditingId.value)
+    : undefined;
+  const saved = exam.upsertLoreCard({
+    id: loreEditingId.value || `lore_manual_${Date.now()}`,
+    keyword,
+    summary,
+    source: existing?.source ?? 'manual'
+  });
+  const wasEdit = Boolean(loreEditingId.value);
+  closeLoreForm();
+  if (saved) highlightedLoreId.value = saved.id;
+  uni.showToast({ title: wasEdit ? '设定卡已更新' : '设定卡已创建', icon: 'success' });
+}
+
+function askDeleteLoreCard(card: LoreCard) {
+  dialog.value = {
+    title: '删除这张设定卡？',
+    content: `确定删除「${card.keyword}」吗？删除后不会影响已生成的历史阅读，但下次出题不再自动引用。`,
+    confirmText: '确认删除',
+    cancelText: '取消',
+    danger: true,
+    onConfirm: () => {
+      exam.deleteLoreCard(card.id);
+      if (loreEditingId.value === card.id) closeLoreForm();
+      if (highlightedLoreId.value === card.id) highlightedLoreId.value = '';
+      recentWebLoreCards.value = recentWebLoreCards.value.filter((c) => c.id !== card.id);
+      uni.showToast({ title: `已删除「${card.keyword}」`, icon: 'none' });
+    }
+  };
+}
+
+function onUseLoreCardForExam(card: LoreCard) {
+  if (generating.value) return;
+  closeLoreManager();
+  const baseCfg = exam.lastCustomConfig || DEFAULT_EXAM_CUSTOM_CONFIG;
+  const prefilled: ExamCustomConfig = {
+    ...baseCfg,
+    protagonist: card.keyword
+  };
+  if (settings.aiFeatures.examCustomEnabled) {
+    customizerInitialConfig.value = prefilled;
+    customizerOpen.value = true;
+  } else {
+    void runGenerate(prefilled);
+  }
+}
+
 /* ── 生成入口与完整管线 ── */
 function onClickGenerateEntry() {
   if (generating.value) return;
@@ -1170,6 +1516,7 @@ function onClickGenerateEntry() {
   lab.init();
 
   if (settings.aiFeatures.examCustomEnabled) {
+    customizerInitialConfig.value = exam.lastCustomConfig || DEFAULT_EXAM_CUSTOM_CONFIG;
     customizerOpen.value = true;
   } else {
     // 极简/关闭定制时直接跳过弹窗一键极速生成
@@ -1194,8 +1541,11 @@ function cancelGeneration() {
   uni.showToast({ title: '已取消本次生成', icon: 'none' });
 }
 
-async function resolveLoreCardsForConfig(config: ExamCustomConfig): Promise<LoreCard[]> {
+async function resolveLoreCardsForConfig(
+  config: ExamCustomConfig
+): Promise<{ cards: LoreCard[]; fetched: LoreCard[] }> {
   const result: LoreCard[] = [];
+  const fetched: LoreCard[] = [];
   const pushCard = (card: LoreCard | null) => {
     if (!card) return;
     if (!result.some((c) => c.id === card.id)) result.push(card);
@@ -1204,7 +1554,7 @@ async function resolveLoreCardsForConfig(config: ExamCustomConfig): Promise<Lore
   const keywords = [config.protagonist, config.worldview]
     .map((s) => String(s ?? '').trim())
     .filter((s) => s.length >= 2);
-  if (!keywords.length) return result;
+  if (!keywords.length) return { cards: result, fetched };
 
   const wsConfig = buildWebSearchConfig();
   const allowWeb = settings.aiFeatures.webSearchLore === true && canUseWebSearch(wsConfig);
@@ -1225,7 +1575,11 @@ async function resolveLoreCardsForConfig(config: ExamCustomConfig): Promise<Lore
       });
       if (resolved.created && resolved.card) {
         const saved = exam.upsertLoreCard(resolved.card);
-        pushCard(saved ?? resolved.card);
+        const finalCard = saved ?? resolved.card;
+        pushCard(finalCard);
+        if (!fetched.some((c) => c.id === finalCard.id)) {
+          fetched.push(finalCard);
+        }
       } else if (resolved.card) {
         pushCard(resolved.card);
       }
@@ -1233,7 +1587,7 @@ async function resolveLoreCardsForConfig(config: ExamCustomConfig): Promise<Lore
       // 联网查设失败优雅降级，绝不阻断出题
     }
   }
-  return result;
+  return { cards: result, fetched };
 }
 
 async function runGenerate(rawConfig: ExamCustomConfig) {
@@ -1253,8 +1607,17 @@ async function runGenerate(rawConfig: ExamCustomConfig) {
 
   try {
     // 1. 角色/世界观 LoreCard（优先缓存；未命中且开启联网查设时补全并落库）
-    const loreCards = await resolveLoreCardsForConfig(config);
+    const { cards: loreCards, fetched: fetchedLoreCards } = await resolveLoreCardsForConfig(config);
     if (token !== genRunToken) return;
+    if (fetchedLoreCards.length > 0) {
+      recentWebLoreCards.value = fetchedLoreCards;
+      const names = fetchedLoreCards.map((c) => c.keyword).join('、');
+      uni.showToast({
+        title: `🌐 已联网收录设定卡「${names}」`,
+        icon: 'none',
+        duration: 2800
+      });
+    }
 
     // 2. 防重复黑名单与论证结构轮换
     const blacklist = settings.aiFeatures.examAntiRepeat
@@ -1802,8 +2165,9 @@ onBeforeUnmount(() => {
 
 /* 顶栏 */
 .exam-topbar {
-  gap: 14rpx;
+  gap: 12rpx;
   margin-bottom: 18rpx;
+  flex-wrap: wrap;
 }
 
 .exam-back-btn {
@@ -1812,7 +2176,7 @@ onBeforeUnmount(() => {
 
 .exam-heading {
   flex: 1;
-  min-width: 0;
+  min-width: 180rpx;
 }
 
 .exam-title-line {
@@ -1832,7 +2196,7 @@ onBeforeUnmount(() => {
 .exam-head-actions {
   display: flex;
   align-items: center;
-  gap: 10rpx;
+  gap: 8rpx;
   flex: 0 0 auto;
 }
 
@@ -1840,13 +2204,13 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6rpx;
-  height: 66rpx;
+  gap: 5rpx;
+  height: 64rpx;
   margin: 0;
-  padding: 0 18rpx;
+  padding: 0 15rpx;
   border-radius: 20rpx;
   border: 1rpx solid var(--line);
-  font-size: 23rpx;
+  font-size: 22rpx;
   font-weight: 700;
   line-height: 1;
   transition: transform 120ms ease, opacity 120ms ease;
@@ -1858,6 +2222,22 @@ onBeforeUnmount(() => {
   background: var(--surface);
   color: var(--text);
 }
+.exam-head-btn.is-lore {
+  background: rgba(var(--accent-rgb), 0.12);
+  border-color: rgba(var(--accent-rgb), 0.34);
+  color: var(--accent-ink);
+}
+.exam-head-badge {
+  min-width: 28rpx;
+  padding: 2rpx 8rpx;
+  border-radius: 999rpx;
+  background: rgba(var(--accent-rgb), 0.20);
+  color: var(--accent-ink);
+  font-size: 18rpx;
+  font-weight: 780;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
 .exam-head-btn.is-primary {
   background: var(--accent-gradient);
   border-color: transparent;
@@ -1867,6 +2247,49 @@ onBeforeUnmount(() => {
 .exam-head-btn-text {
   white-space: nowrap;
 }
+
+/* 联网新收录设定卡提示条 */
+.exam-lore-toast-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10rpx;
+  padding: 12rpx 16rpx;
+  margin-bottom: 14rpx;
+  border-color: rgba(var(--accent-rgb), 0.38);
+  background: rgba(var(--accent-rgb), 0.10);
+}
+.exam-lore-toast-main {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.exam-lore-toast-main::after { border: 0; }
+.exam-lore-toast-text {
+  font-size: 22rpx;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--accent-ink);
+}
+.exam-lore-toast-close {
+  flex: 0 0 auto;
+  width: 44rpx;
+  height: 44rpx;
+  margin: 0;
+  padding: 0;
+  border-radius: 12rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.exam-lore-toast-close::after { border: 0; }
 
 /* 题型频道条 */
 .exam-channel-scroll {
@@ -2684,6 +3107,94 @@ onBeforeUnmount(() => {
 .exam-explain-user.is-miss {
   color: var(--warning);
 }
+
+/* 题干与选项逐项中文译文 */
+.exam-q-trans-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+  padding: 12rpx 14rpx;
+  border-radius: 14rpx;
+  background: var(--surface);
+  border: 1rpx solid var(--line);
+}
+.exam-q-trans-stem {
+  display: flex;
+  align-items: flex-start;
+  gap: 8rpx;
+}
+.exam-q-trans-tag {
+  flex: 0 0 auto;
+  padding: 2rpx 9rpx;
+  border-radius: 8rpx;
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-ink);
+  font-size: 18rpx;
+  font-weight: 740;
+  margin-top: 2rpx;
+}
+.exam-q-trans-stem-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 22rpx;
+  font-weight: 660;
+  line-height: 1.5;
+  color: var(--text);
+  word-break: break-word;
+}
+.exam-q-trans-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 5rpx;
+  padding-top: 6rpx;
+  border-top: 1rpx dashed var(--line);
+}
+.exam-q-trans-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 6rpx;
+  padding: 4rpx 8rpx;
+  border-radius: 9rpx;
+  font-size: 21rpx;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+.exam-q-trans-opt.is-ans {
+  background: rgba(22, 136, 95, 0.10);
+  color: var(--text);
+  font-weight: 660;
+}
+.exam-q-trans-opt.is-picked-wrong {
+  background: rgba(215, 76, 100, 0.08);
+  color: var(--danger);
+}
+.exam-q-trans-letter {
+  flex: 0 0 auto;
+  font-weight: 760;
+  color: var(--text);
+}
+.exam-q-trans-opt.is-ans .exam-q-trans-letter {
+  color: var(--success);
+}
+.exam-q-trans-opt.is-picked-wrong .exam-q-trans-letter {
+  color: var(--danger);
+}
+.exam-q-trans-opt-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+.exam-q-trans-ans-tag {
+  flex: 0 0 auto;
+  padding: 1rpx 8rpx;
+  border-radius: 999rpx;
+  background: rgba(22, 136, 95, 0.18);
+  color: var(--success);
+  font-size: 17rpx;
+  font-weight: 760;
+  margin-top: 2rpx;
+}
+
 .exam-explain-text {
   font-size: 23rpx;
   line-height: 1.65;
@@ -2826,6 +3337,30 @@ onBeforeUnmount(() => {
   line-height: 1.5;
   color: var(--text);
 }
+.exam-item-stem-zh {
+  font-size: 21rpx;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+.exam-item-opts-zh {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+  padding: 8rpx 12rpx;
+  border-radius: 12rpx;
+  background: var(--surface-soft);
+  border: 1rpx solid var(--line);
+}
+.exam-item-opt-zh {
+  font-size: 20rpx;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+.exam-item-opt-zh.is-ans {
+  color: var(--success);
+  font-weight: 700;
+}
 .exam-item-meta-row {
   display: flex;
   align-items: center;
@@ -2889,6 +3424,273 @@ onBeforeUnmount(() => {
   margin-top: 2rpx;
 }
 
+/* 角色设定卡管理抽屉/弹窗（z-index: 385，严禁对 backdrop-filter / border-radius / filter 做动画） */
+.exam-lore-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 385;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(26rpx + max(var(--inset-top, 0px), env(safe-area-inset-top, 0px)))
+    22rpx
+    calc(30rpx + max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+  background: var(--dialog-mask);
+  animation: exam-lore-mask-in 160ms ease both;
+  will-change: opacity;
+}
+@keyframes exam-lore-mask-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.exam-lore-card {
+  position: relative;
+  width: 100%;
+  max-width: 680rpx;
+  max-height: 84vh;
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+  padding: 24rpx 22rpx 22rpx;
+  border-radius: 28rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-strong);
+  overflow: hidden;
+  box-shadow: 0 28rpx 60rpx -26rpx var(--shadow-dark);
+  animation: exam-lore-card-in 210ms cubic-bezier(0.22, 1, 0.32, 1) both;
+  will-change: transform, opacity;
+}
+@keyframes exam-lore-card-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 22rpx, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.exam-lore-glow-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 7rpx;
+  background: var(--accent-track);
+  pointer-events: none;
+}
+
+.exam-lore-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+.exam-lore-head-meta {
+  flex: 1;
+  min-width: 0;
+}
+.exam-lore-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+}
+.exam-lore-title {
+  font-size: 31rpx;
+  font-weight: 780;
+  color: var(--text);
+}
+.exam-lore-count-pill {
+  min-width: 34rpx;
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--accent-ink);
+  font-size: 20rpx;
+  font-weight: 760;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.exam-lore-sub {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 20rpx;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+.exam-lore-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex: 0 0 auto;
+}
+.exam-lore-close-btn {
+  width: 52rpx;
+  height: 52rpx;
+  margin: 0;
+  padding: 0;
+  border-radius: 16rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 120ms ease;
+}
+.exam-lore-close-btn::after { border: 0; }
+.exam-lore-close-btn:active { transform: scale(0.92); }
+
+.exam-lore-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+}
+.exam-lore-input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 66rpx;
+  padding: 0 16rpx;
+  box-sizing: border-box;
+  border-radius: 16rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 23rpx;
+}
+.exam-lore-textarea {
+  width: 100%;
+  min-height: 112rpx;
+  padding: 12rpx 16rpx;
+  box-sizing: border-box;
+  border-radius: 16rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 23rpx;
+  line-height: 1.5;
+}
+
+.exam-lore-editor {
+  padding: 14rpx 16rpx;
+  border-radius: 18rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.30);
+  background: var(--surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+.exam-lore-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8rpx;
+}
+
+.exam-lore-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 4rpx;
+}
+.exam-lore-empty {
+  padding: 40rpx 20rpx;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+.exam-lore-empty-title {
+  font-size: 26rpx;
+  font-weight: 720;
+  color: var(--text);
+}
+.exam-lore-empty-desc {
+  font-size: 21rpx;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.exam-lore-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+.exam-lore-item {
+  padding: 16rpx 18rpx;
+  border-radius: 18rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+  content-visibility: auto;
+  contain-intrinsic-size: 136rpx;
+}
+.exam-lore-item.is-highlighted {
+  border-color: rgba(var(--accent-rgb), 0.56);
+  background: rgba(var(--accent-rgb), 0.10);
+}
+.exam-lore-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10rpx;
+  flex-wrap: wrap;
+}
+.exam-lore-item-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex-wrap: wrap;
+}
+.exam-lore-item-key {
+  font-size: 25rpx;
+  font-weight: 760;
+  color: var(--text);
+}
+.exam-lore-source-pill {
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  font-size: 18rpx;
+  font-weight: 700;
+}
+.exam-lore-source-pill.is-web {
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--accent-ink);
+}
+.exam-lore-source-pill.is-manual {
+  background: var(--surface);
+  border: 1rpx solid var(--line);
+  color: var(--text-secondary);
+}
+.exam-lore-item-time {
+  font-size: 19rpx;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.exam-lore-item-summary {
+  font-size: 22rpx;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+.exam-lore-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex-wrap: wrap;
+  margin-top: 2rpx;
+}
+.exam-mini-btn.is-danger-outline {
+  border-color: rgba(215, 76, 100, 0.34);
+  color: var(--danger);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .exam-gen-dot,
   .exam-head-btn,
@@ -2904,7 +3706,10 @@ onBeforeUnmount(() => {
   .exam-mini-btn,
   .exam-filter-chip,
   .exam-item-card.is-archive-card,
-  .exam-trash-btn {
+  .exam-trash-btn,
+  .exam-lore-mask,
+  .exam-lore-card,
+  .exam-lore-close-btn {
     animation: none;
     transition: none;
   }
@@ -2952,9 +3757,14 @@ html.glass-off .exam-page .exam-passage-head,
 html.glass-off .exam-page .exam-score-bar,
 html.glass-off .exam-page .exam-q-card,
 html.glass-off .exam-page .exam-item-card,
-html.glass-off .exam-page .exam-empty-card {
+html.glass-off .exam-page .exam-empty-card,
+html.glass-off .exam-lore-mask .exam-lore-card {
   background: var(--surface);
   border-color: var(--line);
+}
+
+html.is-wide .exam-lore-mask .exam-lore-card {
+  max-width: 780rpx;
 }
 
 /* 宽屏 / 平板横屏：左右分屏独立滚动 */

@@ -424,4 +424,65 @@ describe('starMap', () => {
       overallPercent: 0
     });
   });
+
+  it('keeps focused domain coordinates inside visible viewport bounds across phone, tablet, and desktop sizes', () => {
+    const map = buildStarMap({ lessonBoard: makeLessonBoard(), allWords: [], now: FIXED_NOW });
+    const viewports = [
+      { w: 360, h: 640 },
+      { w: 390, h: 844 },
+      { w: 768, h: 1024 },
+      { w: 1280, h: 800 }
+    ];
+
+    for (const vp of viewports) {
+      for (const cluster of map.clusters) {
+        const tf = computeFocusTransform(cluster, vp.w, vp.h);
+        expect(Number.isFinite(tf.tx)).toBe(true);
+        expect(Number.isFinite(tf.ty)).toBe(true);
+        expect(tf.scale).toBeGreaterThan(0);
+
+        const screenX = tf.tx + cluster.cx * tf.scale;
+        const screenY = tf.ty + cluster.cy * tf.scale;
+        expect(screenX, `U${cluster.unitId} @ ${vp.w}x${vp.h} X`).toBeGreaterThan(0);
+        expect(screenX, `U${cluster.unitId} @ ${vp.w}x${vp.h} X`).toBeLessThan(vp.w);
+        expect(screenY, `U${cluster.unitId} @ ${vp.w}x${vp.h} Y`).toBeGreaterThan(0);
+        expect(screenY, `U${cluster.unitId} @ ${vp.w}x${vp.h} Y`).toBeLessThan(vp.h);
+      }
+    }
+  });
+
+  it('propagates continuous memory temperature visual fields onto nodes and clusters', () => {
+    const map = buildStarMap({
+      lessonBoard: makeLessonBoard({
+        1: { done: true, left: 0 },
+        2: { done: true, left: 0 }
+      }),
+      allWords: makeWords(),
+      progress: {
+        '1': { wordId: 1, status: 'mastered', interval: 6, repetitions: 2, lastReviewedAt: FIXED_NOW - 2 * 60 * 60 * 1000, dueDate: FIXED_NOW + 6 * DAY_MS },
+        '4': { wordId: 4, status: 'mastered', interval: 6, repetitions: 1, lastReviewedAt: FIXED_NOW - 8 * DAY_MS, dueDate: FIXED_NOW + 2 * DAY_MS }
+      },
+      now: FIXED_NOW
+    });
+
+    const n1 = map.nodes.find((n) => n.lessonId === 1)!;
+    const n2 = map.nodes.find((n) => n.lessonId === 2)!;
+    const n3 = map.nodes.find((n) => n.lessonId === 3)!;
+
+    expect(n1.temp.score).toBeGreaterThan(80);
+    expect(n1.temp.color).toMatch(/^#[0-9A-F]{6}$/);
+    expect(n1.temp.borderColor).toContain('rgba(');
+    expect(n1.temp.glowColor).toContain('rgba(');
+
+    expect(n2.temp.score).toBeGreaterThan(20);
+    expect(n2.temp.score).toBeLessThan(n1.temp.score);
+    expect(n2.temp.color).not.toBe(n1.temp.color);
+
+    expect(n3.temp.score).toBe(0);
+    expect(n3.temp.thermalStage).toBe('unlearned');
+
+    const u1 = map.clusters.find((c) => c.unitId === 1)!;
+    expect(u1.temp.score).toBeGreaterThan(0);
+    expect(u1.temp.color).toMatch(/^#[0-9A-F]{6}$/);
+  });
 });

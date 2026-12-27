@@ -17,6 +17,8 @@
     :class="{
       'is-playing': state.playing,
       'is-touching': touching,
+      'is-pressing': touching && !dragging,
+      'is-tap-confirm': tapConfirming,
       'is-dragging': dragging,
       'is-snapping': snapping,
       'is-edge-left': edge === 'left',
@@ -33,6 +35,7 @@
       <view class="orb-shadow"></view>
       <view class="orb-wave wave-a"></view>
       <view class="orb-wave wave-b"></view>
+      <view v-if="tapPulseKey > 0" :key="tapPulseKey" class="orb-tap-ring" aria-hidden="true"></view>
       <view class="orb-ring orb-ring-outer"></view>
       <view class="orb-ring orb-ring-inner"></view>
       <view class="orb-equator"></view>
@@ -45,12 +48,14 @@
       <view class="orb-orbit orb-orbit-c">
         <view class="orb-satellite sat-c"></view>
       </view>
-      <view class="orb-core">
-        <view class="orb-plasma"></view>
-        <view class="orb-fluid"></view>
-        <view class="orb-nucleus"></view>
-        <view class="orb-sheen"></view>
-        <view class="orb-rim"></view>
+      <view class="orb-core-shell">
+        <view class="orb-core">
+          <view class="orb-plasma"></view>
+          <view class="orb-fluid"></view>
+          <view class="orb-nucleus"></view>
+          <view class="orb-sheen"></view>
+          <view class="orb-rim"></view>
+        </view>
       </view>
     </view>
   </view>
@@ -71,6 +76,7 @@ import {
   type AudioLevelSample,
   type PlayerState
 } from '@/utils/musicPlayer';
+import { playTapFeedback } from '@/utils/feedback';
 import {
   advanceOrb3DPhase,
   advanceOrbPhase,
@@ -120,6 +126,8 @@ const edge = sharedEdge;
 const touching = ref(false);
 const dragging = ref(false);
 const snapping = ref(false);
+const tapConfirming = ref(false);
+const tapPulseKey = ref(0);
 const trail = ref<OrbTrailGhost[]>([]);
 
 const orbStyle = computed<Record<string, string>>(() => {
@@ -143,8 +151,27 @@ let unsubAudio: (() => void) | null = null;
 
 /* ── 单击 / 双击判定 ────────────────────────────────────────────── */
 const DOUBLE_TAP_MS = 260;
+const TAP_CONFIRM_MS = 340;
 let tapTimer: number | null = null;
+let tapConfirmTimer: number | null = null;
 let ignoreTapUntil = 0;
+
+function clearTapConfirm() {
+  if (tapConfirmTimer !== null) window.clearTimeout(tapConfirmTimer);
+  tapConfirmTimer = null;
+  tapConfirming.value = false;
+}
+
+function triggerTapConfirm(withHaptic = true) {
+  clearTapConfirm();
+  tapPulseKey.value += 1;
+  tapConfirming.value = true;
+  tapConfirmTimer = window.setTimeout(() => {
+    tapConfirmTimer = null;
+    tapConfirming.value = false;
+  }, TAP_CONFIRM_MS);
+  if (withHaptic) void playTapFeedback();
+}
 
 function cancelPendingTap() {
   if (tapTimer !== null) window.clearTimeout(tapTimer);
@@ -173,6 +200,7 @@ function onTap() {
 }
 
 async function onSingle() {
+  triggerTapConfirm(true);
   try {
     if (state.playing) Object.assign(state, await pausePlayback());
     else Object.assign(state, await resumePlayback());
@@ -182,6 +210,7 @@ async function onSingle() {
 }
 
 async function onDouble() {
+  triggerTapConfirm(true);
   try {
     Object.assign(state, await nextTrack());
   } catch {
@@ -327,6 +356,7 @@ function moveDrag(clientX: number, clientY: number) {
   if (!dragMoved) {
     dragMoved = true;
     dragging.value = true;
+    clearTapConfirm();
     cancelPendingTap();
   }
   const now = performance.now();
@@ -647,6 +677,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   cancelPendingTap();
+  clearTapConfirm();
   stopPulse();
   unbindTouchLayer();
   unsubState?.();
@@ -709,6 +740,7 @@ onBeforeUnmount(() => {
   --pulse: 0;
   --bass: 0;
   --drag-scale: 1;
+  --press-scale: 1;
   --stage-rx: 0deg;
   --stage-ry: 0deg;
   --core-scale: 1;
@@ -741,9 +773,49 @@ onBeforeUnmount(() => {
   --blob-shift-y: 0px;
 }
 .music-orb.is-touching { z-index: 120; cursor: grabbing; }
-.music-orb.is-dragging { --drag-scale: 0.94; }
+.music-orb.is-pressing { --press-scale: 0.88; }
+.music-orb.is-dragging { --drag-scale: 0.94; --press-scale: 1; }
 .music-orb.is-snapping { --drag-scale: 1.03; }
 .music-orb > view { pointer-events: none; }
+
+.orb-core-shell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform: translate3d(0, 0, 0) scale(var(--press-scale));
+  transition: transform 120ms cubic-bezier(.22, 1.18, .36, 1);
+  will-change: transform;
+}
+.music-orb.is-tap-confirm .orb-core-shell {
+  animation: orb-tap-bounce 340ms cubic-bezier(.22, 1.24, .36, 1) forwards;
+}
+.orb-tap-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 94rpx;
+  height: 94rpx;
+  margin: -47rpx 0 0 -47rpx;
+  border-radius: 50%;
+  border: 3rpx solid rgba(255, 255, 255, .86);
+  box-shadow: 0 0 14rpx rgba(var(--accent-2-rgb), .52);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: orb-tap-ripple 420ms cubic-bezier(.22, .82, .32, 1) forwards;
+}
+@keyframes orb-tap-bounce {
+  0% { transform: translate3d(0, 0, 0) scale(0.88); }
+  45% { transform: translate3d(0, 0, 0) scale(1.11); }
+  75% { transform: translate3d(0, 0, 0) scale(0.97); }
+  100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes orb-tap-ripple {
+  0% { opacity: 0.92; transform: translate3d(0, 0, 0) scale(0.86); }
+  55% { opacity: 0.44; transform: translate3d(0, 0, 0) scale(1.52); }
+  100% { opacity: 0; transform: translate3d(0, 0, 0) scale(1.82); }
+}
 
 .orb-stage {
   position: relative;
@@ -1020,12 +1092,14 @@ onBeforeUnmount(() => {
 @media (prefers-reduced-motion: reduce) {
   .orb-trail-layer,
   .orb-wave,
+  .orb-tap-ring,
   .orb-ring,
   .orb-equator,
   .orb-orbit { display: none; }
   .orb-stage,
   .orb-aura,
   .orb-shadow,
+  .orb-core-shell,
   .orb-core,
   .orb-plasma,
   .orb-fluid,
@@ -1033,6 +1107,7 @@ onBeforeUnmount(() => {
   .orb-sheen {
     transform: none;
     transition: none;
+    animation: none;
   }
 }
 </style>

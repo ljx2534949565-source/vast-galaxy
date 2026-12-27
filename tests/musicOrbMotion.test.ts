@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import {
   advanceOrb3DPhase,
   advanceOrbPhase,
@@ -216,6 +218,35 @@ describe('悬浮球拖尾、3D 倾角与多轨道相位', () => {
       }
       expect(p.precess).toBeGreaterThanOrEqual(0);
       expect(p.precess).toBeLessThan(Math.PI * 2);
+    }
+  });
+});
+
+describe('MusicOrb 点击缩放回弹与轻触觉反馈', () => {
+  it('使用纯 GPU transform/opacity 实现按压、弹性回正与脉冲环，且拖拽绝不触发点击或震动', () => {
+    const orbSource = readFileSync(resolve('src/components/MusicOrb.vue'), 'utf8');
+
+    expect(orbSource).toContain("import { playTapFeedback } from '@/utils/feedback';");
+    expect(orbSource).toContain('--press-scale: 0.88;');
+    expect(orbSource).toContain("'is-pressing': touching && !dragging");
+    expect(orbSource).toContain("'is-tap-confirm': tapConfirming");
+    expect(orbSource).toContain('orb-tap-ring');
+    expect(orbSource).toContain('@keyframes orb-tap-bounce');
+    expect(orbSource).toContain('@keyframes orb-tap-ripple');
+
+    // 单击 / 双击均触发视觉确认 + 轻震动；拖拽分支只清理 pending tap，不触发 registerTap / playTapFeedback
+    expect(orbSource).toMatch(/async function onSingle\(\)\s*\{\s*triggerTapConfirm\(true\);/);
+    expect(orbSource).toMatch(/async function onDouble\(\)\s*\{\s*triggerTapConfirm\(true\);/);
+    expect(orbSource).toContain('if (!wasDrag && !cancelled) registerTap();');
+    expect(orbSource).toMatch(/clearTapConfirm\(\);\s*\n\s*cancelPendingTap\(\);/);
+
+    // 点击动画不得触碰 filter: blur()、border-radius 或 backdrop-filter
+    const tapBounceMatch = orbSource.match(/@keyframes orb-tap-bounce\s*\{[\s\S]*?\}\s*(?=@keyframes|\n)/);
+    const tapRippleMatch = orbSource.match(/@keyframes orb-tap-ripple\s*\{[\s\S]*?\n\}/);
+    expect(tapBounceMatch).toBeTruthy();
+    expect(tapRippleMatch).toBeTruthy();
+    for (const block of [tapBounceMatch![0], tapRippleMatch![0]]) {
+      expect(block).not.toMatch(/backdrop-filter|border-radius|filter\s*:/);
     }
   });
 });

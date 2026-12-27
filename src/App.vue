@@ -386,7 +386,7 @@ html.keyboard-open .nav-layer {
   pointer-events: none;
 }
 .nav-layer {
-  transition: opacity 180ms ease;
+  transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 html.keyboard-open .composer {
   /* 底栏已让位，不再需要那 152rpx 的偏移，直接贴住键盘上沿 */
@@ -486,7 +486,7 @@ html.keyboard-open .ai-panel {
 @keyframes fadeUp { from { opacity: 0; transform: translateY(18rpx); } to { opacity: 1; transform: translateY(0); } }
 /* 页面切换：整页从下方轻轻推入。
    只做 transform，不加 opacity，毛玻璃在移动过程中保持实时采样，不会「先到位、后变玻璃」 */
-uni-page { animation: pageIn 300ms cubic-bezier(.22, .9, .3, 1) backwards; }
+uni-page { animation: pageIn 350ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 @keyframes pageIn {
   from { transform: translate3d(0, 34rpx, 0); }
   to { transform: translate3d(0, 0, 0); }

@@ -270,15 +270,30 @@ export async function requestChat(
     let status = 0;
     let text = '';
     if (native) {
-      const response = await native.post({
-        url: endpoint.url,
-        headers: endpoint.headers,
-        data: JSON.parse(body),
-        connectTimeout: CONNECT_TIMEOUT_MS,
-        readTimeout: READ_TIMEOUT_MS
-      });
-      status = Number(response?.status) || 0;
-      text = typeof response?.data === 'string' ? response.data : JSON.stringify(response?.data ?? '');
+      let nativeTimer: ReturnType<typeof setTimeout> | null = null;
+      try {
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          nativeTimer = setTimeout(() => {
+            const abortErr = new Error('Native HTTP request timed out');
+            abortErr.name = 'AbortError';
+            reject(abortErr);
+          }, TOTAL_TIMEOUT_MS);
+        });
+        const response = await Promise.race([
+          native.post({
+            url: endpoint.url,
+            headers: endpoint.headers,
+            data: JSON.parse(body),
+            connectTimeout: CONNECT_TIMEOUT_MS,
+            readTimeout: READ_TIMEOUT_MS
+          }),
+          timeoutPromise
+        ]);
+        status = Number(response?.status) || 0;
+        text = typeof response?.data === 'string' ? response.data : JSON.stringify(response?.data ?? '');
+      } finally {
+        if (nativeTimer !== null) clearTimeout(nativeTimer);
+      }
     } else {
       const response = await fetch(endpoint.url, {
         method: 'POST',

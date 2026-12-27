@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
 import type { WordItem } from '@/utils/quiz';
 import type { StoryRecord } from '@/utils/storyTheater';
 
@@ -218,5 +219,51 @@ describe('storyHistory 存储清洗与备份往返', () => {
     big.data.storyHistory = Array.from({ length: 26 }, (_, i) => mkRecord(i + 1, i + 1));
     importBackup(JSON.stringify(big));
     expect(getStoryHistory().length).toBe(STORY_HISTORY_LIMIT);
+  });
+});
+
+describe('aiRuntime 小剧场后台续跑与未读清零', () => {
+  beforeEach(() => {
+    bucket.clear();
+    setActivePinia(createPinia());
+  });
+
+  it('最小化或关闭弹窗绝不中断 storyRunning，后台完成亮绿点，查看即清零', async () => {
+    const { useAiRuntimeStore } = await import('@/stores/aiRuntime');
+    const rt = useAiRuntimeStore();
+
+    rt.storyOpen = true;
+    rt.storyRunning = true;
+
+    rt.minimizeStoryToOrb();
+    expect(rt.storyOpen).toBe(false);
+    expect(rt.storyMinimized).toBe(true);
+    expect(rt.orbOpen).toBe(true);
+    expect(rt.orbMode).toBe('story');
+    expect(rt.storyRunning).toBe(true);
+
+    rt.closeOrb();
+    rt.closeStoryModal();
+    expect(rt.storyRunning).toBe(true);
+
+    // 后台完成（弹窗关、抽屉关）→ 未读绿点亮起
+    rt.storyRunning = false;
+    rt.recordStoryUnreadIfHidden();
+    expect(rt.unreadStoryCount).toBe(1);
+    expect(rt.hasUnread).toBe(true);
+    expect(rt.hasBackgroundActivity).toBe(false);
+
+    // 打开悬浮球到 story 模式 → 立即清零
+    rt.openOrb('story');
+    expect(rt.unreadStoryCount).toBe(0);
+    expect(rt.hasUnread).toBe(false);
+
+    // 再次后台完成并从弹窗查看 → 立即清零
+    rt.closeOrb();
+    rt.recordStoryUnreadIfHidden();
+    expect(rt.unreadStoryCount).toBe(1);
+    rt.openStoryModal(sampleWords.slice(0, 5));
+    expect(rt.unreadStoryCount).toBe(0);
+    expect(rt.hasUnread).toBe(false);
   });
 });

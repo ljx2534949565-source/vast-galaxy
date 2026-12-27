@@ -14,8 +14,10 @@ import {
   resolveModelsEndpoint,
   type AiConfig
 } from '@/utils/ai';
-import { buildRequestBody, resolveEndpoint } from '@/utils/chat';
+import { buildRequestBody, parseReply, resolveEndpoint } from '@/utils/chat';
 import type { ChatTurn } from '@/utils/chat';
+
+export const DEFAULT_STREAM_TIMEOUT_MS = 95000;
 
 interface CloudTokenEvent {
   text?: string;
@@ -101,10 +103,13 @@ export interface StreamResult {
 
 export interface StreamChatOptions {
   maxTokens?: number;
+  /** 流式无首字/总超时硬熔断（毫秒），默认 95000 */
+  timeoutMs?: number;
 }
 
 /**
  * 发起云端流式请求，边收边回调 onChunk(piece, fullText)。
+ * 原生与 H5 均加 JS 层硬超时熔断，超时主动 cancelCloudStream() 并明确返回可读错误，防止原生卡死。
  * @returns 全文、截断状态与成功状态；失败时 error 给上层显示。
  */
 export async function streamChat(
@@ -119,31 +124,62 @@ export async function streamChat(
     return { ok: false, text: '', error: '还没配置好：需要打开联网、填好接口地址和 Key。' };
   }
   const body = buildRequestBody(messages, config.model, systemPrompt, true, options?.maxTokens);
+  const timeoutMs = Number.isFinite(Number(options?.timeoutMs)) && Number(options?.timeoutMs) > 0
+    ? Number(options?.timeoutMs)
+    : DEFAULT_STREAM_TIMEOUT_MS;
 
   if (native()) {
     let full = '';
     let eventFinishReason: string | undefined;
     let eventTruncated = false;
     let handle: { remove: () => void } | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let timedOut = false;
+
+    const cleanupTimer = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+
     try {
-      handle = CloudStream.addListener('cloudToken', (event: CloudTokenEvent) => {
-        if (!event) return;
-        if (typeof event.finishReason === 'string' && event.finishReason.trim() && event.finishReason.trim().toLowerCase() !== 'null') {
-          eventFinishReason = event.finishReason.trim();
-        }
-        if (event.truncated === true) {
-          eventTruncated = true;
-        }
-        if (event.text) {
-          full += event.text;
-          onChunk(event.text, full);
-        }
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        const arm = () => {
+          cleanupTimer();
+          timer = setTimeout(() => {
+            timedOut = true;
+            void cancelCloudStream();
+            reject(new Error('流式请求超时，请检查网络后重试。'));
+          }, timeoutMs);
+        };
+        arm();
+        handle = CloudStream.addListener('cloudToken', (event: CloudTokenEvent) => {
+          if (!event || timedOut) return;
+          if (typeof event.finishReason === 'string' && event.finishReason.trim() && event.finishReason.trim().toLowerCase() !== 'null') {
+            eventFinishReason = event.finishReason.trim();
+          }
+          if (event.truncated === true) {
+            eventTruncated = true;
+          }
+          if (event.text) {
+            // 持续吐字时刷新空闲熔断计时，既防无首字/半路断流卡死，又不误杀正常长文
+            arm();
+            full += event.text;
+            onChunk(event.text, full);
+          }
+        });
       });
-      const res = await CloudStream.stream({
-        url: endpoint.url,
-        headers: endpoint.headers,
-        body: body as unknown as Record<string, unknown>
-      });
+
+      const res = await Promise.race([
+        CloudStream.stream({
+          url: endpoint.url,
+          headers: endpoint.headers,
+          body: body as unknown as Record<string, unknown>
+        }),
+        timeoutPromise
+      ]);
+
       const final = typeof res?.text === 'string' && res.text ? res.text : full;
       const finishReason = (typeof res?.finishReason === 'string' && res.finishReason.trim() && res.finishReason.trim().toLowerCase() !== 'null')
         ? res.finishReason.trim()
@@ -156,6 +192,13 @@ export async function streamChat(
         truncated
       };
     } catch (e) {
+      if (timedOut) {
+        return {
+          ok: false,
+          text: full,
+          error: '流式请求超时，已自动中断，请点击重试。'
+        };
+      }
       const message = (e as Error)?.message || '流式请求失败';
       // 接口不支持流时给一个明确的降级提示
       const hint = /stream|sse|400|not support/i.test(message)
@@ -163,35 +206,87 @@ export async function streamChat(
         : message;
       return { ok: false, text: full, error: hint };
     } finally {
+      cleanupTimer();
       if (handle) {
-        try { handle.remove(); } catch { /* 忽略 */ }
+        try { (handle as { remove: () => void }).remove(); } catch { /* 忽略 */ }
       }
     }
   }
 
-  // ── H5 兜底：fetch 读 ReadableStream ──
+  // ── H5 兜底：fetch 读 ReadableStream（同样受 JS 硬超时熔断 + 非 SSE JSON 兼容） ──
   let full = '';
   let finishReason: string | undefined;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const armH5Timer = () => {
+    if (timer !== null) clearTimeout(timer);
+    if (controller) {
+      timer = setTimeout(() => controller.abort(), timeoutMs);
+    }
+  };
+  armH5Timer();
+
   try {
     const response = await fetch(endpoint.url, {
       method: 'POST',
-      headers: { ...endpoint.headers, Accept: 'text/event-stream' },
-      body: JSON.stringify(body)
+      headers: { ...endpoint.headers, Accept: 'text/event-stream, application/json' },
+      body: JSON.stringify(body),
+      signal: controller?.signal
     });
-    if (!response.ok || !response.body) {
+    if (!response.ok) {
       return { ok: false, text: '', error: `请求失败（${response.status}）` };
     }
+
+    const contentType = (response.headers?.get?.('content-type') || '').toLowerCase();
+    if (contentType.includes('application/json') && !contentType.includes('text/event-stream')) {
+      const rawJson = await response.text();
+      try {
+        const parsedObj = JSON.parse(rawJson) as Record<string, unknown>;
+        const choices = Array.isArray(parsedObj?.choices) ? parsedObj.choices : [];
+        const rawFr = (choices[0] as Record<string, unknown> | undefined)?.finish_reason;
+        if (typeof rawFr === 'string' && rawFr.trim() && rawFr.trim().toLowerCase() !== 'null') {
+          finishReason = rawFr.trim();
+        }
+        const text = parseReply(parsedObj);
+        if (text) {
+          full = text;
+          onChunk(text, full);
+        }
+      } catch {
+        // 回落为空
+      }
+      return {
+        ok: Boolean(full),
+        text: full,
+        ...(finishReason ? { finishReason } : {}),
+        truncated: finishReason?.toLowerCase() === 'length',
+        ...(!full ? { error: '接口返回了空内容，请重试。' } : {})
+      };
+    }
+
+    if (!response.body) {
+      return { ok: false, text: '', error: `请求失败（${response.status}）` };
+    }
+
     const reader = response.body.getReader();
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
+    let rawFallback = '';
+    let sawSseData = false;
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      armH5Timer();
+      const decoded = decoder.decode(value, { stream: true });
+      buffer += decoded;
+      if (!sawSseData && rawFallback.length < 512 * 1024) {
+        rawFallback += decoded;
+      }
       const cut = buffer.lastIndexOf('\n');
       if (cut < 0) continue;
       const complete = buffer.slice(0, cut + 1);
       buffer = buffer.slice(cut + 1);
+      if (/^\s*data:/m.test(complete)) sawSseData = true;
       const parsed = parseSseChunk(complete);
       if (parsed.finishReason) finishReason = parsed.finishReason;
       if (parsed.text) {
@@ -202,11 +297,30 @@ export async function streamChat(
     }
     // 处理尾部残留
     if (buffer.trim()) {
+      if (/^\s*data:/m.test(buffer)) sawSseData = true;
       const parsed = parseSseChunk(buffer);
       if (parsed.finishReason) finishReason = parsed.finishReason;
       if (parsed.text) {
         full += parsed.text;
         onChunk(parsed.text, full);
+      }
+    }
+    // 兼容非 SSE 代理响应：无 data: 行但返回整段 JSON
+    if (!sawSseData && !full && rawFallback.trim()) {
+      try {
+        const parsedObj = JSON.parse(rawFallback.trim()) as Record<string, unknown>;
+        const choices = Array.isArray(parsedObj?.choices) ? parsedObj.choices : [];
+        const rawFr = (choices[0] as Record<string, unknown> | undefined)?.finish_reason;
+        if (typeof rawFr === 'string' && rawFr.trim() && rawFr.trim().toLowerCase() !== 'null') {
+          finishReason = rawFr.trim();
+        }
+        const text = parseReply(parsedObj);
+        if (text) {
+          full = text;
+          onChunk(text, full);
+        }
+      } catch {
+        // 忽略非 JSON
       }
     }
     const truncated = finishReason?.toLowerCase() === 'length';
@@ -217,7 +331,11 @@ export async function streamChat(
       truncated
     };
   } catch (e) {
-    const message = (e as Error)?.message || '流式请求失败';
+    const err = e as Error;
+    if (err?.name === 'AbortError') {
+      return { ok: false, text: full, error: '流式请求超时，已自动中断，请点击重试。' };
+    }
+    const message = err?.message || '流式请求失败';
     return {
       ok: false,
       text: full,
@@ -225,6 +343,8 @@ export async function streamChat(
         ? '浏览器调试受跨域限制，装到手机上即可正常流式。'
         : message
     };
+  } finally {
+    if (timer !== null) clearTimeout(timer);
   }
 }
 

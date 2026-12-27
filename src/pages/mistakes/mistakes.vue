@@ -309,13 +309,23 @@
                         :class="seg.same ? 'diff-same' : 'diff-diff'"
                       >{{ seg.text }}</text>
                     </view>
-                    <button
-                      class="pair-sound"
-                      :aria-label="`播放 ${pair.wordA.word} 发音`"
-                      @click.stop="speak(pair.wordA.word).catch(() => undefined)"
-                    >
-                      <AppIcon name="volume" :size="18" />
-                    </button>
+                    <view class="pair-word-acts">
+                      <button
+                        class="pair-ai-btn"
+                        :class="{ 'has-note': !!store.getWordAiNote(pair.wordA.id) }"
+                        :aria-label="`AI 助记 ${pair.wordA.word}`"
+                        @click.stop="openAiHelper(pair.wordA)"
+                      >
+                        <AppIcon name="sparkles" :size="14" />
+                      </button>
+                      <button
+                        class="pair-sound"
+                        :aria-label="`播放 ${pair.wordA.word} 发音`"
+                        @click.stop="speak(pair.wordA.word).catch(() => undefined)"
+                      >
+                        <AppIcon name="volume" :size="18" />
+                      </button>
+                    </view>
                   </view>
                   <view class="pair-meaning">
                     <text v-if="pair.wordA.pos" class="pair-pos">{{ pair.wordA.pos }}</text>
@@ -336,19 +346,40 @@
                         :class="seg.same ? 'diff-same' : 'diff-diff'"
                       >{{ seg.text }}</text>
                     </view>
-                    <button
-                      class="pair-sound"
-                      :aria-label="`播放 ${pair.wordB.word} 发音`"
-                      @click.stop="speak(pair.wordB.word).catch(() => undefined)"
-                    >
-                      <AppIcon name="volume" :size="18" />
-                    </button>
+                    <view class="pair-word-acts">
+                      <button
+                        class="pair-ai-btn"
+                        :class="{ 'has-note': !!store.getWordAiNote(pair.wordB.id) }"
+                        :aria-label="`AI 助记 ${pair.wordB.word}`"
+                        @click.stop="openAiHelper(pair.wordB)"
+                      >
+                        <AppIcon name="sparkles" :size="14" />
+                      </button>
+                      <button
+                        class="pair-sound"
+                        :aria-label="`播放 ${pair.wordB.word} 发音`"
+                        @click.stop="speak(pair.wordB.word).catch(() => undefined)"
+                      >
+                        <AppIcon name="volume" :size="18" />
+                      </button>
+                    </view>
                   </view>
                   <view class="pair-meaning">
                     <text v-if="pair.wordB.pos" class="pair-pos">{{ pair.wordB.pos }}</text>
                     <text>{{ pair.wordB.meaning }}</text>
                   </view>
                 </view>
+              </view>
+
+              <view class="confusable-footer">
+                <button
+                  class="pair-compare-ai-btn"
+                  :aria-label="`AI 辨析助记 ${pair.wordA.word} 与 ${pair.wordB.word}`"
+                  @click.stop="openPairAiCompare([pair.wordA, pair.wordB])"
+                >
+                  <AppIcon name="sparkles" :size="13" />
+                  <text>AI 辨析助记</text>
+                </button>
               </view>
             </view>
           </view>
@@ -421,19 +452,41 @@
                       <text>{{ entry.word.meaning }}</text>
                     </view>
                   </view>
-                  <button
-                    class="pair-sound"
-                    :aria-label="`播放 ${entry.word.word} 发音`"
-                    @click.stop="speak(entry.word.word).catch(() => undefined)"
-                  >
-                    <AppIcon name="volume" :size="18" />
-                  </button>
+                  <view class="pair-word-acts">
+                    <button
+                      class="pair-ai-btn is-labeled"
+                      :class="{ 'has-note': !!store.getWordAiNote(entry.word.id) }"
+                      :aria-label="`AI 助记 ${entry.word.word}`"
+                      @click.stop="openAiHelper(entry.word)"
+                    >
+                      <AppIcon name="sparkles" :size="13" />
+                      <text class="pair-ai-label">{{ store.getWordAiNote(entry.word.id) ? '有助记' : 'AI 助记' }}</text>
+                    </button>
+                    <button
+                      class="pair-sound"
+                      :aria-label="`播放 ${entry.word.word} 发音`"
+                      @click.stop="speak(entry.word.word).catch(() => undefined)"
+                    >
+                      <AppIcon name="volume" :size="18" />
+                    </button>
+                  </view>
                 </view>
               </view>
 
               <view class="curated-tip">
                 <text class="curated-tip-tag">真题辨析</text>
                 <text class="curated-tip-text">{{ group.tip }}</text>
+              </view>
+
+              <view class="confusable-footer">
+                <button
+                  class="pair-compare-ai-btn"
+                  :aria-label="`AI 辨析助记 ${group.label}`"
+                  @click.stop="openPairAiCompare(group.items.map((entry) => entry.word), group.tip)"
+                >
+                  <AppIcon name="sparkles" :size="13" />
+                  <text>AI 辨析助记</text>
+                </button>
               </view>
             </view>
           </view>
@@ -625,6 +678,7 @@ import WordAiHelperModal from '@/components/WordAiHelperModal.vue';
 import { CONFUSABLE_GROUPS } from '@/data/confusableGroups';
 import { getRareMeaning, getRareMeaningWords, type RareMeaningInfo } from '@/data/rareMeanings';
 import { useAiContextStore } from '@/stores/aiContext';
+import { useAiRuntimeStore } from '@/stores/aiRuntime';
 import { useExamStore } from '@/stores/exam';
 import { useProgressStore } from '@/stores/progress';
 import { useTTS } from '@/composables/useTTS';
@@ -696,6 +750,7 @@ const QUESTION_TYPE_LABELS: Record<ReadingQuestionType, string> = {
 const store = useProgressStore();
 const exam = useExamStore();
 const aiContext = useAiContextStore();
+const aiRuntime = useAiRuntimeStore();
 const { speak } = useTTS();
 if (!store.loaded) store.init();
 if (!exam.loaded) exam.init();
@@ -917,6 +972,14 @@ function goExamWrong(passageId: string, questionId: string) {
 function openAiHelper(word: WordItem) {
   aiWord.value = word;
   aiHelperOpen.value = true;
+}
+
+function openPairAiCompare(words: WordItem[], tip?: string) {
+  if (!words.length) return;
+  const wordSummary = words.map((w) => `\`${w.word}\`（${w.meaning}）`).join('、');
+  const tipSuffix = tip ? `\n补充参考提示：${tip}` : '';
+  const prompt = `请用考研英语视角精炼对比辨析 ${wordSummary} 的词根差异、核心释义、真题高频考点与防混淆口诀。${tipSuffix}`;
+  aiRuntime.openOrb('chat', prompt);
 }
 
 function confirmRemove(wordId: number) {
@@ -1533,6 +1596,72 @@ function goBack() { uni.navigateBack({ delta: 1, fail: () => uni.reLaunch({ url:
 }
 .pair-sound::after { border: 0; }
 .pair-sound:active { transform: scale(.93); }
+.pair-word-acts {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+}
+.pair-ai-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4rpx;
+  width: 46rpx;
+  height: 46rpx;
+  margin: 0;
+  padding: 0;
+  border-radius: 14rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), .28);
+  background: rgba(var(--accent-rgb), .10);
+  color: var(--accent-ink);
+  transition: transform 120ms ease;
+}
+.pair-ai-btn.is-labeled {
+  width: auto;
+  height: 48rpx;
+  padding: 0 12rpx;
+  border-radius: 999rpx;
+}
+.pair-ai-btn::after { border: 0; }
+.pair-ai-btn:active { transform: scale(.92); }
+.pair-ai-btn.has-note {
+  border-color: rgba(139, 92, 246, .46);
+  background: rgba(139, 92, 246, .18);
+  color: #6d28d9;
+}
+.pair-ai-label {
+  font-size: 18rpx;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.confusable-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14rpx;
+  padding-top: 12rpx;
+  border-top: 1rpx dashed var(--line);
+}
+.pair-compare-ai-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  height: 50rpx;
+  margin: 0;
+  padding: 0 18rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), .32);
+  background: rgba(var(--accent-rgb), .12);
+  color: var(--accent-ink);
+  font-size: 20rpx;
+  font-weight: 720;
+  line-height: 1;
+  white-space: nowrap;
+  transition: transform 120ms ease;
+}
+.pair-compare-ai-btn::after { border: 0; }
+.pair-compare-ai-btn:active { transform: scale(.95); }
 .pair-meaning {
   color: var(--text-secondary);
   font-size: 21rpx;
@@ -2066,10 +2195,20 @@ html.has-photo.photo-dark .mistakes-page .mistake-ai-btn {
   color: var(--accent-ink);
 }
 html[data-theme="dark"] .mistakes-page .mistake-ai-btn.has-note,
-html.has-photo.photo-dark .mistakes-page .mistake-ai-btn.has-note {
+html.has-photo.photo-dark .mistakes-page .mistake-ai-btn.has-note,
+html[data-theme="dark"] .mistakes-page .pair-ai-btn.has-note,
+html.has-photo.photo-dark .mistakes-page .pair-ai-btn.has-note {
   border-color: rgba(167, 139, 250, .52);
   background: rgba(139, 92, 246, .26);
   color: #ddd6fe;
+}
+html[data-theme="dark"] .mistakes-page .pair-ai-btn,
+html.has-photo.photo-dark .mistakes-page .pair-ai-btn,
+html[data-theme="dark"] .mistakes-page .pair-compare-ai-btn,
+html.has-photo.photo-dark .mistakes-page .pair-compare-ai-btn {
+  border-color: rgba(var(--accent-rgb), .40);
+  background: rgba(var(--accent-rgb), .18);
+  color: var(--accent-ink);
 }
 html[data-theme="dark"] .mistakes-page .fav-hub-btn,
 html.has-photo.photo-dark .mistakes-page .fav-hub-btn {

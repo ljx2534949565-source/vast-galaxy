@@ -1,5 +1,5 @@
 <template>
-  <view v-if="visible" class="exam-customizer-mask" @click="close">
+  <view v-if="visible" class="exam-customizer-mask" data-no-bounce @click="close">
     <view
       class="exam-customizer-card glass-card"
       role="dialog"
@@ -164,24 +164,36 @@
         <!-- 错词埋入开关 -->
         <view class="ecm-switch-row" @click="form.embedMistakes = !form.embedMistakes">
           <view class="ecm-switch-copy">
-            <text class="ecm-switch-title">埋入我的错词 / 宿敌 / 熟词僻义</text>
-            <text class="ecm-switch-sub">自动挑选高频易错词自然融入文章，边读边复现</text>
+            <text class="ecm-switch-title">择优融入我的错词 / 宿敌 / 熟词僻义</text>
+            <text class="ecm-switch-sub">语义优先，仅挑选 2–4 个与题材天然契合的词融入，绝不生硬硬塞</text>
           </view>
           <view class="ecm-toggle" :class="{ on: form.embedMistakes }" role="switch" :aria-checked="form.embedMistakes">
             <view class="ecm-toggle-thumb" />
           </view>
         </view>
 
-        <!-- 角色设定卡区（LoreCard） -->
+        <!-- 角色设定卡区（LoreCard 常驻显眼入口） -->
         <view class="ecm-lore-box">
           <view class="ecm-lore-head">
-            <text class="ecm-label">角色 / 世界观设定卡（LoreCard）</text>
-            <button
-              class="ecm-lore-expand-btn"
-              @click="loreExpanded = !loreExpanded"
-            >
-              <text>{{ loreExpanded ? '收起' : `管理 (${exam.loreCards.length})` }}</text>
-            </button>
+            <view class="ecm-lore-title-group">
+              <text class="ecm-label">角色设定卡</text>
+              <text class="ecm-lore-count-badge">{{ exam.loreCards.length }}</text>
+            </view>
+            <view class="ecm-lore-head-btns">
+              <button
+                class="ecm-lore-expand-btn is-create"
+                @click="onToggleCreateLore"
+              >
+                <AppIcon name="plus" :size="12" />
+                <text>{{ loreFormOpen && !editingLoreId ? '收起新建' : '新建' }}</text>
+              </button>
+              <button
+                class="ecm-lore-expand-btn"
+                @click="loreExpanded = !loreExpanded"
+              >
+                <text>{{ loreExpanded ? '收起列表' : `展开全部 (${exam.loreCards.length})` }}</text>
+              </button>
+            </view>
           </view>
 
           <!-- 命中 / 联网查设状态条 -->
@@ -191,55 +203,68 @@
           </view>
 
           <view v-if="matchedLore" class="ecm-lore-hit">
-            <text class="ecm-lore-hit-key">{{ matchedLore.keyword }}</text>
+            <view class="ecm-lore-hit-head">
+              <text class="ecm-lore-hit-key">已命中：{{ matchedLore.keyword }}</text>
+              <text class="ecm-lore-source" :class="matchedLore.source === 'web' ? 'is-web' : 'is-manual'">
+                {{ matchedLore.source === 'web' ? '🌐 联网查设' : '✏️ 手动创建' }}
+              </text>
+            </view>
             <text class="ecm-lore-hit-sum">{{ matchedLore.summary }}</text>
           </view>
 
-          <!-- 展开管理本地设定卡 -->
-          <view v-if="loreExpanded" class="ecm-lore-manager">
-            <view class="ecm-lore-form">
-              <input
-                v-model="loreKeywordDraft"
-                class="ecm-input"
-                maxlength="40"
-                placeholder="关键词（如角色名或作品设定）"
-                aria-label="设定卡关键词"
-              />
-              <textarea
-                v-model="loreSummaryDraft"
-                class="ecm-textarea ecm-lore-textarea"
-                maxlength="280"
-                placeholder="简短背景设定（供命题时保持事实与气质一致）"
-                aria-label="设定卡摘要"
-              />
-              <view class="ecm-lore-form-btns">
-                <button
-                  v-if="editingLoreId"
-                  class="ecm-lore-mini-btn"
-                  @click="resetLoreDraft"
-                >取消编辑</button>
-                <button
-                  class="ecm-lore-mini-btn is-primary"
-                  :disabled="!loreKeywordDraft.trim() || !loreSummaryDraft.trim()"
-                  @click="saveLoreCard"
-                >{{ editingLoreId ? '更新设定卡' : '新增设定卡' }}</button>
-              </view>
+          <!-- 新建 / 编辑设定卡表单 -->
+          <view v-if="loreFormOpen" class="ecm-lore-form">
+            <input
+              v-model="loreKeywordDraft"
+              class="ecm-input"
+              maxlength="40"
+              placeholder="关键词（如角色名、乐队或世界观名称）"
+              aria-label="设定卡关键词"
+            />
+            <textarea
+              v-model="loreSummaryDraft"
+              class="ecm-textarea ecm-lore-textarea"
+              maxlength="280"
+              placeholder="简短背景设定（供命题时保持事实与气质一致）"
+              aria-label="设定卡摘要"
+            />
+            <view class="ecm-lore-form-btns">
+              <button
+                class="ecm-lore-mini-btn"
+                @click="closeLoreForm"
+              >取消</button>
+              <button
+                class="ecm-lore-mini-btn is-primary"
+                :disabled="!loreKeywordDraft.trim() || !loreSummaryDraft.trim()"
+                @click="saveLoreCard"
+              >{{ editingLoreId ? '保存修改' : '保存设定卡' }}</button>
             </view>
+          </view>
 
+          <!-- 本地设定卡列表（常驻可见，支持一键选用/编辑/删除） -->
+          <view v-if="loreExpanded" class="ecm-lore-manager">
             <view v-if="exam.loreCards.length > 0" class="ecm-lore-list">
               <view
                 v-for="card in exam.loreCards"
                 :key="card.id"
                 class="ecm-lore-item"
+                :class="{ 'is-matched': matchedLore?.id === card.id }"
               >
                 <view class="ecm-lore-item-main">
                   <view class="ecm-lore-item-head">
                     <text class="ecm-lore-item-key">{{ card.keyword }}</text>
-                    <text class="ecm-lore-source">{{ card.source === 'web' ? '联网缓存' : '手动' }}</text>
+                    <text class="ecm-lore-source" :class="card.source === 'web' ? 'is-web' : 'is-manual'">
+                      {{ card.source === 'web' ? '🌐 联网' : '✏️ 手动' }}
+                    </text>
                   </view>
                   <text class="ecm-lore-item-sum">{{ card.summary }}</text>
                 </view>
                 <view class="ecm-lore-item-actions">
+                  <button
+                    class="ecm-lore-use-btn"
+                    :class="{ 'is-active': matchedLore?.id === card.id }"
+                    @click="useLoreCard(card)"
+                  >{{ matchedLore?.id === card.id ? '已选用' : '选用' }}</button>
                   <button
                     class="ecm-lore-icon-btn"
                     :aria-label="`编辑设定卡 ${card.keyword}`"
@@ -257,7 +282,7 @@
                 </view>
               </view>
             </view>
-            <text v-else class="ecm-preset-empty">还没有本地设定卡。</text>
+            <text v-else class="ecm-preset-empty">还没有本地设定卡。点击右上角「+ 新建」，或在联网查设开启时自动收录。</text>
           </view>
         </view>
       </view>
@@ -285,7 +310,8 @@ import { useSettingsStore } from '@/stores/settings';
 import {
   DEFAULT_EXAM_CUSTOM_CONFIG,
   findLoreCardByKeyword,
-  pickRandomScenario,
+  pickNextRandomScenario,
+  RANDOM_SCENARIO_SEEDS,
   STYLE_OPTIONS,
   TOPIC_OPTIONS,
   type ExamCustomConfig,
@@ -293,6 +319,9 @@ import {
   type LoreCard
 } from '@/utils/examStudio';
 import { canUseWebSearch } from '@/utils/webSearch';
+
+// 模块级洗牌历史：一轮遍历所有随机种子绝不重复，弹窗开关后仍连续防撞车
+const recentScenarioKeys: string[] = [];
 
 const props = defineProps<{
   visible: boolean;
@@ -317,7 +346,8 @@ const form = reactive<ExamCustomConfig>({ ...DEFAULT_EXAM_CUSTOM_CONFIG });
 const showSavePreset = ref(false);
 const presetNameDraft = ref('');
 
-const loreExpanded = ref(false);
+const loreExpanded = ref(true);
+const loreFormOpen = ref(false);
 const editingLoreId = ref('');
 const loreKeywordDraft = ref('');
 const loreSummaryDraft = ref('');
@@ -405,10 +435,17 @@ function close() {
 }
 
 function onRandomScenario() {
-  const picked = pickRandomScenario();
-  picked.embedMistakes = form.embedMistakes;
-  applyConfigToForm(picked);
-  uni.showToast({ title: '已摇出一组新梗', icon: 'none' });
+  const { config, key, cycleReset } = pickNextRandomScenario(recentScenarioKeys);
+  if (cycleReset) {
+    recentScenarioKeys.length = 0;
+  }
+  recentScenarioKeys.push(key);
+  config.embedMistakes = form.embedMistakes;
+  applyConfigToForm(config);
+  uni.showToast({
+    title: `已摇出新梗（${recentScenarioKeys.length}/${RANDOM_SCENARIO_SEEDS.length}）`,
+    icon: 'none'
+  });
 }
 
 function onQuickLast() {
@@ -446,30 +483,55 @@ function resetLoreDraft() {
   loreSummaryDraft.value = '';
 }
 
+function closeLoreForm() {
+  loreFormOpen.value = false;
+  resetLoreDraft();
+}
+
+function onToggleCreateLore() {
+  if (loreFormOpen.value && !editingLoreId.value) {
+    closeLoreForm();
+    return;
+  }
+  resetLoreDraft();
+  loreFormOpen.value = true;
+  loreExpanded.value = true;
+}
+
+function useLoreCard(card: LoreCard) {
+  form.protagonist = card.keyword;
+  uni.showToast({ title: `已选用设定卡「${card.keyword}」`, icon: 'none' });
+}
+
 function editLoreCard(card: LoreCard) {
   editingLoreId.value = card.id;
   loreKeywordDraft.value = card.keyword;
   loreSummaryDraft.value = card.summary;
+  loreFormOpen.value = true;
+  loreExpanded.value = true;
 }
 
 function saveLoreCard() {
   const keyword = loreKeywordDraft.value.trim();
   const summary = loreSummaryDraft.value.trim();
   if (!keyword || !summary) return;
+  const existing = editingLoreId.value
+    ? exam.loreCards.find((c) => c.id === editingLoreId.value)
+    : undefined;
   exam.upsertLoreCard({
     id: editingLoreId.value || `lore_manual_${Date.now()}`,
     keyword,
     summary,
-    source: 'manual'
+    source: existing?.source ?? 'manual'
   });
   const wasEdit = Boolean(editingLoreId.value);
-  resetLoreDraft();
+  closeLoreForm();
   uni.showToast({ title: wasEdit ? '设定卡已更新' : '设定卡已添加', icon: 'success' });
 }
 
 function deleteLoreCard(card: LoreCard) {
   exam.deleteLoreCard(card.id);
-  if (editingLoreId.value === card.id) resetLoreDraft();
+  if (editingLoreId.value === card.id) closeLoreForm();
   uni.showToast({ title: `已删除「${card.keyword}」`, icon: 'none' });
 }
 
@@ -489,7 +551,8 @@ watch(
       applyConfigToForm(props.initialConfig || exam.lastCustomConfig || DEFAULT_EXAM_CUSTOM_CONFIG);
       showSavePreset.value = false;
       presetNameDraft.value = '';
-      resetLoreDraft();
+      loreExpanded.value = true;
+      closeLoreForm();
     }
   },
   { immediate: true }
@@ -900,8 +963,33 @@ watch(
   align-items: center;
   justify-content: space-between;
   gap: 10rpx;
+  flex-wrap: wrap;
+}
+.ecm-lore-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+}
+.ecm-lore-count-badge {
+  min-width: 32rpx;
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--accent-ink);
+  font-size: 19rpx;
+  font-weight: 760;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.ecm-lore-head-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
 }
 .ecm-lore-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4rpx;
   margin: 0;
   padding: 5rpx 14rpx;
   border-radius: 999rpx;
@@ -911,6 +999,10 @@ watch(
   font-size: 20rpx;
   font-weight: 700;
   line-height: 1.25;
+}
+.ecm-lore-expand-btn.is-create {
+  border-color: rgba(var(--accent-rgb), 0.34);
+  background: rgba(var(--accent-rgb), 0.12);
 }
 .ecm-lore-expand-btn::after { border: 0; }
 
@@ -975,6 +1067,12 @@ watch(
   flex-direction: column;
   gap: 4rpx;
 }
+.ecm-lore-hit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8rpx;
+}
 .ecm-lore-hit-key {
   color: var(--success);
   font-size: 21rpx;
@@ -1038,6 +1136,12 @@ watch(
   border-radius: 14rpx;
   border: 1rpx solid var(--line);
   background: var(--surface);
+  content-visibility: auto;
+  contain-intrinsic-size: 96rpx;
+}
+.ecm-lore-item.is-matched {
+  border-color: rgba(22, 136, 95, 0.42);
+  background: rgba(22, 136, 95, 0.06);
 }
 .ecm-lore-item-main {
   flex: 1;
@@ -1050,6 +1154,7 @@ watch(
   display: flex;
   align-items: center;
   gap: 8rpx;
+  flex-wrap: wrap;
 }
 .ecm-lore-item-key {
   color: var(--text);
@@ -1057,12 +1162,20 @@ watch(
   font-weight: 720;
 }
 .ecm-lore-source {
-  padding: 1rpx 8rpx;
+  padding: 2rpx 8rpx;
   border-radius: 6rpx;
   background: var(--surface-soft);
   color: var(--text-secondary);
   font-size: 17rpx;
   font-weight: 660;
+}
+.ecm-lore-source.is-web {
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-ink);
+}
+.ecm-lore-source.is-manual {
+  background: var(--surface-soft);
+  color: var(--text-secondary);
 }
 .ecm-lore-item-sum {
   color: var(--text-secondary);
@@ -1072,8 +1185,29 @@ watch(
 }
 .ecm-lore-item-actions {
   display: flex;
+  align-items: center;
   gap: 6rpx;
   flex: 0 0 auto;
+}
+.ecm-lore-use-btn {
+  height: 44rpx;
+  margin: 0;
+  padding: 0 12rpx;
+  border-radius: 12rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.34);
+  background: rgba(var(--accent-rgb), 0.12);
+  color: var(--accent-ink);
+  font-size: 19rpx;
+  font-weight: 720;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ecm-lore-use-btn::after { border: 0; }
+.ecm-lore-use-btn.is-active {
+  border-color: rgba(22, 136, 95, 0.38);
+  background: rgba(22, 136, 95, 0.14);
+  color: var(--success);
 }
 .ecm-lore-icon-btn {
   width: 44rpx;

@@ -1,14 +1,15 @@
 /**
- * 轻量容器级纵向边缘橡皮筋回弹（v6.1.1 重写版）
+ * 轻量容器级纵向边缘橡皮筋回弹（v6.1.2 实机修复版）
  *
  * 设计原则：
- * 1. 严格作用域隔离：仅对当前激活的单个 `.page-content` 容器施加 translate3d(0, dy, 0)，
- *    绝不触碰 html / body / 壁纸层 / 底栏 / 全局悬浮球；
- * 2. 零侵入普通滚动：非边缘区域与横向手势全程放行给原生合成器，仅在真正处于橡皮筋拉伸态
- *    且 event.cancelable 时才调用 preventDefault()；
- * 3. 轻触点击保护：未达到纵向拖出阈值前绝不改写样式、绝不拦截点击事件；
- * 4. 松手以纯 GPU transform 弹簧回正，结束后立刻清空内联 transform / transition / will-change，
- *    避免残留合成层破坏毛玻璃采样或 fixed 定位。
+ * 1. 严格作用域隔离：仅对当前激活的单个 `.page-content`（兜底可见 `.page`）施加 translate3d(0, dy, 0)，
+ *    绝不触碰 html / body / 壁纸层（html.has-photo::before）/ 底栏（.nav-layer）/ 全局悬浮球；
+ * 2. 真实滚动宿主检测：统一扫描 uni-app H5 / Android WebView 可能真正滚动的节点
+ *    （uni-page-body / uni-page / uni-page-wrapper / #app / uni-app / scrollingElement / documentElement / body / window），
+ *    取 max(scrollHeight - clientHeight) 最大者作为真实滚动宿主；
+ * 3. 短页顶部可拉、底部仅可滚页触底可拉：即使整页不满一屏，顶部轻拉仍能呈现柔和橡皮筋回弹；
+ * 4. 嵌套内部可滚容器智能放行：内部未到顶/底时让位内部滚动，已到边缘则接管外层回弹；
+ * 5. 松手纯 GPU transform 弹簧回正，结束后立刻清空内联 transform / transition / will-change。
  */
 
 export interface BounceDebugSnapshot {
@@ -27,6 +28,13 @@ export interface BounceDebugSnapshot {
   startTop: number;
   realTop: number;
   edgeY: number;
+  host?: string;
+}
+
+interface ScrollMetrics {
+  scrollTop: number;
+  maxScroll: number;
+  host: string;
 }
 
 const EXEMPT_SELECTOR = [
@@ -53,11 +61,23 @@ const EXEMPT_SELECTOR = [
   '.player-slider'
 ].join(', ');
 
-const AXIS_LOCK_PX = 10;
-const PULL_START_PX = 3;
-const MAX_PULL_PX = 56;
-const REBOUND_MS = 320;
-const REBOUND_EASING = 'cubic-bezier(.22, 1.08, .36, 1)';
+const UNI_SCROLL_HOST_SELECTORS = [
+  'uni-page-body',
+  'uni-page',
+  'uni-page-wrapper',
+  '#app',
+  'uni-app'
+] as const;
+
+const AXIS_LOCK_PX = 6;
+const AXIS_DOMINANCE_RATIO = 1.15;
+const EDGE_EPSILON_PX = 2;
+const SHORT_PAGE_MIN_SCROLL_PX = 8;
+const PULL_DEADZONE_COMP_PX = 4;
+const MAX_PULL_PX = 64;
+const DAMP_FACTOR = 4.4;
+const REBOUND_MS = 340;
+const REBOUND_EASING = 'cubic-bezier(.22, 1.12, .34, 1)';
 
 const debugState: BounceDebugSnapshot = {
   max: 0,
@@ -74,7 +94,8 @@ const debugState: BounceDebugSnapshot = {
   targets: 0,
   startTop: 0,
   realTop: 0,
-  edgeY: 0
+  edgeY: 0,
+  host: ''
 };
 
 let installedCleanup: (() => void) | null = null;
@@ -87,10 +108,11 @@ function prefersReducedMotion(): boolean {
   );
 }
 
-function dampPull(overPx: number): number {
+/** 柔和开方阻尼拉伸：Math.min(64, Math.sqrt(over) * 4.4) */
+export function dampPull(overPx: number): number {
   const abs = Math.abs(overPx);
   if (abs <= 0) return 0;
-  const eased = Math.min(MAX_PULL_PX, Math.sqrt(abs) * 3.6);
+  const eased = Math.min(MAX_PULL_PX, Math.sqrt(abs) * DAMP_FACTOR);
   return overPx >= 0 ? Number(eased.toFixed(2)) : Number((-eased).toFixed(2));
 }
 
@@ -108,73 +130,171 @@ function isExempt(el: Element | null): boolean {
 function isBlockedEnvironment(): boolean {
   if (typeof document === 'undefined') return true;
   const html = document.documentElement;
-  if (html.classList.contains('keyboard-open') || html.classList.contains('keyboard-chat')) {
+  if (html?.classList?.contains('keyboard-open') || html?.classList?.contains('keyboard-chat')) {
     return true;
   }
-  if (document.querySelector('.page.is-turning')) return true;
+  if (typeof document.querySelector === 'function' && document.querySelector('.page.is-turning')) {
+    return true;
+  }
   if (prefersReducedMotion()) return true;
   return false;
 }
 
-function isVerticallyScrollable(el: HTMLElement): boolean {
-  const style = window.getComputedStyle(el);
-  const oy = style.overflowY;
-  if (oy !== 'auto' && oy !== 'scroll' && oy !== 'overlay') return false;
-  return el.scrollHeight > el.clientHeight + 2;
+function isOverflowYScrollable(el: Element): boolean {
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return true;
+  }
+  try {
+    const oy = window.getComputedStyle(el).overflowY;
+    return oy === 'auto' || oy === 'scroll' || oy === 'overlay';
+  } catch {
+    return false;
+  }
 }
 
-function findActiveContent(hit: Element | null): HTMLElement | null {
-  if (typeof document === 'undefined') return null;
-  // 优先取触点所在的 .page-content
-  if (hit && typeof hit.closest === 'function') {
-    const owned = hit.closest('.page-content') as HTMLElement | null;
-    if (owned && isVisibleElement(owned)) return owned;
-  }
-  // 退回当前激活 tab 面板或单页里的可见 .page-content
-  const activeTabContent = document.querySelector<HTMLElement>('.tab-panel.is-on .page-content');
-  if (activeTabContent && isVisibleElement(activeTabContent)) return activeTabContent;
-  const candidates = document.querySelectorAll<HTMLElement>('.page-content');
-  for (const el of candidates) {
-    if (isVisibleElement(el)) return el;
-  }
-  return null;
+function elementMetrics(el: Element | null | undefined, hostLabel: string): ScrollMetrics | null {
+  if (!el) return null;
+  const scrollHeight = Number((el as HTMLElement).scrollHeight) || 0;
+  const clientHeight = Number((el as HTMLElement).clientHeight) || 0;
+  const scrollTop = Math.max(0, Number((el as HTMLElement).scrollTop) || 0);
+  const maxScroll = Math.max(0, scrollHeight - clientHeight);
+  return { scrollTop, maxScroll, host: hostLabel };
+}
+
+function isVerticallyScrollable(el: HTMLElement): boolean {
+  const scrollHeight = Number(el.scrollHeight) || 0;
+  const clientHeight = Number(el.clientHeight) || 0;
+  if (scrollHeight <= clientHeight + EDGE_EPSILON_PX) return false;
+  const scrollTop = Number(el.scrollTop) || 0;
+  if (scrollTop > 0) return true;
+  return isOverflowYScrollable(el);
 }
 
 function isVisibleElement(el: HTMLElement): boolean {
+  if (typeof el.getBoundingClientRect !== 'function') return true;
   const rect = el.getBoundingClientRect();
   return rect.width > 0 && rect.height > 0;
 }
 
+function findActiveContent(hit: Element | null): HTMLElement | null {
+  if (typeof document === 'undefined') return null;
+  if (hit && typeof hit.closest === 'function') {
+    const owned = hit.closest('.page-content') as HTMLElement | null;
+    if (owned && isVisibleElement(owned)) return owned;
+  }
+  if (typeof document.querySelector === 'function') {
+    const activeTabContent = document.querySelector<HTMLElement>('.tab-panel.is-on .page-content');
+    if (activeTabContent && isVisibleElement(activeTabContent)) return activeTabContent;
+  }
+  if (typeof document.querySelectorAll === 'function') {
+    const candidates = document.querySelectorAll<HTMLElement>('.page-content');
+    for (const el of candidates) {
+      if (isVisibleElement(el)) return el;
+    }
+    const pageCandidates = document.querySelectorAll<HTMLElement>('.page');
+    for (const el of pageCandidates) {
+      if (isVisibleElement(el)) return el;
+    }
+  }
+  return null;
+}
+
 function findInnerScroller(hit: Element | null, boundary: HTMLElement): HTMLElement | null {
   let node = hit as HTMLElement | null;
-  while (node && node !== boundary && node !== document.body && node !== document.documentElement) {
-    if (node instanceof HTMLElement && isVerticallyScrollable(node)) return node;
+  while (
+    node &&
+    node !== boundary &&
+    node !== document.body &&
+    node !== document.documentElement
+  ) {
+    if ((node as Node).nodeType === 1 && isVerticallyScrollable(node)) {
+      return node;
+    }
     node = node.parentElement;
   }
   return null;
 }
 
-function readWindowScroll(): { scrollTop: number; maxScroll: number } {
-  const doc = document.documentElement;
-  const body = document.body;
-  const scrollTop = Math.max(0, window.scrollY || doc.scrollTop || body.scrollTop || 0);
-  const scrollHeight = Math.max(doc.scrollHeight || 0, body.scrollHeight || 0);
-  const clientHeight = window.innerHeight || doc.clientHeight || 0;
-  return { scrollTop, maxScroll: Math.max(0, scrollHeight - clientHeight) };
+function collectScrollHostCandidates(): Array<{ el: HTMLElement; label: string }> {
+  const result: Array<{ el: HTMLElement; label: string }> = [];
+  const seen = new Set<Element>();
+
+  const push = (el: Element | null | undefined, label: string) => {
+    if (!el || seen.has(el)) return;
+    seen.add(el);
+    result.push({ el: el as HTMLElement, label });
+  };
+
+  if (typeof document.querySelectorAll === 'function') {
+    for (const selector of UNI_SCROLL_HOST_SELECTORS) {
+      const nodes = document.querySelectorAll<HTMLElement>(selector);
+      for (const node of nodes) {
+        if (!isVisibleElement(node)) continue;
+        const m = elementMetrics(node, selector);
+        if (!m) continue;
+        // 仅当该节点自身具备纵向滚动能力或确实已发生滚动时纳入候选，
+        // 避免 overflow: hidden/clip 的包裹层误抢滚动宿主判定。
+        if (m.scrollTop > 0 || (m.maxScroll > EDGE_EPSILON_PX && isOverflowYScrollable(node))) {
+          push(node, selector);
+        }
+      }
+    }
+  }
+
+  const scrollingEl = (document as unknown as { scrollingElement?: Element | null }).scrollingElement;
+  if (scrollingEl) push(scrollingEl, scrollingEl.tagName?.toLowerCase() || 'scrollingElement');
+  return result;
 }
 
-function readScrollState(scroller: HTMLElement | null): { scrollTop: number; maxScroll: number } {
-  if (scroller && isVerticallyScrollable(scroller)) {
-    return {
-      scrollTop: Math.max(0, scroller.scrollTop),
-      maxScroll: Math.max(0, scroller.scrollHeight - scroller.clientHeight)
-    };
+export function readBestScrollState(containerScroller: HTMLElement | null = null): ScrollMetrics {
+  if (containerScroller && isVerticallyScrollable(containerScroller)) {
+    const m = elementMetrics(containerScroller, 'page-content');
+    if (m) return m;
   }
-  return readWindowScroll();
+
+  const doc = document.documentElement;
+  const body = document.body;
+  const winScrollY = Math.max(
+    0,
+    Number(window.scrollY) ||
+      Number((window as unknown as { pageYOffset?: number }).pageYOffset) ||
+      Number(doc?.scrollTop) ||
+      Number(body?.scrollTop) ||
+      0
+  );
+  const winClientH = Number(window.innerHeight) || Number(doc?.clientHeight) || Number(body?.clientHeight) || 0;
+  const winScrollH = Math.max(Number(doc?.scrollHeight) || 0, Number(body?.scrollHeight) || 0);
+  let best: ScrollMetrics = {
+    scrollTop: winScrollY,
+    maxScroll: Math.max(0, winScrollH - winClientH),
+    host: 'window'
+  };
+
+  const candidates = collectScrollHostCandidates();
+  for (const { el, label } of candidates) {
+    const metrics = elementMetrics(el, label);
+    if (!metrics) continue;
+    const betterMax = metrics.maxScroll > best.maxScroll + 1;
+    const tiedButScrolled =
+      Math.abs(metrics.maxScroll - best.maxScroll) <= 1 &&
+      metrics.scrollTop > 0 &&
+      best.scrollTop === 0;
+    const tiedUniHost =
+      best.host === 'window' &&
+      metrics.maxScroll >= best.maxScroll &&
+      metrics.maxScroll > EDGE_EPSILON_PX &&
+      best.scrollTop === 0 &&
+      label === 'uni-page-body';
+    if (betterMax || tiedButScrolled || tiedUniHost) {
+      best = metrics;
+    }
+  }
+
+  return best;
 }
 
 function clearInlineStyles(el: HTMLElement | null): void {
-  if (!el) return;
+  if (!el || !el.style) return;
   el.style.removeProperty('transform');
   el.style.removeProperty('transition');
   el.style.removeProperty('will-change');
@@ -188,14 +308,16 @@ export function useContentBounce(): void {
     installedCleanup = null;
   }
 
-  // 先清掉可能遗留的内联样式
-  const legacyNodes = document.querySelectorAll<HTMLElement>('.page-content, .page');
-  for (const el of legacyNodes) clearInlineStyles(el);
+  if (typeof document.querySelectorAll === 'function') {
+    const legacyNodes = document.querySelectorAll<HTMLElement>('.page-content, .page');
+    for (const el of legacyNodes) clearInlineStyles(el);
+  }
 
   (window as unknown as { __bounce?: BounceDebugSnapshot }).__bounce = debugState;
 
   let activeTarget: HTMLElement | null = null;
   let scrollEl: HTMLElement | null = null;
+  let innerScroller: HTMLElement | null = null;
   let tracking = false;
   let axis: '' | 'x' | 'y' = '';
   let pulling = false;
@@ -204,7 +326,7 @@ export function useContentBounce(): void {
   let startY = 0;
   let edgeStartY = 0;
   let lastOffset = 0;
-  let reboundTimer: number | null = null;
+  let reboundTimer: ReturnType<typeof setTimeout> | null = null;
   let reboundTarget: HTMLElement | null = null;
   let reboundEndHandler: ((event: TransitionEvent) => void) | null = null;
 
@@ -213,7 +335,7 @@ export function useContentBounce(): void {
       window.clearTimeout(reboundTimer);
       reboundTimer = null;
     }
-    if (reboundTarget && reboundEndHandler) {
+    if (reboundTarget && reboundEndHandler && typeof reboundTarget.removeEventListener === 'function') {
       reboundTarget.removeEventListener('transitionend', reboundEndHandler);
     }
     if (clearTarget && reboundTarget) {
@@ -232,6 +354,7 @@ export function useContentBounce(): void {
     lastOffset = 0;
     activeTarget = null;
     scrollEl = null;
+    innerScroller = null;
   }
 
   function finishPullWithRebound(): void {
@@ -264,10 +387,12 @@ export function useContentBounce(): void {
       finalize();
     };
     reboundEndHandler = onEnd;
-    el.addEventListener('transitionend', onEnd);
+    if (typeof el.addEventListener === 'function') {
+      el.addEventListener('transitionend', onEnd);
+    }
     el.style.transition = `transform ${REBOUND_MS}ms ${REBOUND_EASING}`;
     el.style.transform = 'translate3d(0, 0, 0)';
-    reboundTimer = window.setTimeout(finalize, REBOUND_MS + 60);
+    reboundTimer = window.setTimeout(finalize, REBOUND_MS + 80);
 
     resetGestureState();
   }
@@ -302,20 +427,13 @@ export function useContentBounce(): void {
       return;
     }
 
-    // 如果有内层垂直滚动容器（且不是外层页面本身），不拦截内层滚动
-    const innerScroller = findInnerScroller(hit, container);
-    if (innerScroller) {
-      resetGestureState();
-      return;
-    }
-
-    // 如果上一轮回弹尚未结束，先干净停掉
     if (reboundTarget) {
       stopRebound(true);
     }
 
     activeTarget = container;
     scrollEl = isVerticallyScrollable(container) ? container : null;
+    innerScroller = findInnerScroller(hit, container);
     tracking = true;
     axis = '';
     pulling = false;
@@ -325,13 +443,14 @@ export function useContentBounce(): void {
     edgeStartY = touch.clientY;
     lastOffset = 0;
 
-    const { scrollTop, maxScroll } = readScrollState(scrollEl);
-    debugState.startTop = scrollTop;
-    debugState.scroll = scrollTop;
-    debugState.max = maxScroll;
+    const metrics = readBestScrollState(scrollEl);
+    debugState.startTop = metrics.scrollTop;
+    debugState.scroll = metrics.scrollTop;
+    debugState.max = metrics.maxScroll;
+    debugState.host = metrics.host;
     debugState.targets = 1;
     debugState.mode = 'idle';
-    debugState.at = container.className;
+    debugState.at = container.className || '';
   }
 
   function onTouchMove(event: TouchEvent): void {
@@ -349,34 +468,50 @@ export function useContentBounce(): void {
     const absY = Math.abs(dy);
 
     if (!axis) {
-      if (absX < AXIS_LOCK_PX && absY < AXIS_LOCK_PX) {
+      if (absY <= AXIS_LOCK_PX && absX <= AXIS_LOCK_PX) {
         return;
       }
-      if (absX * 1.15 >= absY) {
-        // 横向手势：永久放弃本趟手势，绝不干扰左右滑切页与横向滚动
+      // 明确纵向拖拽：|dy| > 6 且 |dy| > |dx| * 1.15；否则让位给横向切页或横向滚动
+      if (absY > AXIS_LOCK_PX && absY > absX * AXIS_DOMINANCE_RATIO) {
+        axis = 'y';
+      } else {
         resetGestureState();
         return;
       }
-      axis = 'y';
     }
 
-    const { scrollTop, maxScroll } = readScrollState(scrollEl);
+    // 嵌套内部可滚容器：若在该拖拽方向上尚未到顶/底，立即放行给内部滚动
+    if (innerScroller && !pulling) {
+      const innerMax = Math.max(0, (Number(innerScroller.scrollHeight) || 0) - (Number(innerScroller.clientHeight) || 0));
+      const innerTop = Math.max(0, Number(innerScroller.scrollTop) || 0);
+      if (innerMax > EDGE_EPSILON_PX) {
+        const innerCanScrollDown = dy > 0 && innerTop > EDGE_EPSILON_PX;
+        const innerCanScrollUp = dy < 0 && innerTop < innerMax - EDGE_EPSILON_PX;
+        if (innerCanScrollDown || innerCanScrollUp) {
+          resetGestureState();
+          return;
+        }
+      }
+    }
+
+    const { scrollTop, maxScroll, host } = readBestScrollState(scrollEl);
     debugState.scroll = scrollTop;
     debugState.realTop = scrollTop;
     debugState.max = maxScroll;
+    debugState.host = host;
     debugState.dy = dy;
 
     if (!pulling) {
-      const atTop = scrollTop <= 1 && dy > 0;
-      const atBottom = maxScroll > 8 && scrollTop >= maxScroll - 1 && dy < 0;
+      // 短页（maxScroll <= 8）也允许顶部轻下拉回弹；底部仅在可滚页面触底时拉出
+      const atTop = scrollTop <= EDGE_EPSILON_PX && dy > 0;
+      const atBottom = maxScroll > SHORT_PAGE_MIN_SCROLL_PX && scrollTop >= maxScroll - EDGE_EPSILON_PX && dy < 0;
       if (!atTop && !atBottom) return;
-
-      const over = atTop ? dy : dy;
-      if (Math.abs(over) < PULL_START_PX) return;
 
       pulling = true;
       edge = atTop ? 'top' : 'bottom';
-      edgeStartY = touch.clientY;
+      // 避免吞掉轴锁前几像素造成迟滞，同时防止中途滚动触边后瞬间大跳
+      const comp = Math.min(absY, PULL_DEADZONE_COMP_PX);
+      edgeStartY = touch.clientY - (atTop ? comp : -comp);
       activeTarget.style.willChange = 'transform';
       activeTarget.style.transition = 'none';
       debugState.edge = edge;
@@ -398,7 +533,6 @@ export function useContentBounce(): void {
       debugState.over = 0;
       debugState.edge = '';
       debugState.mode = 'idle';
-      // 推回零点后立即放回给原生滚动，绝不卡死
       resetGestureState();
       return;
     }

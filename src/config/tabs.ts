@@ -11,10 +11,11 @@ export interface TabItem {
   icon: string;
 }
 
-/** 从左到右：AI、单词、音乐 */
+/** 从左到右：AI、单词、收藏、音乐 */
 export const TAB_ITEMS: TabItem[] = [
   { index: 1, label: 'AI', icon: 'spark' },
   { index: 0, label: '单词', icon: 'book' },
+  { index: 3, label: '收藏', icon: 'star' },
   { index: 2, label: '音乐', icon: 'music' }
 ];
 

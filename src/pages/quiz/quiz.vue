@@ -108,10 +108,10 @@
               </view>
               <view class="question-meta">{{ stageMeta }}</view>
               <view class="question-word serif" :class="wordClass">{{ promptText }}</view>
-              <button v-if="!isZh2En" class="sound-button" @click="speak(question.word.word, { lang: 'en' }).catch(() => undefined)">
+              <button v-if="!isZh2En" class="sound-button" @click="playQuestionWord">
                 <AppIcon name="volume" :size="21" /><text class="serif">{{ question.word.phonetic || '听发音' }}</text>
               </button>
-              <view v-else-if="locked" class="reveal-row" @click="speak(question.word.word, { lang: 'en' }).catch(() => undefined)">
+              <view v-else-if="locked" class="reveal-row" @click="playQuestionWord">
                 <AppIcon name="volume" :size="16" />
                 <text class="reveal-word serif">{{ question.word.word }}</text>
               </view>
@@ -274,7 +274,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
 import CheerBanner from '@/components/CheerBanner.vue';
@@ -566,14 +566,44 @@ function formatClock(ms: number) {
   const seconds = total % 60;
   return minutes > 0 ? `${minutes}:${String(seconds).padStart(2, '0')}` : `${seconds}s`;
 }
+const AUTO_SPEAK_DELAY_MS = 80;
+let autoSpeakTimer: ReturnType<typeof setTimeout> | null = null;
+let autoSpeakSeq = 0;
+
+function clearAutoSpeakTimer() {
+  autoSpeakSeq += 1;
+  if (autoSpeakTimer !== null) {
+    clearTimeout(autoSpeakTimer);
+    autoSpeakTimer = null;
+  }
+}
+
+function playQuestionWord() {
+  clearAutoSpeakTimer();
+  if (question.value?.word.word) {
+    speak(question.value.word.word, { lang: 'en' }).catch(() => undefined);
+  }
+}
+
 function syncAutoSpeakForCurrent() {
+  clearAutoSpeakTimer();
+  const seq = autoSpeakSeq;
   const action = resolveAutoSpeakAction({
     autoSpeak: settings.autoSpeak,
     word: state.value === 'running' ? question.value?.word.word : null,
     direction: activeDirection.value
   });
   if (action.type === 'speak') {
-    speak(action.word, { silent: true, lang: 'en' }).catch(() => undefined);
+    void nextTick(() => {
+      if (seq !== autoSpeakSeq) return;
+      autoSpeakTimer = setTimeout(() => {
+        autoSpeakTimer = null;
+        if (seq !== autoSpeakSeq || state.value !== 'running' || locked.value || !settings.autoSpeak || activeDirection.value === 'zh2en') return;
+        const latestWord = question.value?.word.word?.trim();
+        if (!latestWord) return;
+        speak(action.word, { silent: true, lang: 'en' }).catch(() => undefined);
+      }, AUTO_SPEAK_DELAY_MS);
+    });
   } else if (action.type === 'stop') {
     stop();
   }
@@ -683,6 +713,7 @@ function openDailyReport() {
   showReport.value = true;
 }
 function backToScope() {
+  clearAutoSpeakTimer();
   cancelAutoNext();
   orbPausedAutoNext = false;
   aiHelperOpen.value = false;
@@ -795,6 +826,7 @@ function setupQuestion() {
 function answer(id: number) {
   const current = question.value;
   if (!current || locked.value) return;
+  clearAutoSpeakTimer();
   locked.value = true;
   let spent = 0;
   if (questionStartedAt) {
@@ -957,6 +989,7 @@ onShow(() => {
   triggerQuizBgm();
 });
 onUnload(() => {
+  clearAutoSpeakTimer();
   cancelAutoNext();
   orbPausedAutoNext = false;
   orbOpen.value = false;

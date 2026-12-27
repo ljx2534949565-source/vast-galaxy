@@ -16,6 +16,7 @@ export type AiToolId =
   | 'get_current_context'
   | 'lookup_word_location'
   | 'get_exam_mistakes'
+  | 'web_search'
   | 'favorite_word'
   | 'add_word_mistake'
   | 'favorite_question'
@@ -60,7 +61,8 @@ export const AI_READ_TOOL_IDS: readonly AiToolId[] = [
   'get_study_summary',
   'get_current_context',
   'lookup_word_location',
-  'get_exam_mistakes'
+  'get_exam_mistakes',
+  'web_search'
 ];
 
 export const AI_WRITE_TOOL_IDS: readonly AiToolId[] = [
@@ -100,6 +102,12 @@ export const AI_TOOL_META: Readonly<Record<AiToolId, AiToolMeta>> = {
     label: '读取真题错题',
     description: '读取近期阅读错题、错选原因与对应证据句。'
   },
+  web_search: {
+    id: 'web_search',
+    group: 'read',
+    label: '联网搜索',
+    description: '按需检索考情、词源、现实百科或最新资讯（受联网总开关与搜索 API 门控）'
+  },
   favorite_word: {
     id: 'favorite_word',
     group: 'write',
@@ -132,6 +140,7 @@ function makeToolMap(readEnabled: boolean, writeEnabled: boolean): Record<AiTool
     get_current_context: readEnabled,
     lookup_word_location: readEnabled,
     get_exam_mistakes: readEnabled,
+    web_search: readEnabled,
     favorite_word: writeEnabled,
     add_word_mistake: writeEnabled,
     favorite_question: writeEnabled,
@@ -170,7 +179,7 @@ export const AI_COMPLEXITY_PRESETS: Readonly<Record<'lite' | 'standard' | 'pro',
   standard: {
     id: 'standard',
     label: '标准刷题',
-    subtitle: '默认推荐：出题定制、错词埋入、学情感知与 4 个只读工具',
+    subtitle: '默认推荐：出题定制、错词埋入、学情感知与 5 个只读工具',
     features: {
       examCustomEnabled: true,
       examEmbedMistakes: true,
@@ -186,7 +195,7 @@ export const AI_COMPLEXITY_PRESETS: Readonly<Record<'lite' | 'standard' | 'pro',
   pro: {
     id: 'pro',
     label: '满血私教',
-    subtitle: '开启全部能力、联网查设与 8 个读写工具（写入可撤销）',
+    subtitle: '开启全部能力、联网查设与 9 个读写工具（写入可撤销）',
     features: {
       examCustomEnabled: true,
       examEmbedMistakes: true,
@@ -216,6 +225,7 @@ function cloneFlags(source: AiFeatureFlags): AiFeatureFlags {
       get_current_context: source.aiEnabledTools.get_current_context,
       lookup_word_location: source.aiEnabledTools.lookup_word_location,
       get_exam_mistakes: source.aiEnabledTools.get_exam_mistakes,
+      web_search: source.aiEnabledTools.web_search,
       favorite_word: source.aiEnabledTools.favorite_word,
       add_word_mistake: source.aiEnabledTools.add_word_mistake,
       favorite_question: source.aiEnabledTools.favorite_question,

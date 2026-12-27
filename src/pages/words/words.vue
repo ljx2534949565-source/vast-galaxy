@@ -124,6 +124,7 @@
             :class="[
               `is-temp-${row.temp.level}`,
               {
+                'has-temp': row.temp.level !== 'unlearned',
                 'has-rare': !!row.rare,
                 'is-expanded': row.rare && expandedRareId === row.word.id,
                 'is-maskable': maskMode !== 'none',
@@ -131,6 +132,7 @@
                 'is-known-row': row.isKnown
               }
             ]"
+            :style="rowTempStyle(row.temp)"
             @click="onRowTap(row)"
           >
             <text class="row-no serif">{{ index + 1 }}</text>
@@ -154,12 +156,12 @@
                   class="row-temp-badge"
                   :class="`is-${row.temp.level}`"
                   :style="{
-                    color: row.tempMeta.color,
-                    background: row.tempMeta.bg,
-                    borderColor: row.tempMeta.border
+                    color: row.temp.color,
+                    background: row.temp.bgColor,
+                    borderColor: row.temp.borderColor
                   }"
                 >
-                  {{ row.temp.icon }} {{ row.temp.label }}
+                  {{ row.temp.icon }} {{ row.temp.score }}° {{ row.temp.label }}
                 </text>
                 <text v-if="row.rare" class="row-rare-badge">僻义</text>
                 <text
@@ -351,11 +353,13 @@
             :class="[
               `is-temp-${row.temp.level}`,
               {
+                'has-temp': row.temp.level !== 'unlearned',
                 'has-rare': !!row.rare,
                 'is-expanded': row.rare && expandedRareId === row.word.id,
                 'is-highlighted': highlightedWordId === row.word.id
               }
             ]"
+            :style="rowTempStyle(row.temp)"
             @click="row.rare ? toggleRareDetail(row.word.id) : undefined"
           >
             <text class="row-no serif">{{ index + 1 }}</text>
@@ -369,12 +373,12 @@
                   class="row-temp-badge"
                   :class="`is-${row.temp.level}`"
                   :style="{
-                    color: row.tempMeta.color,
-                    background: row.tempMeta.bg,
-                    borderColor: row.tempMeta.border
+                    color: row.temp.color,
+                    background: row.temp.bgColor,
+                    borderColor: row.temp.borderColor
                   }"
                 >
-                  {{ row.temp.icon }} {{ row.temp.label }}
+                  {{ row.temp.icon }} {{ row.temp.score }}° {{ row.temp.label }}
                 </text>
                 <text v-if="row.rare" class="row-rare-badge">僻义</text>
                 <text
@@ -616,6 +620,7 @@
             :class="[
               `is-temp-${row.temp.level}`,
               {
+                'has-temp': row.temp.level !== 'unlearned',
                 'has-rare': !!row.rare,
                 'is-expanded': row.rare && expandedRareId === row.word.id,
                 'is-maskable': maskMode !== 'none',
@@ -624,6 +629,7 @@
                 'is-known-row': row.isKnown
               }
             ]"
+            :style="rowTempStyle(row.temp)"
             @click="onRowTap(row)"
           >
             <text class="row-no serif">{{ index + 1 }}</text>
@@ -647,12 +653,12 @@
                   class="row-temp-badge"
                   :class="`is-${row.temp.level}`"
                   :style="{
-                    color: row.tempMeta.color,
-                    background: row.tempMeta.bg,
-                    borderColor: row.tempMeta.border
+                    color: row.temp.color,
+                    background: row.temp.bgColor,
+                    borderColor: row.temp.borderColor
                   }"
                 >
-                  {{ row.temp.icon }} {{ row.temp.label }}
+                  {{ row.temp.icon }} {{ row.temp.score }}° {{ row.temp.label }}
                 </text>
                 <text v-if="row.rare" class="row-rare-badge">僻义</text>
                 <text
@@ -883,6 +889,16 @@ const shuffledPool = ref<WordItem[]>([]);
 const favoriteCount = computed(() => store.favoriteWordIds.length);
 const knownCount = computed(() => store.knownWordIds.length);
 const unlearnedCount = computed(() => Math.max(0, totalWordCount - knownCount.value));
+
+function rowTempStyle(temp: MemoryTempInfo): Record<string, string> | undefined {
+  if (temp.level === 'unlearned') return undefined;
+  return {
+    '--temp-color': temp.color,
+    '--temp-border': temp.borderColor,
+    '--temp-bg': temp.bgColor,
+    '--temp-glow': temp.glowColor
+  };
+}
 
 function buildWordRow(word: WordItem, now: number): WordRowView {
   const temp = computeWordTemperature(word.id, store.progress[String(word.id)], {
@@ -1925,14 +1941,10 @@ onUnload(() => {
   content-visibility: auto;
   contain-intrinsic-size: auto 128rpx;
 }
-/* 记忆温度顶边微光（纯静态 CSS，零过渡动画） */
-.word-row.is-temp-burning {
-  box-shadow: inset 0 4rpx 0 rgba(249, 115, 22, 0.72), inset 0 12rpx 24rpx -14rpx rgba(249, 115, 22, 0.34);
-  background-image: linear-gradient(180deg, rgba(249, 115, 22, 0.08), transparent 44%);
-}
-.word-row.is-temp-frozen {
-  box-shadow: inset 0 4rpx 0 rgba(96, 165, 250, 0.78), inset 0 12rpx 24rpx -14rpx rgba(96, 165, 250, 0.38);
-  background-image: linear-gradient(180deg, rgba(96, 165, 250, 0.10), transparent 44%);
+/* 记忆温度顶边连续微光（纯静态 CSS 变量，零过渡动画） */
+.word-row.has-temp {
+  box-shadow: inset 0 4rpx 0 var(--temp-border, transparent), inset 0 12rpx 22rpx -14rpx var(--temp-glow, transparent);
+  background-image: linear-gradient(180deg, var(--temp-bg, transparent), transparent 44%);
 }
 .row-temp-badge {
   display: inline-flex;
@@ -1944,6 +1956,7 @@ onUnload(() => {
   font-size: 17rpx;
   font-weight: 700;
   line-height: 1.35;
+  font-variant-numeric: tabular-nums;
 }
 .row-known-tag {
   display: inline-flex;
@@ -2424,16 +2437,7 @@ html.has-photo.photo-dark .words-page .known-summary {
   border-color: rgba(52, 211, 153, .30);
   background-image: linear-gradient(135deg, rgba(16, 185, 129, .15), transparent 65%);
 }
-html[data-theme="dark"] .words-page .word-row.is-temp-burning,
-html.has-photo.photo-dark .words-page .word-row.is-temp-burning {
-  box-shadow: inset 0 4rpx 0 rgba(251, 146, 60, 0.78), inset 0 12rpx 24rpx -14rpx rgba(249, 115, 22, 0.42);
-  background-image: linear-gradient(180deg, rgba(249, 115, 22, 0.14), transparent 46%);
-}
-html[data-theme="dark"] .words-page .word-row.is-temp-frozen,
-html.has-photo.photo-dark .words-page .word-row.is-temp-frozen {
-  box-shadow: inset 0 4rpx 0 rgba(96, 165, 250, 0.84), inset 0 12rpx 24rpx -14rpx rgba(96, 165, 250, 0.46);
-  background-image: linear-gradient(180deg, rgba(96, 165, 250, 0.16), transparent 46%);
-}
+/* 词条连续线性温度边光由 --temp-border / --temp-glow / --temp-bg 动态变量提供 */
 
 html[data-theme="dark"] .words-page .rare-banner,
 html.has-photo.photo-dark .words-page .rare-banner {
