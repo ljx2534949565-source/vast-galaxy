@@ -257,7 +257,7 @@
             </view>
             <view v-else-if="turn.role === 'assistant'" class="bubble-text md-safe">
               <template v-for="(block, bIdx) in parseSafeBlocks(turn.content)" :key="bIdx">
-                <view v-if="block.kind === 'code'" class="md-safe-pre">
+                <view v-if="block.kind === 'code'" class="md-safe-pre" data-horizontal-scroll>
                   <text class="md-safe-code-block">{{ block.text }}</text>
                 </view>
                 <view v-else-if="block.kind === 'hr'" class="md-safe-hr" />

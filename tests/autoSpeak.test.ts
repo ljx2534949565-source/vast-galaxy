@@ -272,28 +272,23 @@ describe('useTTS H5 & Native race protection', () => {
   });
 });
 
-describe('useContentBounce lightweight container bounce', () => {
+describe('useContentBounce restored original bounce engine', () => {
   function createMockStyle() {
     const props = new Map<string, string>();
     return {
       get transform() {
         return props.get('transform') || '';
       },
-      set transform(v: string) {
-        props.set('transform', v);
-      },
       get transition() {
         return props.get('transition') || '';
-      },
-      set transition(v: string) {
-        props.set('transition', v);
       },
       get willChange() {
         return props.get('will-change') || '';
       },
-      set willChange(v: string) {
-        props.set('will-change', v);
-      },
+      setProperty: vi.fn((key: string, val: string) => {
+        if (val === '') props.delete(key);
+        else props.set(key, val);
+      }),
       removeProperty: vi.fn((key: string) => {
         props.delete(key);
       }),
@@ -308,64 +303,68 @@ describe('useContentBounce lightweight container bounce', () => {
     scrollHeight?: number;
     clientHeight?: number;
     overflowY?: string;
+    top?: number;
     parentElement?: any;
   }) {
-    const listeners = new Map<string, Array<(e: any) => void>>();
     const style = createMockStyle();
+    const classes = new Set((opts.className || '').split(/\s+/).filter(Boolean));
     const el: any = {
       nodeType: 1,
       tagName: opts.tagName || 'DIV',
       className: opts.className || '',
+      classList: { contains: (c: string) => classes.has(c) },
       scrollTop: opts.scrollTop ?? 0,
       scrollHeight: opts.scrollHeight ?? 600,
       clientHeight: opts.clientHeight ?? 600,
       overflowY: opts.overflowY ?? 'visible',
       parentElement: opts.parentElement ?? null,
       style,
-      getBoundingClientRect: () => ({ width: 390, height: 600, left: 0, top: 0 }),
+      getClientRects: () => [{ width: 390, height: opts.clientHeight ?? 600 }],
+      getBoundingClientRect: () => ({
+        width: 390,
+        height: opts.scrollHeight ?? 600,
+        left: 0,
+        top: opts.top ?? 0
+      }),
       closest: (selector: string) => {
-        if (selector.includes('.page-content') && el.className.includes('page-content')) return el;
+        const parts = selector.split(',').map((s) => s.trim());
+        for (const p of parts) {
+          if (p.startsWith('.') && classes.has(p.slice(1))) return el;
+        }
         return el.parentElement?.closest ? el.parentElement.closest(selector) : null;
-      },
-      addEventListener: (type: string, fn: (e: any) => void) => {
-        const list = listeners.get(type) || [];
-        list.push(fn);
-        listeners.set(type, list);
-      },
-      removeEventListener: (type: string, fn: (e: any) => void) => {
-        const list = listeners.get(type) || [];
-        listeners.set(type, list.filter((item) => item !== fn));
-      },
-      dispatch: (type: string, event: any) => {
-        for (const fn of listeners.get(type) || []) fn(event);
       }
     };
     return el;
   }
 
-  it('uses sqrt * 4.4 damping capped at 64px', async () => {
-    const { dampPull } = await import('@/composables/useContentBounce');
-    expect(dampPull(0)).toBe(0);
-    expect(dampPull(16)).toBeCloseTo(17.6, 2);
-    expect(dampPull(-16)).toBeCloseTo(-17.6, 2);
-    expect(dampPull(500)).toBe(64);
-    expect(dampPull(-500)).toBe(-64);
+  it('uses original sqrt(over * 22) damping capped at 88px', async () => {
+    const { resistPull } = await import('@/composables/useContentBounce');
+    expect(resistPull(0)).toBe(0);
+    expect(resistPull(-20)).toBe(0);
+    expect(resistPull(100)).toBeCloseTo(Math.sqrt(2200), 4);
+    expect(resistPull(500)).toBe(88);
   });
 
-  it('clears legacy inline styles, installs passive-safe touch listeners idempotently, and respects exemptions', async () => {
+  it('installs capture listeners idempotently, clears stale styles, and exempts orbs/modals/horizontal-scroll/turning', async () => {
     const originalWindow = (globalThis as any).window;
     const originalDoc = (globalThis as any).document;
     const addListener = vi.fn();
     const removeListener = vi.fn();
     const removeProperty = vi.fn();
 
-    (globalThis as any).window = {};
+    let isTurning = false;
+    (globalThis as any).window = {
+      innerHeight: 800,
+      scrollY: 0,
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis)
+    };
     (globalThis as any).document = {
-      documentElement: { classList: { contains: () => false }, scrollTop: 0, scrollHeight: 0, clientHeight: 800 },
-      body: { scrollTop: 0, scrollHeight: 0 },
+      documentElement: { classList: { contains: () => false }, scrollTop: 0, scrollHeight: 1600, clientHeight: 800 },
+      body: { scrollTop: 0, scrollHeight: 1600, clientHeight: 800 },
       addEventListener: addListener,
       removeEventListener: removeListener,
-      querySelector: () => null,
+      querySelector: (sel: string) => (sel === '.page.is-turning' && isTurning ? {} : null),
       querySelectorAll: () => [{ style: { removeProperty } }],
       elementFromPoint: () => null
     };
@@ -379,43 +378,69 @@ describe('useContentBounce lightweight container bounce', () => {
       expect(removeProperty).toHaveBeenCalledWith('transform');
 
       const registeredEvents = addListener.mock.calls.map((call) => call[0]);
-      expect(registeredEvents).toEqual(['touchstart', 'touchmove', 'touchend', 'touchcancel']);
-      expect(registeredEvents).not.toContain('scroll');
-      expect(addListener.mock.calls[0][2]).toEqual({ passive: true });
-      expect(addListener.mock.calls[1][2]).toEqual({ passive: false });
-      expect((globalThis as any).window.__bounce?.mode).toBe('idle');
+      expect(registeredEvents).toEqual([
+        'touchstart',
+        'touchmove',
+        'touchend',
+        'touchcancel',
+        'scroll',
+        'touchmove'
+      ]);
+      expect(addListener.mock.calls[0][2]).toEqual({ passive: true, capture: true });
+      expect(addListener.mock.calls[5][2]).toEqual({ passive: false, capture: true });
+      expect((globalThis as any).window.__bounce?.mode).toBe('none');
 
-      // Re-invoking cleans up previous listeners before re-attaching (idempotent)
+      // Re-invoking cleans up previous 6 listeners before re-attaching (idempotent)
       useContentBounce();
       const removedEvents = removeListener.mock.calls.map((call) => call[0]);
-      expect(removedEvents).toEqual(['touchstart', 'touchmove', 'touchend', 'touchcancel']);
+      expect(removedEvents).toEqual([
+        'touchstart',
+        'touchmove',
+        'touchend',
+        'touchcancel',
+        'scroll',
+        'touchmove'
+      ]);
 
-      // Exempted targets (e.g. starmap viewport / floating orbs) never trigger pull styles
-      const touchStartHandler = addListener.mock.calls[4][1];
-      const touchMoveHandler = addListener.mock.calls[5][1];
-      const exemptTarget = {
-        nodeType: 1,
-        closest: (sel: string) => (sel.includes('.starmap-viewport') ? exemptTarget : null)
-      };
-      const preventDefault = vi.fn();
-      touchStartHandler({ touches: [{ clientX: 120, clientY: 200 }], target: exemptTarget });
-      touchMoveHandler({
-        touches: [{ clientX: 120, clientY: 260 }],
-        cancelable: true,
-        preventDefault
-      });
-      expect(preventDefault).not.toHaveBeenCalled();
-      expect((globalThis as any).window.__bounce?.mode).toBe('idle');
+      const touchStartHandler = addListener.mock.calls[6][1];
+      const touchMovePassive = addListener.mock.calls[7][1];
+      const blockNativeScroll = addListener.mock.calls[11][1];
+
+      // Exempted targets (starmap, AI orb, horizontal scroll bar, exam lore modal) never preventDefault
+      for (const exemptClass of ['.starmap-viewport', '.ai-agent-orb-root', '[data-horizontal-scroll]', '.exam-lore-mask']) {
+        const exemptTarget = {
+          nodeType: 1,
+          closest: (sel: string) => (sel.includes(exemptClass) ? exemptTarget : null)
+        };
+        const preventDefault = vi.fn();
+        touchStartHandler({ touches: [{ clientX: 120, clientY: 200 }], target: exemptTarget, timeStamp: 10 });
+        touchMovePassive({ touches: [{ clientX: 120, clientY: 260 }], timeStamp: 26 });
+        blockNativeScroll({ touches: [{ clientX: 120, clientY: 260 }], cancelable: true, preventDefault });
+        expect(preventDefault).not.toHaveBeenCalled();
+      }
+
+      // When .page.is-turning is active, bounce stays out of the way
+      isTurning = true;
+      const normalTarget = createElement({ className: 'page-content', scrollHeight: 1600, clientHeight: 800 });
+      const preventDefaultTurn = vi.fn();
+      touchStartHandler({ touches: [{ clientX: 120, clientY: 200 }], target: normalTarget, timeStamp: 30 });
+      touchMovePassive({ touches: [{ clientX: 120, clientY: 260 }], timeStamp: 46 });
+      blockNativeScroll({ touches: [{ clientX: 120, clientY: 260 }], cancelable: true, preventDefault: preventDefaultTurn });
+      expect(preventDefaultTurn).not.toHaveBeenCalled();
     } finally {
       (globalThis as any).window = originalWindow;
       (globalThis as any).document = originalDoc;
     }
   });
 
-  it('detects uni-page-body as scroll host, supports top/bottom bounce, rebounds and clears inline styles', async () => {
+  it('pulls content with original damping on top edge, rebounds on release, and yields to nested scrollers', async () => {
     const originalWindow = (globalThis as any).window;
     const originalDoc = (globalThis as any).document;
-    const docListeners = new Map<string, (e: any) => void>();
+    const originalRaf = globalThis.requestAnimationFrame;
+    const originalCancelRaf = globalThis.cancelAnimationFrame;
+
+    const listeners: Array<{ type: string; fn: (e: any) => void; active: boolean }> = [];
+    const rafQueue: Array<() => void> = [];
 
     const uniPageBody = createElement({
       tagName: 'UNI-PAGE-BODY',
@@ -427,140 +452,26 @@ describe('useContentBounce lightweight container bounce', () => {
     const content = createElement({
       className: 'page-content',
       scrollHeight: 1600,
-      clientHeight: 1600,
+      clientHeight: 800,
       overflowY: 'visible',
+      top: 0,
       parentElement: uniPageBody
     });
-
-    (globalThis as any).window = {
-      scrollY: 0,
-      innerHeight: 800,
-      setTimeout: globalThis.setTimeout.bind(globalThis),
-      clearTimeout: globalThis.clearTimeout.bind(globalThis),
-      getComputedStyle: (el: any) => ({ overflowY: el?.overflowY || 'visible' })
-    };
-    (globalThis as any).document = {
-      documentElement: { classList: { contains: () => false }, scrollTop: 0, scrollHeight: 800, clientHeight: 800 },
-      body: { scrollTop: 0, scrollHeight: 800, clientHeight: 800 },
-      addEventListener: (type: string, fn: (e: any) => void) => docListeners.set(type, fn),
-      removeEventListener: (type: string) => docListeners.delete(type),
-      querySelector: (sel: string) => (sel === '.tab-panel.is-on .page-content' ? content : null),
-      querySelectorAll: (sel: string) => {
-        if (sel === 'uni-page-body') return [uniPageBody];
-        if (sel === '.page-content, .page' || sel === '.page-content') return [content];
-        return [];
-      },
-      elementFromPoint: () => content
-    };
-
-    try {
-      const { useContentBounce, readBestScrollState } = await import('@/composables/useContentBounce');
-      useContentBounce();
-
-      expect(readBestScrollState(null)).toEqual({
-        scrollTop: 0,
-        maxScroll: 800,
-        host: 'uni-page-body'
-      });
-
-      const preventDefault = vi.fn();
-      // Top pull down
-      docListeners.get('touchstart')!({ touches: [{ clientX: 120, clientY: 200 }], target: content });
-      docListeners.get('touchmove')!({
-        touches: [{ clientX: 122, clientY: 240 }],
-        cancelable: true,
-        preventDefault
-      });
-      expect(preventDefault).toHaveBeenCalledTimes(1);
-      expect((globalThis as any).window.__bounce?.edge).toBe('top');
-      expect((globalThis as any).window.__bounce?.host).toBe('uni-page-body');
-      expect((globalThis as any).window.__bounce?.offset).toBeGreaterThan(0);
-      expect(content.style.transform).toContain('translate3d(0,');
-
-      // Release -> spring rebound -> transitionend clears inline styles
-      docListeners.get('touchend')!({});
-      expect((globalThis as any).window.__bounce?.mode).toBe('rebound');
-      expect(content.style.transition).toBe('transform 340ms cubic-bezier(.22, 1.12, .34, 1)');
-      expect(content.style.transform).toBe('translate3d(0, 0, 0)');
-      content.dispatch('transitionend', { target: content, propertyName: 'transform' });
-      expect((globalThis as any).window.__bounce?.mode).toBe('idle');
-      expect(content.style.removeProperty).toHaveBeenCalledWith('transform');
-      expect(content.style.removeProperty).toHaveBeenCalledWith('transition');
-      expect(content.style.removeProperty).toHaveBeenCalledWith('will-change');
-
-      // Bottom pull up when uni-page-body reaches maxScroll (800)
-      uniPageBody.scrollTop = 800;
-      docListeners.get('touchstart')!({ touches: [{ clientX: 120, clientY: 500 }], target: content });
-      docListeners.get('touchmove')!({
-        touches: [{ clientX: 120, clientY: 450 }],
-        cancelable: true,
-        preventDefault
-      });
-      expect((globalThis as any).window.__bounce?.edge).toBe('bottom');
-      expect((globalThis as any).window.__bounce?.offset).toBeLessThan(0);
-      docListeners.get('touchend')!({});
-      content.dispatch('transitionend', { target: content, propertyName: 'transform' });
-
-      // Horizontal swipe yields immediately and never triggers bounce
-      uniPageBody.scrollTop = 0;
-      const beforeCalls = preventDefault.mock.calls.length;
-      docListeners.get('touchstart')!({ touches: [{ clientX: 100, clientY: 300 }], target: content });
-      docListeners.get('touchmove')!({
-        touches: [{ clientX: 150, clientY: 305 }],
-        cancelable: true,
-        preventDefault
-      });
-      expect(preventDefault.mock.calls.length).toBe(beforeCalls);
-      expect((globalThis as any).window.__bounce?.mode).toBe('idle');
-
-      // Short page (maxScroll === 0): top pull works, bottom pull does not
-      uniPageBody.scrollHeight = 800;
-      uniPageBody.scrollTop = 0;
-      docListeners.get('touchstart')!({ touches: [{ clientX: 120, clientY: 200 }], target: content });
-      docListeners.get('touchmove')!({
-        touches: [{ clientX: 120, clientY: 230 }],
-        cancelable: true,
-        preventDefault
-      });
-      expect((globalThis as any).window.__bounce?.edge).toBe('top');
-      docListeners.get('touchend')!({});
-      content.dispatch('transitionend', { target: content, propertyName: 'transform' });
-
-      const beforeShortBottom = preventDefault.mock.calls.length;
-      docListeners.get('touchstart')!({ touches: [{ clientX: 120, clientY: 400 }], target: content });
-      docListeners.get('touchmove')!({
-        touches: [{ clientX: 120, clientY: 350 }],
-        cancelable: true,
-        preventDefault
-      });
-      expect(preventDefault.mock.calls.length).toBe(beforeShortBottom);
-      expect((globalThis as any).window.__bounce?.mode).toBe('idle');
-    } finally {
-      (globalThis as any).window = originalWindow;
-      (globalThis as any).document = originalDoc;
-    }
-  });
-
-  it('yields to nested inner scroller when inner still has room, and bounces at inner edge', async () => {
-    const originalWindow = (globalThis as any).window;
-    const originalDoc = (globalThis as any).document;
-    const docListeners = new Map<string, (e: any) => void>();
-
-    const content = createElement({
-      className: 'page-content',
-      scrollHeight: 800,
-      clientHeight: 800,
-      overflowY: 'visible'
-    });
     const inner = createElement({
-      className: 'inner-card',
-      scrollTop: 120,
+      className: 'inner-list',
+      scrollTop: 80,
       scrollHeight: 600,
       clientHeight: 200,
       overflowY: 'auto',
       parentElement: content
     });
 
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      rafQueue.push(() => cb(performance.now()));
+      return rafQueue.length;
+    }) as any;
+    globalThis.cancelAnimationFrame = vi.fn();
+
     (globalThis as any).window = {
       scrollY: 0,
       innerHeight: 800,
@@ -571,39 +482,66 @@ describe('useContentBounce lightweight container bounce', () => {
     (globalThis as any).document = {
       documentElement: { classList: { contains: () => false }, scrollTop: 0, scrollHeight: 800, clientHeight: 800 },
       body: { scrollTop: 0, scrollHeight: 800, clientHeight: 800 },
-      addEventListener: (type: string, fn: (e: any) => void) => docListeners.set(type, fn),
-      removeEventListener: (type: string) => docListeners.delete(type),
-      querySelector: (sel: string) => (sel === '.tab-panel.is-on .page-content' ? content : null),
-      querySelectorAll: (sel: string) => (sel.includes('.page-content') ? [content] : []),
-      elementFromPoint: () => inner
+      addEventListener: (type: string, fn: (e: any) => void, opts?: any) => {
+        listeners.push({ type, fn, active: opts?.passive === false });
+      },
+      removeEventListener: (type: string, fn: (e: any) => void) => {
+        const idx = listeners.findIndex((l) => l.type === type && l.fn === fn);
+        if (idx >= 0) listeners.splice(idx, 1);
+      },
+      querySelector: (sel: string) => {
+        if (sel === '.tab-panel.is-on .page-content') return content;
+        if (sel === 'uni-page-body') return uniPageBody;
+        return null;
+      },
+      querySelectorAll: (sel: string) => {
+        if (sel.includes('.page-content')) return [content];
+        return [];
+      },
+      elementFromPoint: () => content
+    };
+
+    const fire = (type: string, event: any) => {
+      for (const l of [...listeners]) {
+        if (l.type === type) l.fn(event);
+      }
+    };
+    const flushRaf = () => {
+      while (rafQueue.length) rafQueue.shift()!();
     };
 
     try {
       const { useContentBounce } = await import('@/composables/useContentBounce');
       useContentBounce();
 
-      const preventDefault = vi.fn();
-      // Inner not at top -> pulling down yields to inner scroll
-      docListeners.get('touchstart')!({ touches: [{ clientX: 120, clientY: 200 }], target: inner });
-      docListeners.get('touchmove')!({
-        touches: [{ clientX: 120, clientY: 240 }],
-        cancelable: true,
-        preventDefault
-      });
-      expect(preventDefault).not.toHaveBeenCalled();
-      expect((globalThis as any).window.__bounce?.mode).toBe('idle');
+      // Nested vertical scroller yields immediately
+      (globalThis as any).document.elementFromPoint = () => inner;
+      const preventInner = vi.fn();
+      fire('touchstart', { touches: [{ clientX: 120, clientY: 200 }], target: inner, timeStamp: 10 });
+      fire('touchmove', { touches: [{ clientX: 120, clientY: 250 }], cancelable: true, preventDefault: preventInner, timeStamp: 26 });
+      flushRaf();
+      expect(preventInner).not.toHaveBeenCalled();
 
-      // Inner at top -> pulling down bounces outer container
-      inner.scrollTop = 0;
-      docListeners.get('touchstart')!({ touches: [{ clientX: 120, clientY: 200 }], target: inner });
-      docListeners.get('touchmove')!({
-        touches: [{ clientX: 120, clientY: 240 }],
-        cancelable: true,
-        preventDefault
-      });
-      expect(preventDefault).toHaveBeenCalledTimes(1);
+      // Top edge pull on main page content engages original sqrt(over * 22) pull + rebound
+      (globalThis as any).document.elementFromPoint = () => content;
+      const preventTop = vi.fn();
+      fire('touchstart', { touches: [{ clientX: 120, clientY: 200 }], target: content, timeStamp: 100 });
+      fire('touchmove', { touches: [{ clientX: 120, clientY: 220 }], cancelable: true, preventDefault: preventTop, timeStamp: 116 });
+      flushRaf();
+      fire('touchmove', { touches: [{ clientX: 120, clientY: 280 }], cancelable: true, preventDefault: preventTop, timeStamp: 132 });
+      flushRaf();
+      expect(preventTop).toHaveBeenCalled();
       expect((globalThis as any).window.__bounce?.edge).toBe('top');
+      expect((globalThis as any).window.__bounce?.offset).toBeGreaterThan(0);
+      expect(content.style.transform).toContain('translate3d(0,');
+
+      // Release applies original overshoot spring REBOUND
+      fire('touchend', {});
+      expect(content.style.transition).toBe('transform 420ms cubic-bezier(.22, 1.1, .3, 1)');
+      expect(content.style.transform).toBe('');
     } finally {
+      globalThis.requestAnimationFrame = originalRaf;
+      globalThis.cancelAnimationFrame = originalCancelRaf;
       (globalThis as any).window = originalWindow;
       (globalThis as any).document = originalDoc;
     }

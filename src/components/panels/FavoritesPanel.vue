@@ -28,7 +28,7 @@
     </view>
 
     <!-- 5 类型统一分栏筛选胶囊 -->
-    <view class="fav-tabs" role="tablist" aria-label="收藏夹类型切换">
+    <view class="fav-tabs" data-horizontal-scroll role="tablist" aria-label="收藏夹类型切换">
       <button
         v-for="item in tabItems"
         :key="item.id"
