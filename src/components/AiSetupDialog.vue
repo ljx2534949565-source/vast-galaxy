@@ -280,23 +280,6 @@
           <text class="field-hint">「自动」不发送额外参数；DeepSeek 官方端点自动映射 thinking 开关，其他端点传 reasoning_effort（不支持时自动回退）。</text>
         </view>
 
-        <!-- 视觉识图能力开关 -->
-        <view class="field field-compact">
-          <view class="field-head">
-            <text class="field-label">视觉识图（多模态拍题 / 扫词）</text>
-            <button
-              class="preset-chip"
-              :class="{ 'is-on': supportsVisionDraft }"
-              @click="supportsVisionDraft = !supportsVisionDraft"
-            >{{ supportsVisionDraft ? '已开启' : '未开启' }}</button>
-          </view>
-          <text class="field-hint">
-            {{ detectVisionModel(modelDraft)
-              ? '已启发式识别该模型支持图片输入，也可手动关闭。'
-              : '未自动识别出视觉能力；若你的中转/模型支持图片，可手动开启。' }}
-          </text>
-        </view>
-
         <view v-if="keyError" class="field-error">{{ keyError }}</view>
         <template v-else>
           <view v-if="mismatch" class="field-warn is-alert">{{ mismatch }}</view>
@@ -321,7 +304,6 @@ import {
   AI_PRESETS,
   REASONING_EFFORT_OPTIONS,
   configMismatch,
-  detectVisionModel,
   filterChatModels,
   isNonChatModel,
   isValidApiBase,
@@ -368,7 +350,6 @@ const keyDraft = ref('');
 const baseDraft = ref('');
 const modelDraft = ref('');
 const reasoningEffortDraft = ref<ReasoningEffort>('auto');
-const supportsVisionDraft = ref(false);
 const keyError = ref('');
 const deleteConfirmId = ref('');
 
@@ -430,9 +411,6 @@ function loadDraftFromProfile(profile: CloudAiProfile | null) {
     baseDraft.value = profile.apiBase;
     modelDraft.value = profile.model;
     reasoningEffortDraft.value = normalizeReasoningEffort(profile.reasoningEffort);
-    supportsVisionDraft.value = typeof profile.supportsVision === 'boolean'
-      ? profile.supportsVision
-      : detectVisionModel(profile.model);
     modelsCacheDraft.value = Array.isArray(profile.modelsCache) ? [...profile.modelsCache] : [];
     modelPickerOpen.value = false;
     return;
@@ -444,9 +422,6 @@ function loadDraftFromProfile(profile: CloudAiProfile | null) {
   baseDraft.value = lab.ai.apiKey ? lab.ai.apiBase : fallbackPreset.apiBase;
   modelDraft.value = lab.ai.apiKey ? lab.ai.model : fallbackPreset.model;
   reasoningEffortDraft.value = normalizeReasoningEffort(lab.ai.reasoningEffort);
-  supportsVisionDraft.value = typeof lab.ai.supportsVision === 'boolean'
-    ? lab.ai.supportsVision
-    : detectVisionModel(modelDraft.value);
   modelsCacheDraft.value = [];
   modelPickerOpen.value = false;
 }
@@ -638,8 +613,7 @@ function submitKey() {
     apiBase: baseDraft.value,
     model: normalizeModel(modelDraft.value),
     modelsCache: modelsCacheDraft.value.length ? modelsCacheDraft.value : undefined,
-    reasoningEffort: reasoningEffortDraft.value,
-    supportsVision: supportsVisionDraft.value
+    reasoningEffort: reasoningEffortDraft.value
   });
   if (!result.ok) {
     keyError.value = result.reason;

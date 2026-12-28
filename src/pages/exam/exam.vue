@@ -972,8 +972,7 @@
       :visible="importModalOpen"
       :prompt-text="currentPromptText"
       :exam-type="activePluginId"
-      :initial-json="pendingImportJson"
-      @close="importModalOpen = false; pendingImportJson = ''"
+      @close="importModalOpen = false"
       @imported="onImportedPassage"
     />
 
@@ -1107,7 +1106,6 @@ const genError = computed(() => exam.generatingError);
 const lastRawOutput = computed(() => exam.generatingRawOutput);
 const lastTruncated = computed(() => exam.generatingTruncated);
 const currentPromptText = ref('');
-const pendingImportJson = ref('');
 let bgmSwitchedNotified = false;
 
 const activePluginLabel = computed(() => {
@@ -2071,17 +2069,6 @@ onLoad((query) => {
 
 onShow(() => {
   triggerChillBgm();
-  try {
-    const rawPending = uni.getStorageSync('ky_v1_pending_exam_import');
-    if (typeof rawPending === 'string' && rawPending.trim()) {
-      uni.removeStorageSync('ky_v1_pending_exam_import');
-      pendingImportJson.value = rawPending.trim();
-      currentPromptText.value = buildPromptPreview(exam.lastCustomConfig || DEFAULT_EXAM_CUSTOM_CONFIG);
-      importModalOpen.value = true;
-    }
-  } catch {
-    // 忽略
-  }
   const readyId = exam.consumeLastGeneratedId();
   if (readyId) {
     const readyRecord = exam.archive.find((item) => item.id === readyId);

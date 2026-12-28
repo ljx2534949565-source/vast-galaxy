@@ -13,9 +13,6 @@
       只在用户点「扫描」时按需弹权限，不提前、不后台要；不读全库内容，只读媒体库索引。
     -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission android:name="android.permission.CAMERA" />
-    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <!--
       v4.9.0：播放通知 / 锁屏控制。

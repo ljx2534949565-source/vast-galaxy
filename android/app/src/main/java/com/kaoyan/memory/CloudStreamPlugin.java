@@ -47,9 +47,6 @@ public class CloudStreamPlugin extends Plugin {
     private static final int MAX_MODELS_BODY_BYTES = 2 * 1024 * 1024;
     // 非 SSE 代理整段 JSON 响应体上限 4MB
     private static final int MAX_NON_SSE_BODY_BYTES = 4 * 1024 * 1024;
-    // 多模态 Base64 图片请求体安全上限 16MB（分块写入，防 OOM 与超长请求头/截断）
-    private static final int MAX_REQUEST_BODY_BYTES = 16 * 1024 * 1024;
-    private static final int WRITE_CHUNK_BYTES = 32 * 1024;
 
     /**
      * 流式推理弹性线程池：旧连接 disconnect() 后即便底层 Socket 慢退，
@@ -100,17 +97,7 @@ public class CloudStreamPlugin extends Plugin {
         }
 
         final Map<String, String> headerMap = copyHeaders(headers);
-        final String payloadText;
-        try {
-            payloadText = body.toString();
-        } catch (OutOfMemoryError oom) {
-            call.reject("图片或请求体过大，请减少图片数量后重试", "REQUEST_TOO_LARGE");
-            return;
-        }
-        if (payloadText.length() > MAX_REQUEST_BODY_BYTES) {
-            call.reject("请求体超过 16MB 安全上限，请减少图片数量或换用更小图片", "REQUEST_TOO_LARGE");
-            return;
-        }
+        final String payloadText = body.toString();
 
         worker.execute(() -> {
             HttpURLConnection conn = null;
@@ -141,32 +128,10 @@ public class CloudStreamPlugin extends Plugin {
                     conn.setRequestProperty(entry.getKey(), entry.getValue());
                 }
 
-                byte[] payload;
-                try {
-                    payload = payloadText.getBytes(StandardCharsets.UTF_8);
-                } catch (OutOfMemoryError oom) {
-                    emitDoneWithError(mySeq, "图片数据过大导致内存不足，请减少图片数量后重试");
-                    call.reject("请求体过大导致内存不足", "REQUEST_TOO_LARGE");
-                    return;
-                }
-                if (payload.length > MAX_REQUEST_BODY_BYTES) {
-                    emitDoneWithError(mySeq, "请求体超过 16MB 安全上限，请减少图片数量后重试");
-                    call.reject("请求体超过 16MB 上限", "REQUEST_TOO_LARGE");
-                    return;
-                }
-                // 含大图 Base64 时使用分块写入缓冲，避免一次性 flush 卡顿或 OOM
+                byte[] payload = payloadText.getBytes(StandardCharsets.UTF_8);
                 conn.setFixedLengthStreamingMode(payload.length);
                 try (OutputStream os = conn.getOutputStream()) {
-                    int offset = 0;
-                    while (offset < payload.length) {
-                        if (!isCurrentSeq(mySeq)) {
-                            call.reject("请求已取消", "STREAM_CANCELLED");
-                            return;
-                        }
-                        int len = Math.min(WRITE_CHUNK_BYTES, payload.length - offset);
-                        os.write(payload, offset, len);
-                        offset += len;
-                    }
+                    os.write(payload);
                     os.flush();
                 }
 

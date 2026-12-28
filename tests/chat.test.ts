@@ -325,8 +325,7 @@ describe('aiRuntime 未读绿点与三合一状态机', () => {
     expect(settings.aiFeatures.aiReadToolsEnabled).toBe(true);
 
     // 形态切换：最小化/关闭抽屉不重置 chatRunning
-    rt.initFromLab();
-    rt.ensureActiveSession().running = true;
+    rt.chatRunning = true;
     rt.setFullScreenAiActive(true);
     rt.minimizeFullScreenAiToOrb();
     expect(rt.fullScreenAiActive).toBe(false);
@@ -341,7 +340,7 @@ describe('aiRuntime 未读绿点与三合一状态机', () => {
     expect(rt.consumeRequestedTab()).toBe(1);
     expect(rt.consumePendingOpenChatView()).toBe(true);
     expect(rt.chatRunning).toBe(true);
-    rt.ensureActiveSession().running = false;
+    rt.chatRunning = false;
 
     // 模拟第一轮返回 tool_call、第二轮 HTTP 400 触发流式兜底
     let callCount = 0;

@@ -106,7 +106,6 @@ const props = defineProps<{
   visible: boolean;
   promptText: string;
   examType?: ExamTypeId;
-  initialJson?: string;
 }>();
 
 const promptSectionTitle = computed(() => {
@@ -203,9 +202,6 @@ watch(
     if (isOpen) {
       errorMsg.value = '';
       promptCopied.value = false;
-      if (props.initialJson && props.initialJson.trim() && !jsonInput.value.trim()) {
-        jsonInput.value = props.initialJson.trim();
-      }
     } else {
       clearCopyTimer();
       promptCopied.value = false;

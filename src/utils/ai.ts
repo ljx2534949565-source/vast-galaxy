@@ -23,28 +23,6 @@ export const REASONING_EFFORT_OPTIONS: ReadonlyArray<{
   { value: 'high', label: '深度', shortLabel: '高' }
 ];
 
-/** 启发式识别常见支持视觉识图的模型名 */
-const VISION_MODEL_RE = /(?:^|[-_/:.])(gemini|gpt-4o|gpt-4\.1|gpt-4-turbo|gpt-4-vision|gpt-5|claude-3|claude-4|qwen-?vl|qwen2\.5-vl|qwen3-vl|glm-4v|glm-4\.5v|internvl|pixtral|llava|minicpm-v|doubao-vision|step-1v|yi-vision|o3|o4-mini)/i;
-
-export function detectVisionModel(modelId: string): boolean {
-  const text = typeof modelId === 'string' ? modelId.trim() : '';
-  if (!text) return false;
-  // 排除明确仅文本/非视觉的衍生模型
-  if (/(embedding|embed|tts|whisper|rerank|moderation)/i.test(text)) return false;
-  return VISION_MODEL_RE.test(text);
-}
-
-/** 判定当前云端配置是否支持视觉识图（手动显式配置优先，未设置时按模型名启发式识别） */
-export function isVisionEnabled(config?: {
-  provider?: AiProvider | null;
-  model?: string;
-  supportsVision?: boolean;
-}): boolean {
-  if (!config || config.provider !== 'cloud') return false;
-  if (typeof config.supportsVision === 'boolean') return config.supportsVision;
-  return detectVisionModel(config.model || '');
-}
-
 export function normalizeReasoningEffort(value: unknown): ReasoningEffort {
   return value === 'none' || value === 'low' || value === 'medium' || value === 'high'
     ? value
@@ -163,8 +141,6 @@ export interface CloudAiProfile {
   modelsCache?: string[];
   /** 思考强度：auto 不传参 / none 关闭 / low / medium / high */
   reasoningEffort?: ReasoningEffort;
-  /** 是否支持多模态视觉识图（未设置时按模型名自动启发式识别） */
-  supportsVision?: boolean;
   updatedAt: number;
 }
 
@@ -179,8 +155,6 @@ export interface AiConfig {
   model: string;
   /** 激活配置的思考强度镜像（默认 auto） */
   reasoningEffort?: ReasoningEffort;
-  /** 激活配置的视觉识图能力镜像（未设置时按模型名启发式识别） */
-  supportsVision?: boolean;
   /** 多套云端配置列表（仅存本机 ky_v1_ai，绝不进入备份包） */
   profiles: CloudAiProfile[];
   /** 当前激活的云端配置 ID；顶层 apiKey/apiBase/model 始终与它镜像同步 */
@@ -326,7 +300,6 @@ function normalizeProfile(raw: unknown, index: number, usedIds: Set<string>): Cl
   usedIds.add(id);
   const modelsCache = sanitizeModelsCache(item.modelsCache);
   const reasoningEffort = normalizeReasoningEffort(item.reasoningEffort);
-  const supportsVision = typeof item.supportsVision === 'boolean' ? item.supportsVision : undefined;
   const profile: CloudAiProfile = {
     id,
     name: normalizeProfileName(item.name, providerId, index),
@@ -335,7 +308,6 @@ function normalizeProfile(raw: unknown, index: number, usedIds: Set<string>): Cl
     apiKey,
     model,
     reasoningEffort,
-    ...(supportsVision !== undefined ? { supportsVision } : {}),
     updatedAt: Number.isFinite(Number(item.updatedAt)) ? Number(item.updatedAt) : 0
   };
   if (modelsCache !== undefined) profile.modelsCache = modelsCache;
@@ -395,7 +367,6 @@ export function migrateAiConfig(raw: unknown): AiConfig {
       apiBase: active.apiBase,
       model: active.model,
       reasoningEffort: normalizeReasoningEffort(active.reasoningEffort),
-      ...(typeof active.supportsVision === 'boolean' ? { supportsVision: active.supportsVision } : {}),
       profiles,
       activeProfileId: active.id,
       guideAt,
@@ -443,7 +414,6 @@ export interface CloudProfileInput {
   model: string;
   modelsCache?: string[];
   reasoningEffort?: ReasoningEffort;
-  supportsVision?: boolean;
 }
 
 /** 新增或更新一套云端配置，并设为激活项（顶层 apiKey/apiBase/model/reasoningEffort 同步镜像） */
@@ -470,11 +440,6 @@ export function upsertCloudProfile(
     : existingIdx >= 0
       ? normalizeReasoningEffort(profiles[existingIdx].reasoningEffort)
       : normalizeReasoningEffort(config.reasoningEffort);
-  const supportsVision = typeof input.supportsVision === 'boolean'
-    ? input.supportsVision
-    : existingIdx >= 0
-      ? profiles[existingIdx].supportsVision
-      : config.supportsVision;
 
   let profile: CloudAiProfile;
   if (existingIdx >= 0) {
@@ -490,7 +455,6 @@ export function upsertCloudProfile(
       apiKey,
       model,
       reasoningEffort,
-      ...(typeof supportsVision === 'boolean' ? { supportsVision } : {}),
       updatedAt: at,
       ...(modelsCache !== undefined ? { modelsCache } : {})
     };
@@ -505,7 +469,6 @@ export function upsertCloudProfile(
       apiKey,
       model,
       reasoningEffort,
-      ...(typeof supportsVision === 'boolean' ? { supportsVision } : {}),
       updatedAt: at,
       ...(modelsCache !== undefined ? { modelsCache } : {})
     };
@@ -519,7 +482,6 @@ export function upsertCloudProfile(
       apiKey: profile.apiKey,
       model: profile.model,
       reasoningEffort: normalizeReasoningEffort(profile.reasoningEffort),
-      ...(typeof profile.supportsVision === 'boolean' ? { supportsVision: profile.supportsVision } : {}),
       profiles,
       activeProfileId: profile.id
     },
@@ -538,7 +500,6 @@ export function selectCloudProfile(config: AiConfig, profileId: string): AiConfi
     apiKey: target.apiKey,
     model: target.model,
     reasoningEffort: normalizeReasoningEffort(target.reasoningEffort),
-    ...(typeof target.supportsVision === 'boolean' ? { supportsVision: target.supportsVision } : { supportsVision: undefined }),
     profiles,
     activeProfileId: target.id
   };

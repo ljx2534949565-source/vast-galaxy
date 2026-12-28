@@ -169,43 +169,6 @@
 
         <!-- ═══ 模式 1：AI 对话 ═══ -->
         <template v-if="aiRuntime.orbMode === 'chat'">
-          <!-- 会话管理快捷条（同脑多会话，切换不中断后台生成） -->
-          <view class="aao-sess-bar">
-            <button class="aao-sess-toggle" @click="orbSessionListOpen = !orbSessionListOpen">
-              <text>会话 ({{ aiRuntime.sessions.length }})</text>
-              <text v-if="otherOrbUnread > 0" class="aao-sess-unread">{{ otherOrbUnread }}</text>
-              <text v-else-if="otherOrbRunning > 0" class="aao-sess-run-dot" aria-hidden="true" />
-            </button>
-            <text class="aao-sess-cur">{{ currentOrbSessionTitle }}</text>
-            <button class="aao-sess-new" @click="onOrbNewSession">+ 新话题</button>
-          </view>
-
-          <!-- 悬浮球历史会话列表 -->
-          <view v-if="orbSessionListOpen" class="aao-sess-drawer">
-            <view
-              v-for="sess in aiRuntime.sortedSessions"
-              :key="sess.id"
-              class="aao-sess-item"
-              :class="{ 'is-active': sess.id === aiRuntime.activeSessionId }"
-              @click="onOrbSwitchSession(sess.id)"
-            >
-              <view class="aao-sess-main">
-                <view class="aao-sess-top">
-                  <text v-if="sess.pinned" class="aao-sess-pin">顶</text>
-                  <text class="aao-sess-name">{{ sess.title }}</text>
-                  <text v-if="sess.running" class="aao-sess-tag is-run">生成中</text>
-                  <text v-else-if="sess.unreadCount > 0" class="aao-sess-tag is-new">新回复</text>
-                </view>
-                <text class="aao-sess-sub">{{ sess.messages.length }} 条消息</text>
-              </view>
-              <view class="aao-sess-acts" @click.stop>
-                <button class="aao-sess-act" @click="aiRuntime.togglePinSession(sess.id)">{{ sess.pinned ? '取消' : '置顶' }}</button>
-                <button class="aao-sess-act" @click="onOrbRenameSession(sess)">改名</button>
-                <button class="aao-sess-act is-del" @click="onOrbDeleteSession(sess)">删</button>
-              </view>
-            </view>
-          </view>
-
           <!-- 快捷提问气泡 -->
           <view class="aao-quick-row">
             <button
@@ -255,7 +218,6 @@
                 </view>
 
                 <view v-else class="aao-rich-body">
-                  <ChatImageThumbnails v-if="msg.role === 'user' && msg.imageIds && msg.imageIds.length" :images="msg.imageIds" />
                   <SafeMarkdownView :content="msg.content" />
                   <text
                     v-if="msg.pending"
@@ -354,15 +316,6 @@
                   class="aao-msg-act-btn"
                   @click="copyPlainText(msg.content, '已复制回复')"
                 >复制</button>
-                <button
-                  v-if="hasExamImportJson(msg.content)"
-                  class="aao-msg-act-btn"
-                  @click="sendToExamImport(msg.content)"
-                >📄 导入真题</button>
-                <button
-                  class="aao-msg-act-btn"
-                  @click="onOrbDeleteMessage(msg.id)"
-                >删除</button>
               </view>
 
               <!-- 截断一键续写提示条 -->
@@ -409,31 +362,15 @@
             >停止生成</button>
           </view>
 
-          <!-- 输入区上方待发图片缩略图条 + 拍照快捷胶囊 -->
-          <ChatImageBar
-            :items="pendingImages"
-            @remove="removePendingImage"
-            @preset="applyImagePreset"
-          />
-
           <!-- 输入区 -->
           <view class="aao-input-bar">
-            <button
-              class="aao-img-btn"
-              :class="{ 'is-disabled': !canAttachImage }"
-              :disabled="generating"
-              aria-label="拍照或选择图片"
-              @click="onPickImages"
-            >
-              <text>📷</text>
-            </button>
             <textarea
               v-model="inputText"
               class="aao-input"
               :maxlength="800"
               :auto-height="true"
               confirm-type="send"
-              placeholder="问难句、拍题扫词，或“帮我收藏这个词”…"
+              placeholder="问难句、问选哪题，或说“帮我收藏这个词”…"
               aria-label="向 AI 助教提问"
               @confirm="onSend"
             />
@@ -448,7 +385,7 @@
             <button
               v-else
               class="aao-send-btn"
-              :disabled="!inputText.trim() && pendingImages.length === 0"
+              :disabled="!inputText.trim()"
               aria-label="发送消息"
               @click="onSend"
             >
@@ -648,12 +585,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
-import ChatImageBar, { type PendingChatImage } from '@/components/ChatImageBar.vue';
-import ChatImageThumbnails from '@/components/ChatImageThumbnails.vue';
 import SafeMarkdownView from '@/components/SafeMarkdownView.vue';
 import StoryTheaterModal from '@/components/StoryTheaterModal.vue';
-import { saveImage } from '@/utils/imageStore';
-import { MAX_CHAT_IMAGES_PER_MESSAGE, pickChatImages } from '@/utils/photo';
 import { REASONING_EFFORT_OPTIONS, normalizeReasoningEffort } from '@/utils/ai';
 import { useTTS } from '@/composables/useTTS';
 import { getRareMeaning } from '@/data/rareMeanings';
@@ -751,65 +684,6 @@ const drawerDynamicStyle = computed<Record<string, string>>(() => {
 });
 
 const inputText = ref('');
-const orbSessionListOpen = ref(false);
-const pendingImages = ref<PendingChatImage[]>([]);
-const currentOrbSessionTitle = computed(() => aiRuntime.activeSession?.title || '新话题');
-const otherOrbUnread = computed(() =>
-  aiRuntime.sessions.reduce((sum, s) => sum + (s.id !== aiRuntime.activeSessionId ? s.unreadCount : 0), 0)
-);
-const otherOrbRunning = computed(() =>
-  aiRuntime.sessions.filter((s) => s.id !== aiRuntime.activeSessionId && s.running).length
-);
-
-function onOrbNewSession() {
-  stopSpeaking();
-  aiRuntime.createSession();
-  orbSessionListOpen.value = false;
-  scrollToBottom();
-}
-
-function onOrbSwitchSession(id: string) {
-  stopSpeaking();
-  aiRuntime.switchSession(id);
-  orbSessionListOpen.value = false;
-  scrollToBottom();
-}
-
-function onOrbRenameSession(sess: { id: string; title: string }) {
-  uni.showModal({
-    title: '重命名话题',
-    editable: true,
-    placeholderText: '输入新标题（最多 32 字）',
-    content: sess.title,
-    success: (res) => {
-      if (res.confirm && typeof res.content === 'string' && res.content.trim()) {
-        aiRuntime.renameSession(sess.id, res.content.trim());
-      }
-    }
-  });
-}
-
-function onOrbDeleteSession(sess: { id: string; title: string }) {
-  uni.showModal({
-    title: '删除话题',
-    content: `删除「${sess.title}」及未引用图片？`,
-    confirmText: '删除',
-    confirmColor: '#d9556d',
-    success: (res) => {
-      if (res.confirm) {
-        aiRuntime.deleteSession(sess.id);
-        scrollToBottom();
-      }
-    }
-  });
-}
-
-function onOrbDeleteMessage(msgId: string) {
-  const sid = aiRuntime.activeSessionId;
-  if (!sid) return;
-  aiRuntime.deleteMessage(sid, msgId);
-}
-const canAttachImage = computed(() => activeEngine.value === 'cloud' && lab.cloudReady && lab.activeSupportsVision);
 const speakingId = ref('');
 const selectedStoryWords = ref<WordItem[]>([]);
 const expandedHistoryId = ref('');
@@ -1129,99 +1003,18 @@ function onQuickPrompt(text: string) {
   }
 }
 
-function removePendingImage(idx: number) {
-  pendingImages.value.splice(idx, 1);
-}
-
-async function onPickImages() {
-  if (generating.value) return;
-  if (activeEngine.value === 'local' || !lab.cloudReady) {
-    uni.showToast({ title: '本地纯文本模式不支持发图，请切换支持识图的云端模型', icon: 'none', duration: 2400 });
-    return;
-  }
-  if (!lab.activeSupportsVision) {
-    uni.showToast({ title: `当前模型「${lab.ai.model}」未开启视觉识图，可在配置弹窗打开开关`, icon: 'none', duration: 2600 });
-    return;
-  }
-  const remain = MAX_CHAT_IMAGES_PER_MESSAGE - pendingImages.value.length;
-  if (remain <= 0) {
-    uni.showToast({ title: `单条最多发送 ${MAX_CHAT_IMAGES_PER_MESSAGE} 张图片`, icon: 'none' });
-    return;
-  }
-  try {
-    const picked = await pickChatImages({ count: remain, sourceType: ['album', 'camera'] });
-    for (const img of picked) {
-      pendingImages.value.push({
-        key: `op_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        ...img
-      });
-    }
-    scrollToBottom();
-  } catch (err) {
-    uni.showToast({ title: (err as Error)?.message || '选图失败', icon: 'none' });
-  }
-}
-
-function applyImagePreset(mode: 'explain' | 'scan_words' | 'transcribe_exam') {
-  if (mode === 'explain') {
-    inputText.value = '请仔细看图中的题目，给出正确答案、关键证据句定位以及清晰的中文精讲解析。';
-  } else if (mode === 'scan_words') {
-    inputText.value = '请识别图片中的考研重点英文单词（最多 8 个），逐一调用 lookup_word_location 查询它们在我 2192 词库中的 Unit·Lesson 定位与释义；如果发现明显高频难词，可询问我是否收藏或加入错题本。';
-  } else {
-    inputText.value = '请将图片中的英文阅读文章精准转录为英语二真题工坊可直接导入的合法 JSON（包含 title、topic、paragraphs、translations、questions 字段，若图中没有题目则按英语二 Part A 风格补出 5 道四选题），用 ```json 代码块输出。';
-  }
-}
-
-function hasExamImportJson(raw: string): boolean {
-  const s = String(raw || '');
-  return s.includes('"paragraphs"') && (s.includes('"questions"') || s.includes('"title"'));
-}
-
-function sendToExamImport(raw: string) {
-  const match = String(raw || '').match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const jsonText = (match ? match[1] : raw).trim();
-  try {
-    uni.setStorageSync('ky_v1_pending_exam_import', jsonText);
-  } catch {
-    // 忽略
-  }
-  closeDrawer();
-  uni.navigateTo({ url: '/pages/exam/exam?import=1' });
-}
-
 async function onSend(arg?: unknown) {
   const forceInterrupt = arg === true;
   const prompt = inputText.value.trim();
-  const imgs = [...pendingImages.value];
-  if (!prompt && !imgs.length) return;
+  if (!prompt) return;
   if (generating.value && !forceInterrupt) return;
   inputText.value = '';
-  pendingImages.value = [];
   scrollToBottom();
-  if (imgs.length > 0) {
-    const savedRefs = await Promise.all(
-      imgs.map((item) => saveImage({
-        dataUrl: item.dataUrl,
-        mimeType: item.mimeType,
-        width: item.width,
-        height: item.height,
-        bytes: item.bytes
-      }))
-    );
-    await aiRuntime.sendMessage(prompt, {
-      engine: activeEngine.value,
-      source: 'orb',
-      forceInterrupt,
-      imageIds: savedRefs,
-      imageDataUrls: imgs.map((i) => i.dataUrl)
-    });
-  } else {
-    await aiRuntime.sendMessage(prompt, {
-      engine: activeEngine.value,
-      source: 'orb',
-      forceInterrupt
-    });
-  }
+  await aiRuntime.sendMessage(prompt, {
+    engine: activeEngine.value,
+    source: 'orb',
+    forceInterrupt
+  });
   scrollToBottom();
 }
 
@@ -3058,22 +2851,6 @@ onBeforeUnmount(() => {
   transition: transform 120ms ease, opacity 120ms ease;
 }
 .aao-send-btn::after { border: 0; }
-.aao-img-btn {
-  flex: 0 0 auto;
-  width: 60rpx;
-  height: 60rpx;
-  margin: 0;
-  padding: 0;
-  border-radius: 18rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  font-size: 26rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.aao-img-btn::after { border: 0; }
-.aao-img-btn.is-disabled { opacity: 0.48; }
 .aao-send-btn:active { transform: scale(0.94); }
 .aao-send-btn[disabled] { opacity: 0.42; }
 .aao-send-btn.is-stop {
@@ -3086,134 +2863,6 @@ onBeforeUnmount(() => {
   border-radius: 5rpx;
   background: var(--danger);
 }
-
-/* ── 悬浮球多会话条与列表 ── */
-.aao-sess-bar {
-  display: flex;
-  align-items: center;
-  gap: 8rpx;
-  padding: 6rpx 22rpx 8rpx;
-}
-.aao-sess-toggle {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6rpx;
-  margin: 0;
-  padding: 5rpx 14rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  color: var(--text);
-  font-size: 18rpx;
-  font-weight: 700;
-  line-height: 1.25;
-}
-.aao-sess-toggle::after { border: 0; }
-.aao-sess-unread {
-  padding: 0 8rpx;
-  border-radius: 999rpx;
-  background: #22c55e;
-  color: #fff;
-  font-size: 16rpx;
-  font-weight: 800;
-}
-.aao-sess-run-dot {
-  width: 10rpx;
-  height: 10rpx;
-  border-radius: 50%;
-  background: var(--accent);
-}
-.aao-sess-cur {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-secondary);
-  font-size: 18rpx;
-}
-.aao-sess-new {
-  flex: 0 0 auto;
-  margin: 0;
-  padding: 5rpx 14rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid rgba(var(--accent-rgb), 0.42);
-  background: rgba(var(--accent-rgb), 0.14);
-  color: var(--accent-ink);
-  font-size: 18rpx;
-  font-weight: 740;
-  line-height: 1.25;
-}
-.aao-sess-new::after { border: 0; }
-.aao-sess-drawer {
-  max-height: 280rpx;
-  overflow-y: auto;
-  margin: 0 22rpx 8rpx;
-  padding: 10rpx;
-  border-radius: 16rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  display: flex;
-  flex-direction: column;
-  gap: 8rpx;
-}
-.aao-sess-item {
-  display: flex;
-  align-items: center;
-  gap: 8rpx;
-  padding: 10rpx 12rpx;
-  border-radius: 12rpx;
-  border: 1rpx solid transparent;
-  background: var(--surface);
-}
-.aao-sess-item.is-active {
-  border-color: rgba(var(--accent-rgb), 0.5);
-  background: rgba(var(--accent-rgb), 0.12);
-}
-.aao-sess-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2rpx; }
-.aao-sess-top { display: flex; align-items: center; gap: 6rpx; min-width: 0; }
-.aao-sess-pin {
-  flex: 0 0 auto;
-  padding: 0 6rpx;
-  border-radius: 6rpx;
-  background: rgba(245, 158, 11, 0.2);
-  color: #b45309;
-  font-size: 15rpx;
-  font-weight: 750;
-}
-.aao-sess-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 19rpx;
-  font-weight: 700;
-  color: var(--text);
-}
-.aao-sess-tag {
-  flex: 0 0 auto;
-  padding: 0 8rpx;
-  border-radius: 999rpx;
-  font-size: 15rpx;
-  font-weight: 750;
-}
-.aao-sess-tag.is-run { background: rgba(var(--accent-rgb), 0.18); color: var(--accent-ink); }
-.aao-sess-tag.is-new { background: rgba(34, 197, 94, 0.2); color: #15803d; }
-.aao-sess-sub { font-size: 16rpx; color: var(--text-secondary); }
-.aao-sess-acts { flex: 0 0 auto; display: flex; align-items: center; gap: 4rpx; }
-.aao-sess-act {
-  margin: 0;
-  padding: 4rpx 8rpx;
-  border-radius: 8rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  color: var(--text-secondary);
-  font-size: 16rpx;
-  line-height: 1.2;
-}
-.aao-sess-act::after { border: 0; }
-.aao-sess-act.is-del { color: #d9556d; border-color: rgba(217, 85, 109, 0.3); }
 
 @media (prefers-reduced-motion: reduce) {
   .aao-orb-anchor.is-snapping,
@@ -3269,16 +2918,6 @@ html.has-photo.photo-dark .ai-agent-orb-root .aao-story-rare {
 }
 html.glass-liquid .ai-agent-orb-root .aao-drawer {
   border-color: var(--glass-edge);
-}
-html[data-theme="dark"] .ai-agent-orb-root .aao-sess-tag.is-new,
-html.has-photo.photo-dark .ai-agent-orb-root .aao-sess-tag.is-new {
-  color: #86efac;
-  background: rgba(34, 197, 94, 0.24);
-}
-html[data-theme="dark"] .ai-agent-orb-root .aao-sess-pin,
-html.has-photo.photo-dark .ai-agent-orb-root .aao-sess-pin {
-  color: #fcd34d;
-  background: rgba(245, 158, 11, 0.24);
 }
 html.glass-off .ai-agent-orb-root .aao-drawer {
   background: var(--dialog-fill);
