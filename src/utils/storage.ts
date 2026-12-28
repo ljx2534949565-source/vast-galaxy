@@ -44,10 +44,13 @@ import {
   sanitizeExamArchive,
   sanitizeExamPresets,
   sanitizeLoreCards,
+  sanitizeVocabUpgrades,
   type ExamPreset,
+  type FavoriteExamReportItem,
   type LoreCard,
   type ReadingPassageRecord,
-  type WordFavoriteItem
+  type WordFavoriteItem,
+  type WritingPart
 } from './examStudio';
 
 import { mapWordIdV1ToV2 } from '@/data/wordIdMapV1ToV2';
@@ -75,7 +78,8 @@ export const STORAGE_KEYS = {
   knownWords: 'ky_v1_known_words',
   wordAiNotes: 'ky_v1_word_ai_notes',
   favoriteAiReplies: 'ky_v1_favorite_ai_replies',
-  favoriteStories: 'ky_v1_favorite_stories'
+  favoriteStories: 'ky_v1_favorite_stories',
+  favoriteExamReports: 'ky_v1_favorite_exam_reports'
 } as const;
 
 export interface FavoriteAiReplyItem {
@@ -303,6 +307,7 @@ export interface BackupPayload {
     wordAiNotes?: Record<string, WordAiNoteItem>;
     favoriteAiReplies?: FavoriteAiReplyItem[];
     favoriteStories?: FavoriteStoryItem[];
+    favoriteExamReports?: FavoriteExamReportItem[];
   };
 }
 
@@ -1138,6 +1143,81 @@ export function saveFavoriteStories(items: FavoriteStoryItem[]): void {
   write(STORAGE_KEYS.favoriteStories, sanitizeFavoriteStories(items));
 }
 
+const DATA_IMAGE_URI_CLEAN_RE = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi;
+
+/** 清洗写译精批报告/范句收藏列表：去重、剔除任何 Base64、按 favoritedAt 倒序保留最新 200 条 */
+export function sanitizeFavoriteExamReports(value: unknown): FavoriteExamReportItem[] {
+  if (!Array.isArray(value)) return [];
+  const clean: FavoriteExamReportItem[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const item = raw as Partial<FavoriteExamReportItem>;
+    const id = typeof item.id === 'string' ? item.id.trim().slice(0, FAVORITE_ID_MAX) : '';
+    const passageId = typeof item.passageId === 'string' ? item.passageId.trim().slice(0, FAVORITE_ID_MAX) : '';
+    const examType: 'translation' | 'writing' = item.examType === 'translation' ? 'translation' : 'writing';
+    const title = typeof item.title === 'string'
+      ? item.title.replace(DATA_IMAGE_URI_CLEAN_RE, '').trim().slice(0, 160)
+      : '';
+    const referenceModel = typeof item.referenceModel === 'string'
+      ? item.referenceModel.replace(DATA_IMAGE_URI_CLEAN_RE, '').trim().slice(0, 8000)
+      : '';
+    const overallComment = typeof item.overallComment === 'string'
+      ? item.overallComment.replace(DATA_IMAGE_URI_CLEAN_RE, '').trim().slice(0, 2000)
+      : '';
+    const highlightSentences = Array.isArray(item.highlightSentences)
+      ? item.highlightSentences
+        .map((s) => (typeof s === 'string' ? s.replace(DATA_IMAGE_URI_CLEAN_RE, '').trim().slice(0, 500) : ''))
+        .filter(Boolean)
+        .slice(0, 12)
+      : [];
+    if (!id || (!referenceModel && !highlightSentences.length && !overallComment)) continue;
+    const maxScore = Number.isFinite(Number(item.maxScore)) && Number(item.maxScore) > 0
+      ? Math.round(Number(item.maxScore) * 10) / 10
+      : 15;
+    const score = Number.isFinite(Number(item.score))
+      ? Math.max(0, Math.min(maxScore, Math.round(Number(item.score) * 10) / 10))
+      : 0;
+    const bandLabel = typeof item.bandLabel === 'string' ? item.bandLabel.trim().slice(0, 40) : '精批收藏';
+    const writingPart: WritingPart | undefined =
+      item.writingPart === 'small' || item.writingPart === 'big' ? item.writingPart : undefined;
+    const vocabUpgrades = sanitizeVocabUpgrades(item.vocabUpgrades);
+    clean.push({
+      id,
+      passageId: passageId || id,
+      examType,
+      ...(writingPart ? { writingPart } : {}),
+      title: title || (examType === 'translation' ? '英译汉精批' : '英语二写作精批'),
+      score,
+      maxScore,
+      bandLabel: bandLabel || '精批收藏',
+      ...(overallComment ? { overallComment } : {}),
+      referenceModel,
+      ...(highlightSentences.length ? { highlightSentences } : {}),
+      ...(vocabUpgrades.length ? { vocabUpgrades } : {}),
+      createdAt: sanitizeTimestamp(item.createdAt),
+      favoritedAt: sanitizeTimestamp(item.favoritedAt)
+    });
+  }
+  clean.sort((a, b) => (b.favoritedAt - a.favoritedAt) || (b.createdAt - a.createdAt));
+  const deduped: FavoriteExamReportItem[] = [];
+  const seen = new Set<string>();
+  for (const item of clean) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    deduped.push(item);
+    if (deduped.length >= FAVORITE_LIST_LIMIT) break;
+  }
+  return deduped;
+}
+
+export function getFavoriteExamReports(): FavoriteExamReportItem[] {
+  return sanitizeFavoriteExamReports(read<unknown>(STORAGE_KEYS.favoriteExamReports, []));
+}
+
+export function saveFavoriteExamReports(items: FavoriteExamReportItem[]): void {
+  write(STORAGE_KEYS.favoriteExamReports, sanitizeFavoriteExamReports(items));
+}
+
 export function getExamArchive(): ReadingPassageRecord[] {
   return sanitizeExamArchive(read<unknown>(STORAGE_KEYS.examArchive, []));
 }
@@ -1600,6 +1680,7 @@ export function initStorage(): void {
   writeIfEmpty(STORAGE_KEYS.wordAiNotes, {});
   writeIfEmpty(STORAGE_KEYS.favoriteAiReplies, []);
   writeIfEmpty(STORAGE_KEYS.favoriteStories, []);
+  writeIfEmpty(STORAGE_KEYS.favoriteExamReports, []);
 }
 
 /**
@@ -1655,7 +1736,8 @@ export function exportBackup(): string {
       knownWords: getKnownWords(),
       wordAiNotes: getWordAiNotes(),
       favoriteAiReplies: getFavoriteAiReplies(),
-      favoriteStories: getFavoriteStories()
+      favoriteStories: getFavoriteStories(),
+      favoriteExamReports: getFavoriteExamReports()
     }
   };
   return JSON.stringify(payload, null, 2);
@@ -1842,6 +1924,9 @@ export function importBackup(json: string): { progressCount: number; mistakeCoun
   }
   if (parsed.data.favoriteStories !== undefined) {
     saveFavoriteStories(sanitizeFavoriteStories(parsed.data.favoriteStories));
+  }
+  if (parsed.data.favoriteExamReports !== undefined) {
+    saveFavoriteExamReports(sanitizeFavoriteExamReports(parsed.data.favoriteExamReports));
   }
   write(STORAGE_KEYS.meta, { schemaVersion: SCHEMA_VERSION, updatedAt: new Date().toISOString() });
   return { progressCount: Object.keys(progress).length, mistakeCount: mistakes.length };

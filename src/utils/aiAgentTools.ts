@@ -208,10 +208,37 @@ export function buildAgentSystemPrompt(
     const baseGuard =
       '重要原则：普通闲聊、打招呼（如「你好」「在吗」）或可直接回答的问题，严禁调用任何工具，直接用简体中文自然回复；仅当用户明确查询学情、查词定位、收藏/加错题或需要实时联网检索时才按需调用工具。';
 
+    const visionGuidanceLines: string[] = [];
+    const hasLookup = activeIds.includes('lookup_word_location');
+    const enabledWordWriteTools = (['favorite_word', 'add_word_mistake'] as const).filter((id) =>
+      activeIds.includes(id)
+    );
+    if (hasLookup || enabledWordWriteTools.length > 0) {
+      const steps: string[] = [];
+      if (hasLookup) {
+        steps.push('调用 lookup_word_location 定位 2192 词库及 Unit·Lesson 坐标');
+      }
+      if (enabledWordWriteTools.length > 0) {
+        steps.push(`按需调用 ${enabledWordWriteTools.join(' / ')}（均走可撤销回执机制）`);
+      }
+      visionGuidanceLines.push(
+        `拍照扫词联动：当用户上传词表或书页照片要求扫词时，先识别图片中的考研重点英文词汇，${steps.join('，并')}，同时在一次回复中清晰列出词库坐标与核心释义。`
+      );
+    }
+    visionGuidanceLines.push(
+      [
+        '拍照转录阅读：当用户拍摄纸质英语阅读文章要求转录时，请提取规整的英文段落，并用如下协议块输出以便一键导入真题工坊：',
+        '<<<EXAM_IMPORT>>>',
+        '{"title":"文章标题","paragraphs":["第一段...","第二段..."]}',
+        '<<<END_EXAM_IMPORT>>>'
+      ].join('\n')
+    );
+
     if (protocol === 'text') {
       sections.push(
         [
           baseGuard,
+          ...visionGuidanceLines,
           '仅在确实需要时调用以下已启用工具（仅限下列工具）：',
           ...toolLines,
           '调用工具时请输出独立代码块：',
@@ -224,6 +251,7 @@ export function buildAgentSystemPrompt(
       sections.push(
         [
           baseGuard,
+          ...visionGuidanceLines,
           '你可以按需通过标准 function calling 调用以下已启用工具（仅限下列工具）：',
           ...toolLines,
           '严禁在回复正文中输出任何 JSON 工具调用代码、tool_call 标记或特殊控制符号。'
@@ -235,9 +263,13 @@ export function buildAgentSystemPrompt(
   return sections.join('\n\n');
 }
 
+export type AgentMessageContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
 export interface AgentMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
-  content: string | null;
+  content: string | AgentMessageContentPart[] | null;
   tool_call_id?: string;
   name?: string;
   tool_calls?: unknown[];
@@ -1209,6 +1241,26 @@ export async function runToolFollowUp(
   }
 
   // 双保险降级：不带 tools，把工具返回的结构化数据作为 user 消息喂给流式对话
+  const flattenContent = (content: AgentMessage['content']): string => {
+    if (typeof content === 'string') return content;
+    if (!Array.isArray(content)) return '';
+    const texts: string[] = [];
+    let imageCount = 0;
+    for (const part of content) {
+      if (!part || typeof part !== 'object') continue;
+      if (part.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
+        texts.push(part.text.trim());
+      } else if (part.type === 'image_url') {
+        imageCount += 1;
+      }
+    }
+    const joined = texts.join('\n');
+    if (imageCount > 0) {
+      const prefix = `[附带 ${imageCount} 张图片]`;
+      return joined ? `${prefix}\n${joined}` : prefix;
+    }
+    return joined;
+  };
   const fallbackSys = buildAgentSystemPrompt(
     req.systemPrompt,
     { ...req.features, aiReadToolsEnabled: false, aiWriteToolsEnabled: false },
@@ -1217,10 +1269,13 @@ export async function runToolFollowUp(
   const fallbackMessages: Array<{ role: 'user' | 'assistant'; content: string }> = [
     ...req.apiMessages
       .filter((m): m is AgentMessage & { role: 'user' | 'assistant' } => m.role === 'user' || m.role === 'assistant')
-      .map((m) => ({
-        role: m.role,
-        content: m.role === 'assistant' ? sanitizeAssistantOutput(String(m.content ?? '')) : String(m.content ?? '')
-      }))
+      .map((m) => {
+        const plain = flattenContent(m.content);
+        return {
+          role: m.role,
+          content: m.role === 'assistant' ? sanitizeAssistantOutput(plain) : plain
+        };
+      })
       .filter((m) => m.content.trim().length > 0),
     {
       role: 'user',

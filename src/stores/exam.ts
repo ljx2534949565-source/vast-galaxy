@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
 import { getRareMeaningWords } from '@/data/rareMeanings';
+import { sanitizeChatImageRefs, type ChatImageRef } from '@/utils/chatContracts';
 import {
   DEFAULT_EXAM_CUSTOM_CONFIG,
   extractRecentBlacklist,
@@ -12,9 +13,11 @@ import {
   type ExamCustomConfig,
   type ExamPreset,
   type ExamTypeId,
+  type FavoriteExamReportItem,
   type LoreCard,
   type ReadingPassageRecord,
-  type ReadingQuestion
+  type ReadingQuestion,
+  type SubjectiveGradeReport
 } from '@/utils/examStudio';
 import {
   buildReadingPartAPrompt,
@@ -22,8 +25,6 @@ import {
   parseReadingJson,
   type PassageGradeResult
 } from '@/utils/examPlugins/readingPartA';
-
-const EXAM_SYSTEM_PROMPT = '你是考研英语（二）命题专家。请写出自然、地道、逻辑严密的主流外刊学术评述文章（严禁生造伪学术隐喻或硬塞无关词汇），并严格按照用户要求只输出一个合法 JSON 对象，不要包含 markdown 代码围栏、解释说明或多余寒暄。';
 import {
   buildClozePrompt,
   gradeClozePassage,
@@ -34,7 +35,20 @@ import {
   gradeNewTypePassage,
   parseNewTypeJson
 } from '@/utils/examPlugins/newType';
+import {
+  buildTranslationGradePrompt,
+  buildTranslationPrompt,
+  parseSubjectiveGradeJson,
+  parseTranslationJson
+} from '@/utils/examPlugins/translation';
+import {
+  buildWritingGradePrompt,
+  buildWritingPrompt,
+  collectLearnedVocabSample,
+  parseWritingJson
+} from '@/utils/examPlugins/writing';
 import { cancelCloudStream, streamChat } from '@/utils/cloudStream';
+import { deleteImage, deleteImages, getImageDataUrl } from '@/utils/imageStore';
 import { generateStream as localGenerateStream, runLocalExclusive } from '@/utils/localModel';
 import { canUseWebSearch, resolveLoreWithCache, type WebSearchConfig } from '@/utils/webSearch';
 import { useLabStore } from '@/stores/lab';
@@ -43,13 +57,20 @@ import { useSettingsStore } from '@/stores/settings';
 import {
   getExamArchive,
   getExamPresets,
+  getFavoriteExamReports,
   getLoreCards,
+  sanitizeFavoriteExamReports,
   saveExamArchive,
   saveExamPresets,
+  saveFavoriteExamReports,
   saveLoreCards
 } from '@/utils/storage';
 
+const EXAM_SYSTEM_PROMPT = '你是考研英语（二）命题专家。请写出自然、地道、逻辑严密的主流外刊学术评述文章（严禁生造伪学术隐喻或硬塞无关词汇），并严格按照用户要求只输出一个合法 JSON 对象，不要包含 markdown 代码围栏、解释说明或多余寒暄。';
+const GRADE_SYSTEM_PROMPT = '你是考研英语（二）资深阅卷与精批导师。请严格遵循五档评分标准、手写忠实转录要求与已背词库升级规范，仅输出一个合法 JSON 对象，不要包含 markdown 代码围栏或任何多余寒暄。';
+
 let examGenSeq = 0;
+let examGradeSeq = 0;
 
 function gradeByExamType(
   passage: ReadingPassageRecord,
@@ -126,11 +147,34 @@ function evidenceTextOf(passage: ReadingPassageRecord, question: ReadingQuestion
   return question.evidenceSentence || '';
 }
 
+function stableShortHash(text: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function normalizeExamType(raw?: ExamTypeId): ExamTypeId {
+  if (
+    raw === 'reading_part_a'
+    || raw === 'new_type'
+    || raw === 'cloze'
+    || raw === 'translation'
+    || raw === 'writing'
+  ) {
+    return raw;
+  }
+  return 'reading_part_a';
+}
+
 export const useExamStore = defineStore('exam', {
   state: () => ({
     archive: [] as ReadingPassageRecord[],
     loreCards: [] as LoreCard[],
     presets: [] as ExamPreset[],
+    favoriteExamReports: [] as FavoriteExamReportItem[],
     lastCustomConfig: { ...DEFAULT_EXAM_CUSTOM_CONFIG } as ExamCustomConfig,
     activePassageId: '',
     loaded: false,
@@ -155,7 +199,12 @@ export const useExamStore = defineStore('exam', {
       structureLabel: string;
       embeddedWords: string[];
       channel: 'cloud' | 'local';
-    }
+    },
+    // ── 主观题（英译汉 / 大小作文）精批状态 ──
+    grading: false,
+    gradingPassageId: '',
+    gradingStatus: '',
+    gradingError: ''
   }),
   getters: {
     activePassage(state): ReadingPassageRecord | null {
@@ -243,6 +292,14 @@ export const useExamStore = defineStore('exam', {
     },
     loreCardCount(state): number {
       return state.loreCards.length;
+    },
+    isReportFavorited(state): (passageId: string) => boolean {
+      return (passageId: string) => {
+        const pid = String(passageId ?? '').trim();
+        if (!pid) return false;
+        const fullId = `report_${pid}`;
+        return state.favoriteExamReports.some((item) => item.id === fullId);
+      };
     }
   },
   actions: {
@@ -250,6 +307,7 @@ export const useExamStore = defineStore('exam', {
       this.archive = getExamArchive();
       this.loreCards = getLoreCards();
       this.presets = getExamPresets();
+      this.favoriteExamReports = getFavoriteExamReports();
       const latestWithConfig = this.archive.find((item) => item.customConfig);
       if (latestWithConfig?.customConfig) {
         this.lastCustomConfig = normalizeExamCustomConfig(latestWithConfig.customConfig);
@@ -273,6 +331,11 @@ export const useExamStore = defineStore('exam', {
       if (this.activePassageId && !cleaned.some((item) => item.id === this.activePassageId)) {
         this.activePassageId = cleaned[0]?.id ?? '';
       }
+    },
+    _saveFavoriteReports(next: FavoriteExamReportItem[]) {
+      const cleaned = sanitizeFavoriteExamReports(next);
+      this.favoriteExamReports = cleaned;
+      saveFavoriteExamReports(cleaned);
     },
     _updatePassage(
       passageId: string,
@@ -385,8 +448,341 @@ export const useExamStore = defineStore('exam', {
       });
     },
     deletePassage(passageId: string) {
+      const target = this.archive.find((item) => item.id === passageId);
+      if (target?.handwritingImages && target.handwritingImages.length > 0) {
+        void deleteImages(target.handwritingImages.map((img) => img.imageId));
+      }
       this._saveArchive(this.archive.filter((item) => item.id !== passageId));
     },
+
+    /* ── 主观题（英译汉 / 大小作文）草稿、手写照片与精批 ── */
+    updateSubjectiveDraft(passageId: string, draft: string) {
+      const clean = String(draft ?? '').slice(0, 8000);
+      this._updatePassage(passageId, (passage) => ({
+        ...passage,
+        userDraft: clean
+      }));
+    },
+    attachHandwritingImages(passageId: string, refs: ChatImageRef[]) {
+      const incoming = sanitizeChatImageRefs(refs, 2);
+      if (!incoming.length) return;
+      this._updatePassage(passageId, (passage) => {
+        const merged = sanitizeChatImageRefs([...(passage.handwritingImages ?? []), ...incoming], 2);
+        return {
+          ...passage,
+          handwritingImages: merged
+        };
+      });
+    },
+    removeHandwritingImage(passageId: string, imageId: string) {
+      const cleanId = String(imageId ?? '').trim();
+      if (!cleanId) return;
+      void deleteImage(cleanId);
+      this._updatePassage(passageId, (passage) => {
+        const nextImages = (passage.handwritingImages ?? []).filter((img) => img.imageId !== cleanId);
+        return {
+          ...passage,
+          handwritingImages: nextImages.length ? nextImages : undefined
+        };
+      });
+    },
+    updateHandwritingTranscript(passageId: string, transcript: string) {
+      const clean = String(transcript ?? '').slice(0, 8000);
+      this._updatePassage(passageId, (passage) => ({
+        ...passage,
+        handwritingTranscript: clean
+      }));
+    },
+    dismissGradingError() {
+      this.gradingError = '';
+    },
+    async gradeSubjectivePassage(
+      passageId: string,
+      options?: { useHandwriting?: boolean; customTranscript?: string }
+    ): Promise<{ ok: boolean; report?: SubjectiveGradeReport; error?: string }> {
+      if (this.grading) {
+        return { ok: false, error: '当前正在精批中，请稍候完成。' };
+      }
+      if (!this.loaded) this.init();
+      const target = this.archive.find((item) => item.id === passageId);
+      if (!target || (target.examType !== 'translation' && target.examType !== 'writing')) {
+        return { ok: false, error: '未找到对应的英译汉或写作题目。' };
+      }
+
+      const settings = useSettingsStore();
+      const progress = useProgressStore();
+      const lab = useLabStore();
+      lab.init();
+      if (!progress.loaded) progress.init();
+
+      const customTranscript = typeof options?.customTranscript === 'string'
+        ? options.customTranscript.trim()
+        : '';
+      const wantsHandwriting = options?.useHandwriting === true && !customTranscript;
+      const images = target.handwritingImages ?? [];
+
+      if (wantsHandwriting) {
+        if (images.length === 0) {
+          const msg = '请先拍摄或上传 1–2 页手写答卷照片后再交卷。';
+          this.gradingError = msg;
+          return { ok: false, error: msg };
+        }
+        if (!lab.visionSupported) {
+          const msg = lab.visionReason || '当前模型未启用识图能力，请在 AI 设置中切换支持识图的云端模型（如 Gemini / GPT-4o / Qwen-VL）或直接键盘输入文字交卷。';
+          this.gradingError = msg;
+          return { ok: false, error: msg };
+        }
+      }
+
+      const textDraft = customTranscript || (target.userDraft ?? '').trim() || (target.handwritingTranscript ?? '').trim();
+      if (!wantsHandwriting && !textDraft) {
+        const msg = target.examType === 'translation'
+          ? '请先输入你的中文译文，或拍摄手写译文照片后再交卷精批。'
+          : '请先输入你的英文作文，或拍摄手写作文照片后再交卷精批。';
+        this.gradingError = msg;
+        return { ok: false, error: msg };
+      }
+
+      const cloudAvailable = lab.cloudReady && lab.ai.network === true;
+      const localAvailable = lab.localLoaded;
+      let selectedChannel: 'cloud' | 'local' | '' = '';
+      if (wantsHandwriting) {
+        selectedChannel = cloudAvailable ? 'cloud' : '';
+      } else if (lab.ai.provider === 'local' && localAvailable) {
+        selectedChannel = 'local';
+      } else if (cloudAvailable) {
+        selectedChannel = 'cloud';
+      } else if (localAvailable) {
+        selectedChannel = 'local';
+      }
+
+      if (!selectedChannel) {
+        const msg = wantsHandwriting
+          ? '手写拍照精批需要已联网且支持识图的云端模型，请先在 AI 页配置云端 API 并开启联网。'
+          : '尚未配置可用 AI 引擎，请先在 AI 页配置云端 API 或加载本地模型。';
+        this.gradingError = msg;
+        return { ok: false, error: msg };
+      }
+
+      // 仅在内存加载手写原图 dataUrl（绝不写 localStorage / archive）
+      const imageDataUrls: Record<string, string> = {};
+      if (wantsHandwriting) {
+        for (const ref of images) {
+          const dataUrl = await getImageDataUrl(ref.imageId);
+          if (dataUrl) imageDataUrls[ref.imageId] = dataUrl;
+        }
+        if (Object.keys(imageDataUrls).length === 0) {
+          const msg = '手写照片缓存已失效，请重新拍照或从相册选择上传。';
+          this.gradingError = msg;
+          return { ok: false, error: msg };
+        }
+      }
+
+      const token = ++examGradeSeq;
+      this.grading = true;
+      this.gradingPassageId = passageId;
+      this.gradingError = '';
+      this.gradingStatus = wantsHandwriting
+        ? '正在识别手写答卷并进行考研红笔精批…'
+        : '导师正在逐句精批并匹配你的已背词库…';
+
+      try {
+        const learnedWordsSample = collectLearnedVocabSample(progress, 60);
+        const promptText = target.examType === 'translation'
+          ? buildTranslationGradePrompt({
+            passage: target,
+            userDraft: textDraft,
+            isHandwritten: wantsHandwriting,
+            learnedWordsSample
+          })
+          : buildWritingGradePrompt({
+            passage: target,
+            userDraft: textDraft,
+            isHandwritten: wantsHandwriting,
+            learnedWordsSample
+          });
+
+        let rawOutput = '';
+        let ok = false;
+        let errMsg = '';
+
+        if (selectedChannel === 'cloud') {
+          const res = await streamChat(
+            lab.ai,
+            [{
+              role: 'user',
+              content: promptText,
+              at: Date.now(),
+              ...(wantsHandwriting ? { images } : {})
+            }],
+            GRADE_SYSTEM_PROMPT,
+            (_piece, full) => {
+              if (token !== examGradeSeq) return;
+              if (full.length > 0) {
+                this.gradingStatus = wantsHandwriting
+                  ? `手写识别与红笔精批中（已生成 ${full.length} 字）…`
+                  : `逐句红笔精批与词库升级中（已生成 ${full.length} 字）…`;
+              }
+            },
+            {
+              maxTokens: settings.resolvedCloudMaxTokens('exam'),
+              ...(wantsHandwriting ? { visionEnabled: true, imageDataUrls } : {})
+            }
+          );
+          ok = res.ok;
+          rawOutput = res.text;
+          errMsg = res.error || '';
+        } else {
+          const localPrompt = `${GRADE_SYSTEM_PROMPT}\n\n${promptText}`;
+          const res = await runLocalExclusive(() =>
+            localGenerateStream(
+              localPrompt,
+              (_piece, full) => {
+                if (token !== examGradeSeq) return;
+                if (full.length > 0) {
+                  this.gradingStatus = `本地模型精批中（已生成 ${full.length} 字）…`;
+                }
+              },
+              { maxTokens: settings.resolvedLocalPredict }
+            )
+          );
+          ok = res.ok;
+          rawOutput = res.text;
+          errMsg = res.error || '';
+        }
+
+        if (token !== examGradeSeq) {
+          return { ok: false, error: '批改已取消' };
+        }
+
+        if (!ok || !rawOutput.trim()) {
+          const msg = errMsg || '精批请求未返回有效结果，请稍后重试。';
+          this.gradingError = msg;
+          return { ok: false, error: msg };
+        }
+
+        const maxScore = target.examType === 'translation'
+          ? 15
+          : (target.writingSpec?.part === 'small' ? 10 : 15);
+        const fallbackReference = target.examType === 'translation'
+          ? (target.translationSpec?.referenceTranslation || target.translations[0] || '')
+          : '';
+
+        const report = parseSubjectiveGradeJson(rawOutput, {
+          maxScore,
+          isHandwritten: wantsHandwriting || Boolean(customTranscript && target.handwritingImages?.length),
+          fallbackReference
+        });
+
+        const nextTranscript = report.transcript || customTranscript || target.handwritingTranscript || '';
+        this._updatePassage(passageId, (passage) => ({
+          ...passage,
+          ...(customTranscript ? { userDraft: customTranscript } : {}),
+          ...(nextTranscript ? { handwritingTranscript: nextTranscript } : {}),
+          gradeReport: report,
+          submitted: true,
+          submittedAt: Date.now(),
+          score: report.score
+        }));
+
+        return { ok: true, report };
+      } catch (err) {
+        const msg = `精批解析失败：${(err as Error)?.message || '返回格式异常'}，请点击重试。`;
+        this.gradingError = msg;
+        return { ok: false, error: msg };
+      } finally {
+        if (token === examGradeSeq) {
+          this.grading = false;
+          this.gradingPassageId = '';
+          this.gradingStatus = '';
+        }
+      }
+    },
+
+    /* ── 写译精批报告 & 单句范句收藏 ── */
+    toggleFavoriteExamReport(passage: ReadingPassageRecord): boolean {
+      if (!passage || (passage.examType !== 'translation' && passage.examType !== 'writing')) {
+        return false;
+      }
+      const report = passage.gradeReport;
+      if (!report) return false;
+      const fullId = `report_${passage.id}`;
+      const existing = this.favoriteExamReports.find((item) => item.id === fullId);
+      if (existing) {
+        this._saveFavoriteReports(this.favoriteExamReports.filter((item) => item.id !== fullId));
+        return false;
+      }
+      const entry: FavoriteExamReportItem = {
+        id: fullId,
+        passageId: passage.id,
+        examType: passage.examType,
+        ...(passage.examType === 'writing' ? { writingPart: passage.writingSpec?.part ?? 'big' } : {}),
+        title: passage.title,
+        score: report.score,
+        maxScore: report.maxScore,
+        bandLabel: report.bandLabel,
+        overallComment: report.overallComment,
+        referenceModel: report.referenceModel || passage.translationSpec?.referenceTranslation || '',
+        vocabUpgrades: report.vocabUpgrades,
+        createdAt: passage.createdAt,
+        favoritedAt: Date.now()
+      };
+      this._saveFavoriteReports([entry, ...this.favoriteExamReports]);
+      return true;
+    },
+    addFavoriteExamSentence(passage: ReadingPassageRecord, sentence: string): boolean {
+      if (!passage || (passage.examType !== 'translation' && passage.examType !== 'writing')) {
+        return false;
+      }
+      const cleanSentence = String(sentence ?? '').replace(/\s+/g, ' ').trim().slice(0, 500);
+      if (!cleanSentence) return false;
+
+      const fullId = `report_${passage.id}`;
+      const existingFull = this.favoriteExamReports.find((item) => item.id === fullId);
+      if (existingFull) {
+        const prevList = existingFull.highlightSentences ?? [];
+        if (prevList.some((s) => s.trim() === cleanSentence)) return true;
+        const updated: FavoriteExamReportItem = {
+          ...existingFull,
+          highlightSentences: [...prevList, cleanSentence].slice(0, 12),
+          favoritedAt: Date.now()
+        };
+        this._saveFavoriteReports([
+          updated,
+          ...this.favoriteExamReports.filter((item) => item.id !== fullId)
+        ]);
+        return true;
+      }
+
+      const sentId = `sent_${passage.id}_${stableShortHash(cleanSentence)}`;
+      if (this.favoriteExamReports.some((item) => item.id === sentId)) {
+        return true;
+      }
+      const report = passage.gradeReport;
+      const entry: FavoriteExamReportItem = {
+        id: sentId,
+        passageId: passage.id,
+        examType: passage.examType,
+        ...(passage.examType === 'writing' ? { writingPart: passage.writingSpec?.part ?? 'big' } : {}),
+        title: `${passage.title} · 高分范句`,
+        score: report?.score ?? 0,
+        maxScore: report?.maxScore ?? (passage.examType === 'writing' && passage.writingSpec?.part === 'small' ? 10 : 15),
+        bandLabel: report?.bandLabel || '高分范句收藏',
+        overallComment: '单句高分表达 / 译句精选',
+        referenceModel: cleanSentence,
+        highlightSentences: [cleanSentence],
+        createdAt: passage.createdAt,
+        favoritedAt: Date.now()
+      };
+      this._saveFavoriteReports([entry, ...this.favoriteExamReports]);
+      return true;
+    },
+    removeFavoriteExamReport(id: string) {
+      const target = String(id ?? '').trim();
+      if (!target) return;
+      this._saveFavoriteReports(this.favoriteExamReports.filter((item) => item.id !== target));
+    },
+
     upsertLoreCard(input: {
       id?: string;
       keyword: string;
@@ -467,7 +863,7 @@ export const useExamStore = defineStore('exam', {
       this.generatingCharCount = 0;
     },
     /**
-     * 后台独立命题管线：支持 reading_part_a / cloze / new_type。
+     * 后台独立命题管线：支持全部 5 种考研英语二题型（reading_part_a / cloze / new_type / translation / writing）。
      * 退出 exam.vue 绝不中止，完成后自动写入 archive 并增加 unreadReadyCount。
      */
     async startBackgroundGenerate(params: {
@@ -482,9 +878,7 @@ export const useExamStore = defineStore('exam', {
       const lab = useLabStore();
       lab.init();
 
-      const examType: ExamTypeId = params.examType === 'cloze' || params.examType === 'new_type'
-        ? params.examType
-        : 'reading_part_a';
+      const examType = normalizeExamType(params.examType);
       const config = normalizeExamCustomConfig(params.config);
       this.setLastCustomConfig(config);
 
@@ -571,6 +965,22 @@ export const useExamStore = defineStore('exam', {
             targetWords: embeddedWords,
             loreSummary
           });
+        } else if (examType === 'translation') {
+          promptText = buildTranslationPrompt({
+            config,
+            blacklist,
+            embeddedWords,
+            loreCard: loreCards[0] ?? null,
+            loreCards
+          });
+        } else if (examType === 'writing') {
+          promptText = buildWritingPrompt({
+            config,
+            blacklist,
+            embeddedWords,
+            loreCard: loreCards[0] ?? null,
+            loreCards
+          });
         } else {
           promptText = buildReadingPartAPrompt({
             config,
@@ -598,7 +1008,11 @@ export const useExamStore = defineStore('exam', {
           ? '完形填空'
           : examType === 'new_type'
             ? '阅读新题型'
-            : '英语二阅读';
+            : examType === 'translation'
+              ? '英译汉段落'
+              : examType === 'writing'
+                ? (config.writingPart === 'small' ? '应用文小作文' : '图表大作文')
+                : '英语二阅读';
         this.generatingChannel = selectedChannel;
         this.generatingStatus = selectedChannel === 'cloud'
           ? `云端正在后台命制${typeName}…`
@@ -673,13 +1087,28 @@ export const useExamStore = defineStore('exam', {
                 structure: structure.label,
                 subtype: config.newTypeSubtype === 'matching' ? 'matching' : 'headings'
               })
-              : parseReadingJson(rawOutput, {
-                topic: config.topic,
-                structure: structure.label,
-                embeddedWords,
-                customConfig: config,
-                examType: 'reading_part_a'
-              });
+              : examType === 'translation'
+                ? parseTranslationJson(rawOutput, {
+                  topic: config.topic,
+                  structure: '英译汉 Part C',
+                  embeddedWords,
+                  customConfig: config
+                })
+                : examType === 'writing'
+                  ? parseWritingJson(rawOutput, {
+                    topic: config.topic,
+                    structure: config.writingPart === 'small' ? '小作文 Part A' : '大作文 Part B',
+                    embeddedWords,
+                    customConfig: config,
+                    writingPart: config.writingPart
+                  })
+                  : parseReadingJson(rawOutput, {
+                    topic: config.topic,
+                    structure: structure.label,
+                    embeddedWords,
+                    customConfig: config,
+                    examType: 'reading_part_a'
+                  });
           this.generatingRawOutput = '';
           this.generatingTruncated = false;
           this.lastGenMeta = null;

@@ -90,7 +90,7 @@
           <text v-else class="ecm-preset-empty">暂无保存的预设，配好一套题材后点「存为预设」可随时复用。</text>
         </view>
 
-        <!-- 完形空数 / 新题型子类型专属切换 -->
+        <!-- 完形空数 / 新题型子类型 / 写作题型专属切换 -->
         <view v-if="activeExamType === 'cloze'" class="ecm-section">
           <text class="ecm-label">完形空数</text>
           <view class="ecm-pills">
@@ -120,6 +120,46 @@
               @click="form.newTypeSubtype = 'matching'"
             >多项对应（人物配观点）</button>
           </view>
+        </view>
+        <view v-else-if="activeExamType === 'writing'" class="ecm-section">
+          <text class="ecm-label">写作题型</text>
+          <view class="ecm-pills">
+            <button
+              class="ecm-pill"
+              :class="{ on: (form.writingPart ?? 'big') === 'small' }"
+              @click="form.writingPart = 'small'"
+            >小作文 Part A（应用文 · 10 分）</button>
+            <button
+              class="ecm-pill"
+              :class="{ on: (form.writingPart ?? 'big') === 'big' }"
+              @click="form.writingPart = 'big'"
+            >大作文 Part B（图表作文 · 15 分）</button>
+          </view>
+
+          <template v-if="(form.writingPart ?? 'big') === 'small'">
+            <text class="ecm-label ecm-label-gap">应用文体裁</text>
+            <view class="ecm-pills">
+              <button
+                v-for="opt in writingGenreOptions"
+                :key="opt"
+                class="ecm-pill"
+                :class="{ on: (form.writingGenre || writingGenreOptions[0]) === opt }"
+                @click="form.writingGenre = opt"
+              >{{ opt }}</button>
+            </view>
+          </template>
+          <template v-else>
+            <text class="ecm-label ecm-label-gap">图表类型（原生 SVG / 表格）</text>
+            <view class="ecm-pills">
+              <button
+                v-for="opt in writingChartOptions"
+                :key="opt.id"
+                class="ecm-pill"
+                :class="{ on: (form.chartType ?? 'bar') === opt.id }"
+                @click="form.chartType = opt.id"
+              >{{ opt.label }}</button>
+            </view>
+          </template>
         </view>
 
         <!-- 风格 & 题材 -->
@@ -346,6 +386,8 @@ import {
   RANDOM_SCENARIO_SEEDS,
   STYLE_OPTIONS,
   TOPIC_OPTIONS,
+  WRITING_CHART_OPTIONS,
+  WRITING_GENRE_OPTIONS,
   type ExamCustomConfig,
   type ExamPreset,
   type ExamTypeId,
@@ -367,16 +409,28 @@ const activeExamType = computed<ExamTypeId>(() => props.examType || 'reading_par
 const modalTitle = computed(() => {
   if (activeExamType.value === 'cloze') return '自定义完形命题';
   if (activeExamType.value === 'new_type') return '自定义新题型命题';
+  if (activeExamType.value === 'translation') return '自定义英译汉命题';
+  if (activeExamType.value === 'writing') return '自定义写作命题';
   return '自定义阅读命题';
 });
 const modalSubtitle = computed(() => {
   if (activeExamType.value === 'cloze') return '英语知识运用 · 默认 10 空速刷 / 可选 20 空全真 · 10 分';
   if (activeExamType.value === 'new_type') return 'Part B 7选5 匹配 · 小标题对应 / 多项对应 · 10 分';
+  if (activeExamType.value === 'translation') return 'Part C 外刊段落汉译 · 约 150 词 · 15 分 · 支持手写拍照精批';
+  if (activeExamType.value === 'writing') {
+    return (form.writingPart ?? 'big') === 'small'
+      ? 'Part A 应用文小作文 · 100–120 词 · 10 分 · 已背词库升级精批'
+      : 'Part B 图表大作文 · 150–200 词 · 15 分 · 原生 SVG 图表 + 精批';
+  }
   return '趣味为壳，英语二学术评述为骨 · 350–420 词 · 5 题';
 });
 const submitBtnText = computed(() => {
   if (activeExamType.value === 'cloze') return '后台生成完形填空';
   if (activeExamType.value === 'new_type') return '后台生成阅读新题型';
+  if (activeExamType.value === 'translation') return '后台生成英译汉段落';
+  if (activeExamType.value === 'writing') {
+    return (form.writingPart ?? 'big') === 'small' ? '后台生成小作文题目' : '后台生成图表大作文';
+  }
   return '开始生成英语二阅读';
 });
 
@@ -391,6 +445,8 @@ const settings = useSettingsStore();
 
 const styleOptions = STYLE_OPTIONS;
 const topicOptions = TOPIC_OPTIONS;
+const writingGenreOptions = WRITING_GENRE_OPTIONS;
+const writingChartOptions = WRITING_CHART_OPTIONS;
 
 const form = reactive<ExamCustomConfig>({ ...DEFAULT_EXAM_CUSTOM_CONFIG });
 
@@ -468,6 +524,11 @@ function applyConfigToForm(cfg?: ExamCustomConfig | null) {
   form.protagonist = source.protagonist || '';
   form.plot = source.plot || '';
   form.embedMistakes = typeof source.embedMistakes === 'boolean' ? source.embedMistakes : true;
+  form.clozeBlankCount = source.clozeBlankCount === 20 ? 20 : 10;
+  form.newTypeSubtype = source.newTypeSubtype === 'matching' ? 'matching' : 'headings';
+  form.writingPart = source.writingPart === 'small' ? 'small' : 'big';
+  form.writingGenre = source.writingGenre || WRITING_GENRE_OPTIONS[0];
+  form.chartType = source.chartType || 'bar';
 }
 
 function snapshotForm(): ExamCustomConfig {
@@ -477,7 +538,12 @@ function snapshotForm(): ExamCustomConfig {
     worldview: form.worldview.trim(),
     protagonist: form.protagonist.trim(),
     plot: form.plot.trim(),
-    embedMistakes: form.embedMistakes
+    embedMistakes: form.embedMistakes,
+    ...(form.clozeBlankCount ? { clozeBlankCount: form.clozeBlankCount } : {}),
+    ...(form.newTypeSubtype ? { newTypeSubtype: form.newTypeSubtype } : {}),
+    ...(form.writingPart ? { writingPart: form.writingPart } : {}),
+    ...(form.writingGenre?.trim() ? { writingGenre: form.writingGenre.trim() } : {}),
+    ...(form.chartType ? { chartType: form.chartType } : {})
   };
 }
 

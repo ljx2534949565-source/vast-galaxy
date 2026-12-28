@@ -98,18 +98,16 @@ function makeRecord(id: string, createdAt: number, extras: Partial<ReadingPassag
 }
 
 describe('examStudio plugins & helpers', () => {
-  it('registers 5 exam plugins with objective types available (reading_part_a / new_type / cloze)', () => {
+  it('registers all 5 English II exam plugins as available (reading_part_a / new_type / cloze / translation / writing)', () => {
     expect(EXAM_PLUGINS).toHaveLength(5);
     const available = EXAM_PLUGINS.filter((p) => p.available);
-    expect(available.map((p) => p.id)).toEqual(['reading_part_a', 'new_type', 'cloze']);
+    expect(available.map((p) => p.id)).toEqual(['reading_part_a', 'new_type', 'cloze', 'translation', 'writing']);
     expect(available[0].questionCount).toBe(5);
     expect(available[0].scorePerQuestion).toBe(2);
     expect(available[0].totalScore).toBe(10);
-    for (const plugin of EXAM_PLUGINS) {
-      if (!plugin.available) expect(plugin.badge).toBe('敬请期待');
-    }
-    expect(EXAM_PLUGINS.filter((p) => !p.available).map((p) => p.id)).toEqual(['translation', 'writing']);
     expect(getExamPlugin('cloze').shortLabel).toBe('完形');
+    expect(getExamPlugin('translation').totalScore).toBe(15);
+    expect(getExamPlugin('writing').totalScore).toBe(15);
   });
 
   it('extracts recent blacklist deduplicated from latest N passages', () => {

@@ -4,7 +4,7 @@
       class="reading-import-card glass-card"
       role="dialog"
       aria-modal="true"
-      aria-label="外部出题 Prompt 与导入 JSON"
+      aria-label="外部出题 Prompt 与导入试卷"
       @click.stop
     >
       <view class="rim-glow-bar" aria-hidden="true" />
@@ -17,63 +17,138 @@
             </view>
             <text class="rim-title">外部出题 / 导入试卷</text>
           </view>
-          <text class="rim-subtitle">无需云端 API · 复制 Prompt 到任意大模型生成后粘回 JSON</text>
+          <text class="rim-subtitle">支持复制 Prompt 粘回 JSON，或直接导入拍照转录的纸质英文文章</text>
         </view>
         <button class="rim-close-btn" aria-label="关闭导入弹窗" @click="close">
           <AppIcon name="close" :size="18" />
         </button>
       </view>
 
-      <view class="rim-scroll">
-        <!-- 区块一：专属出题 Prompt -->
-        <view class="rim-section">
-          <view class="rim-section-head">
-            <text class="rim-section-label">① {{ promptSectionTitle }}</text>
-            <button
-              class="rim-chip-btn is-accent"
-              :disabled="!promptText"
-              @click="copyPrompt"
-            >
-              <AppIcon :name="promptCopied ? 'check' : 'sparkles'" :size="13" />
-              <text>{{ promptCopied ? '已复制' : '一键复制' }}</text>
-            </button>
-          </view>
-          <view class="rim-prompt-box">
-            <text class="rim-prompt-text">{{ promptText || '当前暂无可复制的出题 Prompt。' }}</text>
-          </view>
-        </view>
+      <!-- 模式切换：粘贴 JSON / 纸质转录原文导入 -->
+      <view class="rim-mode-tabs" role="tablist">
+        <button
+          class="rim-mode-tab"
+          :class="{ on: mode === 'json' }"
+          role="tab"
+          :aria-selected="mode === 'json'"
+          @click="mode = 'json'"
+        >外部 JSON 导入</button>
+        <button
+          class="rim-mode-tab"
+          :class="{ on: mode === 'passage' }"
+          role="tab"
+          :aria-selected="mode === 'passage'"
+          @click="mode = 'passage'"
+        >纸质/纯文本原文导入</button>
+      </view>
 
-        <!-- 区块二：粘贴 JSON 校验导入 -->
-        <view class="rim-section">
-          <view class="rim-section-head">
-            <text class="rim-section-label">② 粘贴模型返回的 JSON</text>
-            <view class="rim-head-btns">
-              <button class="rim-chip-btn" @click="pasteFromClipboard">
-                <AppIcon name="download" :size="13" />
-                <text>从剪贴板粘贴</text>
-              </button>
+      <view class="rim-scroll">
+        <template v-if="mode === 'json'">
+          <!-- 区块一：专属出题 Prompt -->
+          <view class="rim-section">
+            <view class="rim-section-head">
+              <text class="rim-section-label">① {{ promptSectionTitle }}</text>
               <button
-                v-if="jsonInput"
-                class="rim-chip-btn"
-                @click="clearInput"
+                class="rim-chip-btn is-accent"
+                :disabled="!effectivePromptText"
+                @click="copyPrompt"
               >
-                <text>清空</text>
+                <AppIcon :name="promptCopied ? 'check' : 'sparkles'" :size="13" />
+                <text>{{ promptCopied ? '已复制' : '一键复制' }}</text>
               </button>
+            </view>
+            <view class="rim-prompt-box">
+              <text class="rim-prompt-text">{{ effectivePromptText || '当前暂无可复制的出题 Prompt。' }}</text>
             </view>
           </view>
 
-          <textarea
-            v-model="jsonInput"
-            class="rim-json-input"
-            maxlength="24000"
-            placeholder="在这里粘贴大模型生成的 JSON（支持自动剥离 ```json 围栏与前后寒暄）"
-            aria-label="粘贴阅读真题 JSON"
-          />
+          <!-- 区块二：粘贴 JSON 校验导入 -->
+          <view class="rim-section">
+            <view class="rim-section-head">
+              <text class="rim-section-label">② 粘贴模型返回的 JSON</text>
+              <view class="rim-head-btns">
+                <button class="rim-chip-btn" @click="pasteFromClipboard">
+                  <AppIcon name="download" :size="13" />
+                  <text>从剪贴板粘贴</text>
+                </button>
+                <button
+                  v-if="jsonInput"
+                  class="rim-chip-btn"
+                  @click="clearInput"
+                >
+                  <text>清空</text>
+                </button>
+              </view>
+            </view>
 
-          <view v-if="errorMsg" class="rim-error-bar" role="alert">
-            <text class="rim-error-text">{{ errorMsg }}</text>
+            <textarea
+              v-model="jsonInput"
+              class="rim-json-input"
+              maxlength="24000"
+              placeholder="在这里粘贴大模型生成的 JSON（支持自动剥离 ```json 围栏与前后寒暄）"
+              aria-label="粘贴真题 JSON"
+            />
+
+            <view v-if="errorMsg" class="rim-error-bar" role="alert">
+              <text class="rim-error-text">{{ errorMsg }}</text>
+            </view>
           </view>
-        </view>
+        </template>
+
+        <template v-else>
+          <!-- 纸质转录 / 纯英文原文导入 -->
+          <view class="rim-section">
+            <view class="rim-section-head">
+              <text class="rim-section-label">📄 纸质文章标题与正文段落</text>
+              <button
+                class="rim-chip-btn is-accent"
+                :disabled="!passageText.trim()"
+                @click="copyPassagePrompt"
+              >
+                <AppIcon :name="promptCopied ? 'check' : 'sparkles'" :size="13" />
+                <text>{{ promptCopied ? '已复制配题 Prompt' : '复制配题 Prompt' }}</text>
+              </button>
+            </view>
+
+            <input
+              v-model="passageTitle"
+              class="rim-title-input"
+              maxlength="160"
+              placeholder="输入文章标题（如：2023 真题 Text 1 / 纸质转录文章）"
+              aria-label="导入文章标题"
+            />
+
+            <textarea
+              v-model="passageText"
+              class="rim-json-input rim-passage-input"
+              maxlength="24000"
+              placeholder="粘贴或核对英文段落（空行分段）。导入后即可点击任意单词查课次、标记宿敌词，或切至英译汉直接作答精批。"
+              aria-label="导入英文文章正文"
+            />
+
+            <view class="rim-passage-meta">
+              <text class="rim-passage-stat">
+                共 {{ parsedPassageParagraphs.length }} 段 · 约 {{ passageWordCount }} 词
+              </text>
+              <view class="rim-target-pills">
+                <button
+                  class="rim-chip-btn"
+                  :class="{ 'is-accent': importAsType === 'reading_part_a' }"
+                  @click="importAsType = 'reading_part_a'"
+                >作为精读文章</button>
+                <button
+                  class="rim-chip-btn"
+                  :class="{ 'is-accent': importAsType === 'translation' }"
+                  @click="importAsType = 'translation'"
+                >作为英译汉段落</button>
+              </view>
+            </view>
+
+            <view v-if="errorMsg" class="rim-error-bar" role="alert">
+              <text class="rim-error-text">{{ errorMsg }}</text>
+            </view>
+          </view>
+        </template>
       </view>
 
       <view class="rim-actions">
@@ -81,12 +156,22 @@
           <text class="rim-btn-text">取消</text>
         </button>
         <button
+          v-if="mode === 'json'"
           class="rim-btn is-primary"
           :disabled="!jsonInput.trim()"
           @click="validateAndImport"
         >
           <AppIcon name="check" :size="15" />
           <text class="rim-btn-text">校验并导入试卷</text>
+        </button>
+        <button
+          v-else
+          class="rim-btn is-primary"
+          :disabled="!passageText.trim()"
+          @click="importPlainPassage"
+        >
+          <AppIcon name="check" :size="15" />
+          <text class="rim-btn-text">导入到真题工坊</text>
         </button>
       </view>
     </view>
@@ -100,17 +185,23 @@ import { readClipboard } from '@/utils/clipboard';
 import { parseReadingJson } from '@/utils/examPlugins/readingPartA';
 import { parseClozeJson } from '@/utils/examPlugins/cloze';
 import { parseNewTypeJson } from '@/utils/examPlugins/newType';
+import { parseTranslationJson } from '@/utils/examPlugins/translation';
+import { parseWritingJson } from '@/utils/examPlugins/writing';
 import type { ExamTypeId, ReadingPassageRecord } from '@/utils/examStudio';
 
 const props = defineProps<{
   visible: boolean;
   promptText: string;
   examType?: ExamTypeId;
+  initialTitle?: string;
+  initialText?: string;
 }>();
 
 const promptSectionTitle = computed(() => {
   if (props.examType === 'cloze') return '完形填空专属出题 Prompt';
   if (props.examType === 'new_type') return '阅读新题型 Part B 专属出题 Prompt';
+  if (props.examType === 'translation') return '英译汉 Part C 专属出题 Prompt';
+  if (props.examType === 'writing') return '英语二写作专属出题 Prompt';
   return '英语二阅读 Part A 专属出题 Prompt';
 });
 
@@ -119,10 +210,27 @@ const emit = defineEmits<{
   (e: 'imported', record: ReadingPassageRecord): void;
 }>();
 
+const mode = ref<'json' | 'passage'>('json');
 const jsonInput = ref('');
+const passageTitle = ref('');
+const passageText = ref('');
+const importAsType = ref<'reading_part_a' | 'translation'>('reading_part_a');
 const errorMsg = ref('');
 const promptCopied = ref(false);
 let copyTimer: ReturnType<typeof setTimeout> | null = null;
+
+const parsedPassageParagraphs = computed<string[]>(() =>
+  passageText.value
+    .split(/\r?\n\s*\r?\n/)
+    .map((block) => block.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+);
+
+const passageWordCount = computed<number>(() =>
+  parsedPassageParagraphs.value.join(' ').split(/\s+/).filter(Boolean).length
+);
+
+const effectivePromptText = computed(() => String(props.promptText || '').trim());
 
 function clearCopyTimer() {
   if (copyTimer !== null) {
@@ -138,8 +246,7 @@ function close() {
   emit('close');
 }
 
-function copyPrompt() {
-  const data = String(props.promptText || '').trim();
+function copyTextWithFeedback(data: string, toastTitle: string) {
   if (!data) return;
   uni.setClipboardData({
     data,
@@ -150,12 +257,33 @@ function copyPrompt() {
         copyTimer = null;
         promptCopied.value = false;
       }, 2200);
-      uni.showToast({ title: '出题 Prompt 已复制', icon: 'success' });
+      uni.showToast({ title: toastTitle, icon: 'success' });
     },
     fail: () => {
       uni.showToast({ title: '复制失败，请手动长按复制', icon: 'none' });
     }
   });
+}
+
+function copyPrompt() {
+  copyTextWithFeedback(effectivePromptText.value, '出题 Prompt 已复制');
+}
+
+function copyPassagePrompt() {
+  const paragraphs = parsedPassageParagraphs.value;
+  if (!paragraphs.length) return;
+  const title = passageTitle.value.trim() || '纸质转录阅读文章';
+  const prompt = [
+    '请基于下方我已经转录好的考研英语二英文文章原文，保留原文各段不变，为其配制：',
+    '1) 每段逐段中文译文 translations；',
+    '2) 5 道考研英语二 Part A 风格四选一阅读理解题（含题干译文、选项译文、正确答案、定位段号与中文解析）。',
+    '严格只输出一个合法 JSON 对象（title, topic, structure, paragraphs, translations, embeddedWords, questions）。',
+    '',
+    `标题：${title}`,
+    '原文：',
+    ...paragraphs.map((p, i) => `P${i + 1}: ${p}`)
+  ].join('\n');
+  copyTextWithFeedback(prompt, '配题 Prompt 已复制，生成 JSON 后可切回粘入');
 }
 
 async function pasteFromClipboard() {
@@ -186,7 +314,11 @@ function validateAndImport() {
       ? parseClozeJson(raw)
       : props.examType === 'new_type'
         ? parseNewTypeJson(raw)
-        : parseReadingJson(raw);
+        : props.examType === 'translation'
+          ? parseTranslationJson(raw)
+          : props.examType === 'writing'
+            ? parseWritingJson(raw)
+            : parseReadingJson(raw);
     jsonInput.value = '';
     emit('imported', record);
     emit('close');
@@ -196,15 +328,137 @@ function validateAndImport() {
   }
 }
 
+function importPlainPassage() {
+  errorMsg.value = '';
+  const paragraphs = parsedPassageParagraphs.value;
+  if (!paragraphs.length) {
+    errorMsg.value = '请先填入或核对英文文章正文。';
+    return;
+  }
+  const now = Date.now();
+  const title = passageTitle.value.trim() || '纸质转录阅读文章';
+  const wordCount = passageWordCount.value;
+
+  if (importAsType.value === 'translation') {
+    const sourceParagraph = paragraphs.join('\n\n');
+    const record: ReadingPassageRecord = {
+      id: `trans_import_${now}_${Math.random().toString(36).slice(2, 6)}`,
+      examType: 'translation',
+      createdAt: now,
+      title,
+      topic: '拍照转录导入',
+      structure: '英译汉 Part C',
+      wordCount,
+      paragraphs: [sourceParagraph],
+      translations: [''],
+      questions: [],
+      embeddedWords: [],
+      translationSpec: {
+        directions: 'Directions: Translate the following text into Chinese. Write your translation neatly. (15 points)',
+        sourceParagraph,
+        referenceTranslation: ''
+      },
+      userAnswers: [],
+      submitted: false,
+      score: 0,
+      favorite: false,
+      favoriteQuestionIds: [],
+      wrongQuestionIds: []
+    };
+    emit('imported', record);
+    emit('close');
+    uni.showToast({ title: '已导入为英译汉练习', icon: 'success' });
+    return;
+  }
+
+  const recordId = `reading_import_${now}_${Math.random().toString(36).slice(2, 6)}`;
+  const record: ReadingPassageRecord = {
+    id: recordId,
+    examType: 'reading_part_a',
+    createdAt: now,
+    title,
+    topic: '纸质转录精读',
+    structure: '纸质精读导入',
+    wordCount,
+    paragraphs,
+    translations: paragraphs.map(() => ''),
+    questions: [
+      {
+        id: `${recordId}_q1`,
+        index: 0,
+        type: 'main_idea',
+        stem: 'Self-check: Have you finished intensive reading and core-vocabulary review for this imported passage?',
+        questionTranslation: '精读自查：你是否已完成本篇纸质导入文章的精读与核心词查词？',
+        options: [
+          'Yes — ready to review key vocabulary and ask AI for deeper analysis',
+          'Need to inspect difficult sentences with AI first',
+          'Still scanning the main idea of each paragraph',
+          'Will revisit after finishing vocabulary drills'
+        ],
+        optionTranslations: [
+          '已完成精读，准备复盘核心词或让 AI 精讲长难句',
+          '先结合 AI 精讲拆解难句',
+          '正在梳理各段大意',
+          '背完词汇后再回来二刷'
+        ],
+        answer: 0,
+        evidenceParagraph: 0,
+        evidenceSentence: paragraphs[0].slice(0, 180),
+        explanation: '本篇由纸质文章拍照转录导入：可直接点击正文任意英文词定位 2192 词库课次，也可在导入弹窗复制配题 Prompt 生成 5 道完整阅读理解题。'
+      }
+    ],
+    embeddedWords: [],
+    userAnswers: [null],
+    submitted: false,
+    score: 0,
+    favorite: false,
+    favoriteQuestionIds: [],
+    wrongQuestionIds: []
+  };
+  emit('imported', record);
+  emit('close');
+  uni.showToast({ title: '纸质文章已导入精读', icon: 'success' });
+}
+
+function hydrateInitialPrefill() {
+  const initText = typeof props.initialText === 'string' ? props.initialText.trim() : '';
+  const initTitle = typeof props.initialTitle === 'string' ? props.initialTitle.trim() : '';
+  if (initText) {
+    if (initText.startsWith('{')) {
+      mode.value = 'json';
+      jsonInput.value = initText;
+    } else {
+      mode.value = 'passage';
+      passageTitle.value = initTitle || '纸质转录阅读文章';
+      passageText.value = initText;
+      importAsType.value = props.examType === 'translation' ? 'translation' : 'reading_part_a';
+    }
+  } else {
+    mode.value = 'json';
+    if (initTitle) passageTitle.value = initTitle;
+  }
+}
+
 watch(
   () => props.visible,
   (isOpen) => {
     if (isOpen) {
       errorMsg.value = '';
       promptCopied.value = false;
+      hydrateInitialPrefill();
     } else {
       clearCopyTimer();
       promptCopied.value = false;
+    }
+  },
+  { immediate: true }
+);
+
+watch(
+  [() => props.initialTitle, () => props.initialText],
+  () => {
+    if (props.visible) {
+      hydrateInitialPrefill();
     }
   }
 );
@@ -344,13 +598,44 @@ onBeforeUnmount(() => {
 .rim-close-btn::after { border: 0; }
 .rim-close-btn:active { transform: scale(0.92); }
 
+.rim-mode-tabs {
+  display: flex;
+  gap: 8rpx;
+  margin-top: 14rpx;
+  padding: 6rpx;
+  border-radius: 18rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+}
+
+.rim-mode-tab {
+  flex: 1;
+  margin: 0;
+  padding: 10rpx 12rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 22rpx;
+  font-weight: 700;
+  line-height: 1.25;
+  transition: transform 120ms ease;
+}
+.rim-mode-tab::after { border: 0; }
+.rim-mode-tab:active { transform: scale(0.97); }
+.rim-mode-tab.on {
+  background: var(--surface);
+  border-color: rgba(var(--accent-rgb), 0.30);
+  color: var(--accent-ink);
+}
+
 .rim-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
-  margin-top: 18rpx;
+  margin-top: 14rpx;
   display: flex;
   flex-direction: column;
   gap: 16rpx;
@@ -430,6 +715,19 @@ onBeforeUnmount(() => {
   word-break: break-word;
 }
 
+.rim-title-input {
+  width: 100%;
+  height: 74rpx;
+  padding: 0 16rpx;
+  box-sizing: border-box;
+  border-radius: 14rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 24rpx;
+  font-weight: 660;
+}
+
 .rim-json-input {
   width: 100%;
   min-height: 220rpx;
@@ -443,6 +741,33 @@ onBeforeUnmount(() => {
   font-size: 22rpx;
   line-height: 1.5;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.rim-passage-input {
+  min-height: 280rpx;
+  font-family: inherit;
+  font-size: 24rpx;
+  line-height: 1.62;
+}
+
+.rim-passage-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+
+.rim-passage-stat {
+  font-size: 21rpx;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.rim-target-pills {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
 }
 
 .rim-error-bar {
@@ -503,6 +828,7 @@ onBeforeUnmount(() => {
   .reading-import-mask,
   .reading-import-card,
   .rim-close-btn,
+  .rim-mode-tab,
   .rim-chip-btn,
   .rim-btn {
     animation: none;

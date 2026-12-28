@@ -19,14 +19,26 @@ import {
   type ReasoningEffort
 } from '@/utils/ai';
 import { DEFAULT_AI_MAX_TOKENS, normalizeAiMaxTokens } from '@/utils/aiComplexity';
+import { sanitizeChatImageRefs, type ChatImageRef } from '@/utils/chatContracts';
 
 export type ChatRole = 'system' | 'user' | 'assistant';
+
+export type ChatContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
+export interface BuildMultimodalOptions {
+  visionEnabled?: boolean;
+  imageDataUrls?: ReadonlyMap<string, string> | Record<string, string>;
+}
 
 export interface ChatTurn {
   role: ChatRole;
   content: string;
   /** 毫秒时间戳；界面上只在分组时用 */
   at: number;
+  /** 附带的多模态图片轻量引用（仅存 IndexedDB imageId 与元信息，绝不含 Base64） */
+  images?: ChatImageRef[];
   /** 请求失败时留在气泡上，重试时据此找回上一条用户消息 */
   failed?: boolean;
   /** 这条回答是否因达到输出长度上限而被截断 */
@@ -80,12 +92,72 @@ export function emptyChat(): ChatTurn[] {
   return [];
 }
 
-/** 只保留最近 CHAT_KEEP 条，且丢掉开头的 assistant（没有对应提问的残句） */
+/** 只保留最近 CHAT_KEEP 条，且丢掉开头的 assistant（没有对应提问的残句）；保留纯图提问 */
 export function trimChat(turns: ChatTurn[], keep = CHAT_KEEP): ChatTurn[] {
-  const clean = turns.filter((turn) => typeof turn?.content === 'string' && turn.content.trim().length > 0);
+  const clean = turns.filter((turn) => {
+    const hasText = typeof turn?.content === 'string' && turn.content.trim().length > 0;
+    const hasImages = Array.isArray(turn?.images) && turn.images.length > 0;
+    return hasText || hasImages;
+  });
   const sliced = clean.slice(-keep);
   while (sliced.length && sliced[0].role !== 'user') sliced.shift();
   return sliced;
+}
+
+function lookupImageUrl(
+  source: ReadonlyMap<string, string> | Record<string, string> | undefined,
+  imageId: string
+): string | null {
+  if (!source || !imageId) return null;
+  let value: unknown;
+  if (typeof (source as ReadonlyMap<string, string>).get === 'function') {
+    value = (source as ReadonlyMap<string, string>).get(imageId);
+  } else {
+    value = (source as Record<string, string>)[imageId];
+  }
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (/^(?:data:image\/|https?:\/\/)/i.test(trimmed)) return trimmed;
+  return null;
+}
+
+/**
+ * 将单条 ChatTurn 格式化为 OpenAI 兼容的 message.content：
+ * - visionEnabled === true 且存在有效图片 dataUrl 时，返回多模态数组 [{ type: 'text', text }, { type: 'image_url', image_url: { url } }]。
+ * - visionEnabled 为 false 或图片数据缺失（例如切回纯文本模型 / 历史回放）时，优雅降级为纯文本占位提示，绝不发送 image_url 触发 400。
+ */
+export function formatTurnContentForApi(
+  turn: ChatTurn,
+  options?: BuildMultimodalOptions
+): string | ChatContentPart[] {
+  const rawText = typeof turn?.content === 'string' ? turn.content : '';
+  const images = Array.isArray(turn?.images) ? sanitizeChatImageRefs(turn.images) : [];
+  if (images.length === 0) return rawText;
+
+  if (options?.visionEnabled === true && options.imageDataUrls) {
+    const resolvedUrls: string[] = [];
+    for (const ref of images) {
+      const url = lookupImageUrl(options.imageDataUrls, ref.imageId);
+      if (url) resolvedUrls.push(url);
+    }
+    if (resolvedUrls.length > 0) {
+      const missingCount = images.length - resolvedUrls.length;
+      const missingPrefix = missingCount > 0 ? `[另有 ${missingCount} 张图片未加载]` : '';
+      const trimmedText = rawText.trim();
+      const combinedText = trimmedText
+        ? (missingPrefix ? `${missingPrefix}\n${rawText}` : rawText)
+        : (missingPrefix ? `${missingPrefix}\n请查看附带的图片并回答。` : '请查看附带的图片并回答。');
+      const parts: ChatContentPart[] = [{ type: 'text', text: combinedText }];
+      for (const url of resolvedUrls) {
+        parts.push({ type: 'image_url', image_url: { url } });
+      }
+      return parts;
+    }
+  }
+
+  const placeholder = `[附带 ${images.length} 张图片]`;
+  return rawText.trim() ? `${placeholder}\n${rawText}` : placeholder;
 }
 
 /** 拼请求体：系统提示只放一条，历史里已有的同角色消息不再重复塞。
@@ -97,9 +169,13 @@ export function buildRequestBody(
   systemPrompt?: string,
   stream = false,
   maxTokens = DEFAULT_AI_MAX_TOKENS,
-  reasoning?: { reasoningEffort?: ReasoningEffort; apiBase?: string }
+  reasoning?: { reasoningEffort?: ReasoningEffort; apiBase?: string },
+  multimodal?: BuildMultimodalOptions
 ) {
-  const context = messages.slice(-CHAT_CONTEXT).map((turn) => ({ role: turn.role, content: turn.content }));
+  const context = messages.slice(-CHAT_CONTEXT).map((turn) => ({
+    role: turn.role,
+    content: formatTurnContentForApi(turn, multimodal)
+  }));
   const prompt = systemPrompt ?? readSystemPrompt();
   const body: Record<string, unknown> = {
     model: normalizeModel(model),
@@ -463,6 +539,7 @@ export function readChat(): ChatTurn[] {
       raw.map((item) => {
         const turn = item as Partial<ChatTurn>;
         const role: ChatRole = turn.role === 'assistant' ? 'assistant' : turn.role === 'system' ? 'system' : 'user';
+        const images = sanitizeChatImageRefs(turn.images);
         const followUps = Array.isArray(turn.followUps)
           ? turn.followUps.filter((q): q is string => typeof q === 'string' && q.trim().length > 0).slice(0, 2)
           : undefined;
@@ -470,6 +547,7 @@ export function readChat(): ChatTurn[] {
           role,
           content: typeof turn.content === 'string' ? turn.content : '',
           at: Number.isFinite(Number(turn.at)) ? Number(turn.at) : 0,
+          ...(images.length ? { images } : {}),
           ...(turn.truncated === true ? { truncated: true } : {}),
           ...(followUps && followUps.length ? { followUps } : {})
         };
@@ -482,7 +560,17 @@ export function readChat(): ChatTurn[] {
 
 export function saveChat(turns: ChatTurn[]): void {
   try {
-    uni.setStorageSync(CHAT_STORAGE_KEY, trimChat(turns));
+    const clean = trimChat(turns).map((turn) => {
+      const images = sanitizeChatImageRefs(turn.images);
+      if (images.length) return { ...turn, images };
+      if ('images' in turn) {
+        const rest = { ...turn };
+        delete rest.images;
+        return rest;
+      }
+      return turn;
+    });
+    uni.setStorageSync(CHAT_STORAGE_KEY, clean);
   } catch {
     // 写不进去就只留在内存里，不影响这次对话
   }

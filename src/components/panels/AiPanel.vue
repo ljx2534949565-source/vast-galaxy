@@ -7,10 +7,32 @@
           <AppIcon name="back" :size="22" />
         </button>
         <view class="top-heading">
-          <view class="top-title">{{ view === 'chat' ? 'AI 对话' : 'AI' }}</view>
+          <view class="top-title">{{ view === 'chat' ? (aiRuntime.activeSession?.title || 'AI 对话') : 'AI' }}</view>
           <view class="top-subtitle" :class="{ 'is-alert': headStatus.tone === 'alert', 'is-ok': headStatus.tone === 'ok' }">{{ headStatus.text }}</view>
         </view>
         <view class="top-actions">
+          <button
+            v-if="view === 'chat'"
+            class="icon-button session-trigger-btn"
+            aria-label="切换对话或新建话题"
+            @click="openSessionDrawer"
+          >
+            <AppIcon name="list" :size="20" />
+            <view
+              v-if="otherSessionsUnreadCount > 0 || otherSessionsRunningCount > 0"
+              class="session-head-dot"
+              :class="{ 'is-running': otherSessionsRunningCount > 0 && otherSessionsUnreadCount === 0 }"
+              aria-hidden="true"
+            />
+          </button>
+          <button
+            v-if="view === 'chat'"
+            class="icon-button"
+            aria-label="新建话题"
+            @click="onCreateSession"
+          >
+            <AppIcon name="plus" :size="20" />
+          </button>
           <button
             v-if="view === 'chat'"
             class="icon-button"
@@ -19,7 +41,7 @@
           >
             <text class="min-orb-line" aria-hidden="true" />
           </button>
-          <button v-if="view === 'chat' && aiRuntime.messages.length" class="icon-button" aria-label="清空对话" @click="askClear">
+          <button v-if="view === 'chat' && aiRuntime.messages.length" class="icon-button" aria-label="清空当前会话" @click="askClear">
             <AppIcon name="trash" :size="21" />
           </button>
           <button class="icon-button" aria-label="设置" @click="openSettings">
@@ -210,6 +232,21 @@
 
     <!-- ═══ 二级：对话页（只聊天，不放模型开关） ═══ -->
     <view v-else class="page-content chat-view">
+      <!-- 多会话轻巧切换条（与悬浮球严格同脑） -->
+      <view class="chat-session-bar glass-card">
+        <button class="chat-session-pill" @click="openSessionDrawer">
+          <AppIcon name="list" :size="15" />
+          <text class="chat-session-pill-title">{{ aiRuntime.activeSession?.title || '新话题' }}</text>
+          <text v-if="aiRuntime.sessions.length > 1" class="chat-session-pill-count">{{ aiRuntime.sessions.length }}</text>
+          <text v-if="otherSessionsRunningCount > 0" class="chat-session-pill-running">后台 {{ otherSessionsRunningCount }} 生成中</text>
+          <view v-if="otherSessionsUnreadCount > 0" class="chat-session-pill-dot" aria-hidden="true" />
+        </button>
+        <button class="chat-session-new-btn" @click="onCreateSession">
+          <AppIcon name="plus" :size="14" />
+          <text>新话题</text>
+        </button>
+      </view>
+
       <!-- 对话顶栏多配置秒切胶囊 -->
       <view v-if="activeProvider === 'cloud' && lab.ai.provider === 'cloud' && lab.cloudProfiles.length > 0" class="chat-profile-bar glass-card">
         <scroll-view scroll-x class="chat-profile-scroll" :show-scrollbar="false">
@@ -250,6 +287,7 @@
             @touchcancel="onBubblePressEnd"
           >
             <text v-if="turn.role === 'user' && turn.contextLabel" class="bubble-ctx-tag">{{ turn.contextLabel }}</text>
+            <ChatImageThumbnails v-if="turn.images && turn.images.length" :images="turn.images" />
             <!-- 助教回答纯模板安全渲染（零 v-html / innerHTML） -->
             <view v-if="turn.role === 'assistant' && turn.pending && !turn.content" class="bubble-thinking">
               <text class="thinking-text">{{ aiRuntime.chatStatusText || '正在思考…' }}</text>
@@ -258,7 +296,7 @@
             <view v-else-if="turn.role === 'assistant'" class="bubble-text md-safe">
               <SafeMarkdownView :content="turn.content" />
             </view>
-            <text v-else class="bubble-text">{{ turn.content }}</text>
+            <text v-else-if="turn.content" class="bubble-text">{{ turn.content }}</text>
             <view v-if="turn.failed" class="bubble-actions">
               <button class="retry" @click="retry">重发</button>
               <button class="retry is-ghost" @click="openKey">改接入参数</button>
@@ -349,6 +387,15 @@
               <text>复制</text>
             </button>
             <button
+              v-if="hasTranscribedReading(turn.content)"
+              class="import-exam-btn"
+              aria-label="一键导入真题工坊"
+              @click.stop="importReadingToExam(turn.content)"
+              @touchstart.stop
+            >
+              <text>📄 一键导入真题工坊</text>
+            </button>
+            <button
               v-if="turn.truncated && !waiting && index === aiRuntime.messages.length - 1"
               class="continue-btn"
               @click.stop="continueReply(turn.id)"
@@ -418,7 +465,33 @@
           @click="stopGeneration"
         >停止生成</button>
       </view>
+      <view v-if="pendingImages.length > 0" class="composer-image-bar-wrap">
+        <ChatImageBar
+          :images="pendingImages"
+          :disabled="waiting || uploadingImage"
+          @remove="removePendingImage"
+          @quick-send="onQuickImageSend"
+        />
+      </view>
+      <view v-if="imageMenuOpen" class="composer-image-menu glass-card">
+        <button class="composer-image-menu-item" :disabled="uploadingImage" @click="pickImages('camera')">
+          <text>📷 拍照识图</text>
+        </button>
+        <button class="composer-image-menu-item" :disabled="uploadingImage" @click="pickImages('album')">
+          <text>🖼️ 相册选图</text>
+        </button>
+      </view>
       <view class="composer-inner glass-card">
+        <button
+          class="composer-img-btn"
+          :class="{ 'is-has': pendingImages.length > 0, 'is-off': !lab.visionSupported }"
+          :disabled="waiting || uploadingImage"
+          aria-label="添加图片"
+          @click="onClickImageBtn"
+        >
+          <AppIcon name="image" :size="20" />
+          <text v-if="pendingImages.length > 0" class="composer-img-count">{{ pendingImages.length }}</text>
+        </button>
         <textarea
           v-model="draft"
           class="composer-input"
@@ -427,7 +500,7 @@
           :focus="composerFocused"
           auto-height
           :show-confirm-bar="false"
-          placeholder="问词、问句子，或贴一段阅读…"
+          placeholder="问词、问句子，或贴图拍题…"
           placeholder-class="composer-ph"
           confirm-type="send"
           @blur="composerFocused = false"
@@ -446,6 +519,72 @@
         </button>
       </view>
       <view class="composer-hint">{{ composerHint }}</view>
+    </view>
+
+    <!-- 多会话切换抽屉（纯 transform/opacity 动效） -->
+    <view
+      v-if="sessionDrawerOpen"
+      class="session-drawer-mask"
+      role="dialog"
+      aria-modal="true"
+      aria-label="对话会话列表"
+      @click="closeSessionDrawer"
+    >
+      <view class="session-drawer glass-card" @click.stop>
+        <view class="sd-head">
+          <text class="sd-title">全部话题（{{ aiRuntime.sessions.length }}）</text>
+          <view class="sd-head-acts">
+            <button class="sd-new-btn" @click="onCreateSession">
+              <AppIcon name="plus" :size="14" />
+              <text>新话题</text>
+            </button>
+            <button class="sd-close-btn" aria-label="关闭话题列表" @click="closeSessionDrawer">
+              <AppIcon name="close" :size="17" />
+            </button>
+          </view>
+        </view>
+        <scroll-view scroll-y class="sd-list">
+          <view
+            v-for="sess in aiRuntime.sortedSessions"
+            :key="sess.id"
+            class="sd-item"
+            :class="{ 'is-active': sess.id === aiRuntime.activeSessionId }"
+            @click="onSelectSession(sess.id)"
+          >
+            <view class="sd-item-main">
+              <view v-if="renamingSessionId === sess.id" class="sd-rename-row" @click.stop>
+                <input
+                  v-model="renameDraft"
+                  class="sd-rename-input"
+                  :maxlength="40"
+                  placeholder="输入话题名称"
+                  @confirm="confirmRenameSession"
+                />
+                <button class="sd-mini-btn is-primary" @click="confirmRenameSession">保存</button>
+                <button class="sd-mini-btn" @click="cancelRenameSession">取消</button>
+              </view>
+              <template v-else>
+                <view class="sd-item-title-row">
+                  <text v-if="sess.pinned" class="sd-pin-tag">📌</text>
+                  <text class="sd-item-title">{{ sess.title || '新话题' }}</text>
+                  <text v-if="aiRuntime.isSessionRunning(sess.id)" class="sd-running-badge">生成中</text>
+                  <view
+                    v-else-if="sess.unread && sess.id !== aiRuntime.activeSessionId"
+                    class="sd-unread-dot"
+                    aria-hidden="true"
+                  />
+                </view>
+                <text class="sd-item-meta">{{ sess.messages.length }} 条消息 · {{ formatSessionTime(sess.updatedAt) }}</text>
+              </template>
+            </view>
+            <view v-if="renamingSessionId !== sess.id" class="sd-item-acts" @click.stop>
+              <button class="sd-mini-btn" @click="startRenameSession(sess)">改名</button>
+              <button class="sd-mini-btn" @click="aiRuntime.togglePinSession(sess.id)">{{ sess.pinned ? '取消置顶' : '置顶' }}</button>
+              <button class="sd-mini-btn is-danger" @click="onDeleteSession(sess.id)">删除</button>
+            </view>
+          </view>
+        </scroll-view>
+      </view>
     </view>
 
     <AiSetupDialog v-model="setupOpen" :start="setupStart" @local="onLocal" @saved="onSaved" />
@@ -492,9 +631,17 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import AiSetupDialog from '@/components/AiSetupDialog.vue';
+import ChatImageBar from '@/components/ChatImageBar.vue';
+import ChatImageThumbnails from '@/components/ChatImageThumbnails.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import SafeMarkdownView from '@/components/SafeMarkdownView.vue';
-import { useAiRuntimeStore, type AiChatReceiptItem, type AiRuntimeMessage, type AiRuntimeSource } from '@/stores/aiRuntime';
+import {
+  useAiRuntimeStore,
+  type AiChatReceiptItem,
+  type AiChatSession,
+  type AiRuntimeMessage,
+  type AiRuntimeSource
+} from '@/stores/aiRuntime';
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
@@ -506,8 +653,16 @@ import { AI_ALL_TOOL_IDS, getActiveAiToolIds } from '@/utils/aiComplexity';
 import { resolveWebSearchEndpoint } from '@/utils/webSearch';
 import { onSystemBack, setChatActive } from '@/utils/backNav';
 import { MAX_INPUT } from '@/utils/chat';
+import {
+  MAX_CHAT_ATTACHMENTS,
+  extractTranscribedReading,
+  savePendingExamImport,
+  type ChatImageRef
+} from '@/utils/chatContracts';
 import { playTapFeedback } from '@/utils/feedback';
 import { localDateKey } from '@/utils/heatmap';
+import { deleteImage, saveImage } from '@/utils/imageStore';
+import { compressChatImageFile, extractClipboardImageFiles, pickChatImageFiles } from '@/utils/photo';
 import {
   LOCAL_MODEL_RECOMMENDATIONS,
   deleteStoredModel,
@@ -588,7 +743,222 @@ const activeProvider = ref<'cloud' | 'local'>(lab.ai.provider === 'local' ? 'loc
 
 const draft = ref('');
 const composerFocused = ref(false);
-const waiting = computed(() => aiRuntime.chatRunning);
+const waiting = computed(() => aiRuntime.sending);
+
+/* ── 多会话切换抽屉与重命名 ── */
+const sessionDrawerOpen = ref(false);
+const renamingSessionId = ref('');
+const renameDraft = ref('');
+
+const otherSessionsUnreadCount = computed(() =>
+  aiRuntime.sessions.filter((s) => s.id !== aiRuntime.activeSessionId && s.unread).length
+);
+const otherSessionsRunningCount = computed(() =>
+  aiRuntime.sessions.filter((s) => s.id !== aiRuntime.activeSessionId && aiRuntime.isSessionRunning(s.id)).length
+);
+
+function openSessionDrawer() {
+  void playTapFeedback();
+  imageMenuOpen.value = false;
+  renamingSessionId.value = '';
+  sessionDrawerOpen.value = true;
+}
+
+function closeSessionDrawer() {
+  renamingSessionId.value = '';
+  sessionDrawerOpen.value = false;
+}
+
+function onCreateSession() {
+  void playTapFeedback();
+  stopSpeaking();
+  aiRuntime.createSession();
+  closeSessionDrawer();
+  void scrollToEnd(true);
+}
+
+function onSelectSession(sessionId: string) {
+  void playTapFeedback();
+  stopSpeaking();
+  aiRuntime.switchSession(sessionId);
+  closeSessionDrawer();
+  void scrollToEnd(true);
+}
+
+function startRenameSession(sess: AiChatSession) {
+  renamingSessionId.value = sess.id;
+  renameDraft.value = sess.title || '';
+}
+
+function confirmRenameSession() {
+  if (!renamingSessionId.value) return;
+  const trimmed = renameDraft.value.trim();
+  if (trimmed) {
+    aiRuntime.renameSession(renamingSessionId.value, trimmed);
+  }
+  renamingSessionId.value = '';
+  renameDraft.value = '';
+}
+
+function cancelRenameSession() {
+  renamingSessionId.value = '';
+  renameDraft.value = '';
+}
+
+async function onDeleteSession(sessionId: string) {
+  void playTapFeedback();
+  stopSpeaking();
+  await aiRuntime.deleteSession(sessionId);
+}
+
+function formatSessionTime(ts: number): string {
+  if (!Number.isFinite(ts) || ts <= 0) return '';
+  const d = new Date(ts);
+  const now = new Date();
+  const sameDay = d.getFullYear() === now.getFullYear()
+    && d.getMonth() === now.getMonth()
+    && d.getDate() === now.getDate();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  if (sameDay) return `${hh}:${mm}`;
+  return `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
+}
+
+/* ── 多模态图片输入（拍照 / 相册 / 剪贴板粘贴） ── */
+const pendingImages = ref<ChatImageRef[]>([]);
+const imageMenuOpen = ref(false);
+const uploadingImage = ref(false);
+
+function promptVisionUnsupported() {
+  const reason = lab.visionReason || '当前模型配置不支持识图，请先切换支持识图的云端模型或在配置中开启识图。';
+  uni.showModal({
+    title: '当前配置暂不支持识图',
+    content: reason,
+    confirmText: '去配置',
+    cancelText: '知道了',
+    success: (res) => {
+      if (res.confirm) openKey();
+    }
+  });
+}
+
+function onClickImageBtn() {
+  void playTapFeedback();
+  if (!lab.visionSupported) {
+    imageMenuOpen.value = false;
+    promptVisionUnsupported();
+    return;
+  }
+  if (pendingImages.value.length >= MAX_CHAT_ATTACHMENTS) {
+    uni.showToast({ title: `最多附带 ${MAX_CHAT_ATTACHMENTS} 张图片`, icon: 'none' });
+    return;
+  }
+  imageMenuOpen.value = !imageMenuOpen.value;
+}
+
+async function appendCompressedImageFiles(files: File[]) {
+  if (!files.length) return;
+  if (!lab.visionSupported) {
+    promptVisionUnsupported();
+    return;
+  }
+  const remain = MAX_CHAT_ATTACHMENTS - pendingImages.value.length;
+  if (remain <= 0) {
+    uni.showToast({ title: `最多附带 ${MAX_CHAT_ATTACHMENTS} 张图片`, icon: 'none' });
+    return;
+  }
+  uploadingImage.value = true;
+  let added = 0;
+  try {
+    for (const file of files.slice(0, remain)) {
+      const compressed = await compressChatImageFile(file);
+      const refItem = await saveImage({
+        dataUrl: compressed.dataUrl,
+        thumbDataUrl: compressed.thumbDataUrl,
+        width: compressed.width,
+        height: compressed.height,
+        mimeType: compressed.mimeType,
+        sizeBytes: compressed.sizeBytes,
+        label: file.name ? file.name.replace(/\.[^.]+$/, '').slice(0, 40) : undefined
+      });
+      pendingImages.value = [...pendingImages.value, refItem];
+      added += 1;
+    }
+  } catch (err) {
+    uni.showToast({ title: (err as Error)?.message || '图片处理失败，请重试', icon: 'none' });
+  } finally {
+    uploadingImage.value = false;
+  }
+  if (added > 0 && files.length > remain) {
+    uni.showToast({ title: `最多附带 ${MAX_CHAT_ATTACHMENTS} 张，已添加前 ${added} 张`, icon: 'none' });
+  }
+}
+
+async function pickImages(mode: 'camera' | 'album') {
+  imageMenuOpen.value = false;
+  if (!lab.visionSupported) {
+    promptVisionUnsupported();
+    return;
+  }
+  const remain = MAX_CHAT_ATTACHMENTS - pendingImages.value.length;
+  if (remain <= 0) {
+    uni.showToast({ title: `最多附带 ${MAX_CHAT_ATTACHMENTS} 张图片`, icon: 'none' });
+    return;
+  }
+  const files = await pickChatImageFiles({
+    ...(mode === 'camera' ? { capture: 'environment' as const, multiple: false, maxCount: 1 } : { multiple: true, maxCount: remain })
+  });
+  if (files.length > 0) {
+    await appendCompressedImageFiles(files);
+  }
+}
+
+function removePendingImage(imageId: string) {
+  pendingImages.value = pendingImages.value.filter((item) => item.imageId !== imageId);
+  void deleteImage(imageId);
+}
+
+async function onQuickImageSend(promptText: string) {
+  if (waiting.value || uploadingImage.value || pendingImages.value.length === 0) return;
+  imageMenuOpen.value = false;
+  const imgs = [...pendingImages.value];
+  pendingImages.value = [];
+  draft.value = '';
+  await ask(promptText, imgs);
+}
+
+function onPasteEvent(event: ClipboardEvent) {
+  if (view.value !== 'chat') return;
+  const files = extractClipboardImageFiles(event);
+  if (!files.length) return;
+  event.preventDefault();
+  void appendCompressedImageFiles(files);
+}
+
+/* ── 纸质阅读转录稿一键导入真题工坊 ── */
+function hasTranscribedReading(content: string): boolean {
+  return extractTranscribedReading(content) !== null;
+}
+
+function importReadingToExam(content: string) {
+  const parsed = extractTranscribedReading(content);
+  if (!parsed) {
+    uni.showToast({ title: '未识别到可导入的英文阅读段落', icon: 'none' });
+    return;
+  }
+  const ok = savePendingExamImport({
+    title: parsed.title,
+    paragraphs: parsed.paragraphs,
+    source: 'photo_transcribe',
+    createdAt: Date.now()
+  });
+  if (!ok) {
+    uni.showToast({ title: '暂存转录稿失败，请稍后重试', icon: 'none' });
+    return;
+  }
+  void playTapFeedback();
+  uni.navigateTo({ url: '/pages/exam/exam?autoImport=1' });
+}
 
 /* ── 回答朗读（本地系统 TTS）── */
 const { speak, stop: stopTTS } = useTTS();
@@ -937,9 +1307,11 @@ function quickSwitchProfile(profileId: string, name: string) {
   uni.showToast({ title: `已切换至 ${name}`, icon: 'none', duration: 1200 });
 }
 
-const canSend = computed(() => !waiting.value && draft.value.trim().length > 0);
+const canSend = computed(() => !waiting.value && !uploadingImage.value && (draft.value.trim().length > 0 || pendingImages.value.length > 0));
 const composerHint = computed(() =>
-  waiting.value ? (aiRuntime.chatStatusText || '正在生成… 切页或最小化不会中断') : `Enter 发送 · 最多 ${MAX_INPUT} 字 · 与悬浮球实时同步`
+  waiting.value
+    ? (aiRuntime.chatStatusText || '正在生成… 切话题或最小化不会中断')
+    : (lab.visionSupported ? `Enter 发送 · 支持拍照/粘贴最多 ${MAX_CHAT_ATTACHMENTS} 张图 · 与悬浮球同脑` : `Enter 发送 · 最多 ${MAX_INPUT} 字 · 与悬浮球实时同步`)
 );
 
 /** 空状态的四条示例：最后一条会跟着错题本变 */
@@ -1051,15 +1423,15 @@ watch(
   { immediate: true }
 );
 
-// 实时流式时自动滚底
+// 实时流式时自动滚底（防抢滑：仅在用户位于底部附近时跟滚）
 watch(
   () => {
     const last = aiRuntime.messages[aiRuntime.messages.length - 1];
-    return `${aiRuntime.messages.length}:${last?.content?.length ?? 0}`;
+    return `${aiRuntime.activeSessionId}:${aiRuntime.messages.length}:${last?.content?.length ?? 0}`;
   },
   () => {
     if (view.value === 'chat') {
-      void scrollToEnd();
+      void scrollToEnd(false);
     }
   }
 );
@@ -1109,20 +1481,24 @@ function onSaved() {
 
 async function submit() {
   const text = draft.value.trim();
-  if (!text || waiting.value) return;
+  const imgs = [...pendingImages.value];
+  if ((!text && imgs.length === 0) || waiting.value || uploadingImage.value) return;
+  imageMenuOpen.value = false;
   draft.value = '';
-  await ask(text);
+  pendingImages.value = [];
+  await ask(text, imgs);
 }
 
-async function ask(text: string) {
+async function ask(text: string, images?: ChatImageRef[]) {
   if (waiting.value) return;
   stopSpeaking();
-  await scrollToEnd();
+  await scrollToEnd(true);
   await aiRuntime.sendMessage(text, {
     engine: activeProvider.value,
-    source: 'panel'
+    source: 'panel',
+    ...(images && images.length > 0 ? { images } : {})
   });
-  await scrollToEnd();
+  await scrollToEnd(false);
 }
 
 /** 让输入框拿到焦点（uni-app 的 focus 是受控属性，先降后升才能重复触发） */
@@ -1154,10 +1530,10 @@ function askClear() {
   clearOpen.value = true;
 }
 
-function doClear() {
+async function doClear() {
   clearOpen.value = false;
   stopSpeaking();
-  aiRuntime.clearConversation();
+  await aiRuntime.clearChat(aiRuntime.activeSessionId);
   void playTapFeedback();
 }
 
@@ -1169,6 +1545,17 @@ function chatScrollHost(): HTMLElement | null {
   return chat ? document.querySelector<HTMLElement>('.ai-page .page-content') : null;
 }
 
+function isNearChatBottom(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return true;
+  const host = chatScrollHost();
+  if (host) {
+    return host.scrollHeight - host.scrollTop - host.clientHeight <= 120;
+  }
+  const doc = document.documentElement;
+  const scrollTop = window.scrollY || doc.scrollTop || 0;
+  return doc.scrollHeight - scrollTop - window.innerHeight <= 140;
+}
+
 function scrollChatToBottom(smooth: boolean) {
   const host = chatScrollHost();
   if (host) {
@@ -1178,9 +1565,10 @@ function scrollChatToBottom(smooth: boolean) {
   }
 }
 
-async function scrollToEnd() {
+async function scrollToEnd(force = true) {
   await nextTick();
   if (typeof window === 'undefined') return;
+  if (!force && !isNearChatBottom()) return;
   scrollChatToBottom(aiRuntime.chatPhase !== 'streaming');
 }
 
@@ -1293,8 +1681,15 @@ onMounted(() => {
   aiRuntime.initFromLab();
   window.addEventListener('keyboardchange', onKeyboardChange);
   window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('paste', onPasteEvent);
   readScroll();
-  removeSystemBack = onSystemBack(() => backToModels());
+  removeSystemBack = onSystemBack(() => {
+    if (sessionDrawerOpen.value) {
+      closeSessionDrawer();
+      return;
+    }
+    backToModels();
+  });
   void modelStatus().then((s) => {
     lab.setLocalLoaded(s.loaded === true);
   });
@@ -1303,6 +1698,7 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('keyboardchange', onKeyboardChange);
   window.removeEventListener('scroll', onScroll);
+  window.removeEventListener('paste', onPasteEvent);
   if (removeSystemBack) removeSystemBack();
   removeSystemBack = null;
   setChatActive(false);
@@ -1956,18 +2352,6 @@ onUnmounted(() => {
 .md-body :deep(.md-table th) { background: var(--surface-strong); color: var(--accent-ink); font-weight: 750; }
 .md-body :deep(.md-table tbody tr:nth-child(even)) { background: var(--surface-soft); }
 
-/* 对话比列表更需要短行：手机收在 820；平板按可用宽度放宽，但不铺满整屏。 */
-html .ai-page .page-content { max-width: 820px; }
-html.is-tablet .ai-page .page-content { max-width: 1040px; }
-html.is-tablet.is-wide .ai-page .page-content { max-width: 1120px; }
-html.is-tablet .ai-head .top-bar { max-width: 1040px; }
-html.is-tablet.is-wide .ai-head .top-bar { max-width: 1120px; }
-html.is-tablet .composer-inner { max-width: 1040px; }
-html.is-tablet.is-wide .composer-inner { max-width: 1120px; }
-html.is-tablet .bubble { max-width: 82%; }
-/* 平板一屏能放下两列建议，少滚一段 */
-html.is-wide .suggest { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14rpx; }
-html.is-wide .suggest-title { grid-column: 1 / -1; }
 @media (max-width: 360px) {
   .bubble { max-width: 82%; }
 }
@@ -2358,6 +2742,371 @@ html.is-wide .suggest-title { grid-column: 1 / -1; }
   color: var(--accent-ink);
   opacity: .88;
 }
+
+/* ── 多会话顶栏指示与轻巧切换条 ── */
+.session-trigger-btn {
+  position: relative;
+}
+.session-head-dot {
+  position: absolute;
+  top: 8rpx;
+  right: 8rpx;
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+  background: #22c55e;
+  border: 2rpx solid var(--surface);
+}
+.session-head-dot.is-running {
+  background: #f59e0b;
+}
+
+.chat-session-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10rpx;
+  margin-bottom: 14rpx;
+  padding: 10rpx 14rpx;
+  border-radius: 18rpx;
+}
+.chat-session-pill {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 6rpx 12rpx;
+  border: 0;
+  border-radius: 12rpx;
+  background: var(--surface-soft);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+  line-height: 1.3;
+}
+.chat-session-pill::after { border: 0; }
+.chat-session-pill-title {
+  font-size: 21rpx;
+  font-weight: 720;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-session-pill-count {
+  flex: 0 0 auto;
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  background: rgba(var(--accent-rgb), .14);
+  color: var(--accent-ink);
+  font-size: 17rpx;
+  font-weight: 720;
+}
+.chat-session-pill-running {
+  flex: 0 0 auto;
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  background: rgba(245, 158, 11, .16);
+  color: #b77505;
+  font-size: 17rpx;
+  font-weight: 700;
+}
+.chat-session-pill-dot {
+  flex: 0 0 auto;
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+  background: #22c55e;
+}
+.chat-session-new-btn {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 8rpx 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), .42);
+  background: rgba(var(--accent-rgb), .14);
+  color: var(--accent-ink);
+  font-size: 19rpx;
+  font-weight: 720;
+  line-height: 1.25;
+  display: inline-flex;
+  align-items: center;
+  gap: 4rpx;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.chat-session-new-btn::after { border: 0; }
+.chat-session-new-btn:active { transform: scale(.96); opacity: .85; }
+
+/* ── 多模态图片输入按钮与弹出菜单 ── */
+.composer-image-bar-wrap {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 820px;
+}
+.composer-image-menu {
+  pointer-events: auto;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 10rpx;
+  margin-bottom: 8rpx;
+  padding: 8rpx 12rpx;
+  border-radius: 18rpx;
+}
+.composer-image-menu-item {
+  margin: 0;
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 20rpx;
+  font-weight: 700;
+  line-height: 1.3;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.composer-image-menu-item::after { border: 0; }
+.composer-image-menu-item:active { transform: scale(.96); }
+.composer-img-btn {
+  position: relative;
+  flex: none;
+  width: 64rpx;
+  height: 64rpx;
+  margin: 0 0 3rpx 0;
+  padding: 0;
+  border-radius: 18rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.composer-img-btn::after { border: 0; }
+.composer-img-btn:active { transform: scale(.94); }
+.composer-img-btn.is-has {
+  border-color: rgba(var(--accent-rgb), .52);
+  background: rgba(var(--accent-rgb), .14);
+  color: var(--accent-ink);
+}
+.composer-img-btn.is-off {
+  opacity: .56;
+}
+.composer-img-count {
+  position: absolute;
+  top: -6rpx;
+  right: -6rpx;
+  min-width: 26rpx;
+  height: 26rpx;
+  padding: 0 6rpx;
+  border-radius: 999rpx;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 16rpx;
+  font-weight: 760;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ── 一键导入真题工坊按钮 ── */
+.import-exam-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  margin: 0;
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(56, 178, 172, .48);
+  background: rgba(56, 178, 172, .14);
+  color: #1f8a84;
+  font-size: 19rpx;
+  font-weight: 740;
+  line-height: 1.3;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.import-exam-btn::after { border: 0; }
+.import-exam-btn:active { transform: scale(.96); opacity: .84; }
+
+/* ── 会话切换抽屉 ── */
+.session-drawer-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 460;
+  background: rgba(10, 17, 27, .34);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 20rpx;
+  box-sizing: border-box;
+}
+.session-drawer {
+  width: 100%;
+  max-width: 780rpx;
+  max-height: 76vh;
+  display: flex;
+  flex-direction: column;
+  padding: 24rpx;
+  border-radius: 28rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-strong);
+  box-sizing: border-box;
+}
+.sd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  padding-bottom: 16rpx;
+  border-bottom: 1rpx solid var(--line);
+}
+.sd-title {
+  color: var(--text);
+  font-size: 27rpx;
+  font-weight: 780;
+}
+.sd-head-acts {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+.sd-new-btn {
+  margin: 0;
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  border: 0;
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+  font-size: 20rpx;
+  font-weight: 720;
+  line-height: 1.3;
+  display: inline-flex;
+  align-items: center;
+  gap: 5rpx;
+}
+.sd-new-btn::after { border: 0; }
+.sd-close-btn {
+  width: 56rpx;
+  height: 56rpx;
+  margin: 0;
+  padding: 0;
+  border-radius: 16rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.sd-close-btn::after { border: 0; }
+.sd-list {
+  flex: 1;
+  min-height: 0;
+  max-height: 58vh;
+  margin-top: 14rpx;
+}
+.sd-item {
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+  padding: 16rpx 18rpx;
+  margin-bottom: 12rpx;
+  border-radius: 18rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+}
+.sd-item.is-active {
+  border-color: rgba(var(--accent-rgb), .52);
+  background: rgba(var(--accent-rgb), .12);
+}
+.sd-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+.sd-item-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+}
+.sd-pin-tag {
+  font-size: 20rpx;
+  flex: 0 0 auto;
+}
+.sd-item-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-size: 24rpx;
+  font-weight: 740;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sd-running-badge {
+  flex: 0 0 auto;
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  background: rgba(245, 158, 11, .18);
+  color: #b77505;
+  font-size: 18rpx;
+  font-weight: 720;
+}
+.sd-unread-dot {
+  flex: 0 0 auto;
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 50%;
+  background: #22c55e;
+}
+.sd-item-meta {
+  color: var(--text-secondary);
+  font-size: 19rpx;
+}
+.sd-item-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8rpx;
+}
+.sd-rename-row {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+}
+.sd-rename-input {
+  flex: 1;
+  min-width: 0;
+  height: 58rpx;
+  padding: 0 14rpx;
+  border-radius: 12rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), .5);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 22rpx;
+}
+.sd-mini-btn {
+  margin: 0;
+  padding: 6rpx 14rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 18rpx;
+  font-weight: 680;
+  line-height: 1.3;
+}
+.sd-mini-btn::after { border: 0; }
+.sd-mini-btn.is-primary {
+  border-color: rgba(var(--accent-rgb), .5);
+  background: rgba(var(--accent-rgb), .16);
+  color: var(--accent-ink);
+}
+.sd-mini-btn.is-danger {
+  border-color: rgba(215, 76, 100, .38);
+  color: var(--danger);
+}
 </style>
 
 <style>
@@ -2409,7 +3158,38 @@ html.is-tablet.is-wide .ai-page .composer-toolbar {
   max-width: 1120px;
 }
 html.glass-off .ai-page .web-search-pill,
-html.glass-off .ai-page .sources-box {
+html.glass-off .ai-page .sources-box,
+html.glass-off .ai-page .chat-session-bar,
+html.glass-off .ai-page .session-drawer {
   background: var(--surface-strong);
 }
+html.is-tablet .ai-page .composer-image-bar-wrap {
+  max-width: 1040px;
+}
+html.is-tablet.is-wide .ai-page .composer-image-bar-wrap {
+  max-width: 1120px;
+}
+html[data-theme="dark"] .ai-page .import-exam-btn,
+html.has-photo.photo-dark .ai-page .import-exam-btn {
+  border-color: rgba(86, 212, 206, .48);
+  background: rgba(56, 178, 172, .22);
+  color: #8ceae5;
+}
+html[data-theme="dark"] .ai-page .chat-session-pill-running,
+html.has-photo.photo-dark .ai-page .chat-session-pill-running,
+html[data-theme="dark"] .ai-page .sd-running-badge,
+html.has-photo.photo-dark .ai-page .sd-running-badge {
+  background: rgba(245, 189, 86, .2);
+  color: #fcd88f;
+}
+html .ai-page .page-content { max-width: 820px; }
+html.is-tablet .ai-page .page-content { max-width: 1040px; }
+html.is-tablet.is-wide .ai-page .page-content { max-width: 1120px; }
+html.is-tablet .ai-page .ai-head .top-bar { max-width: 1040px; }
+html.is-tablet.is-wide .ai-page .ai-head .top-bar { max-width: 1120px; }
+html.is-tablet .ai-page .composer-inner { max-width: 1040px; }
+html.is-tablet.is-wide .ai-page .composer-inner { max-width: 1120px; }
+html.is-tablet .ai-page .bubble { max-width: 82%; }
+html.is-wide .ai-page .suggest { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14rpx; }
+html.is-wide .ai-page .suggest-title { grid-column: 1 / -1; }
 </style>

@@ -27,7 +27,7 @@
       />
     </view>
 
-    <!-- 5 类型统一分栏筛选胶囊 -->
+    <!-- 6 类型统一分栏筛选胶囊 -->
     <view class="fav-tabs" data-horizontal-scroll role="tablist" aria-label="收藏夹类型切换">
       <button
         v-for="item in tabItems"
@@ -529,6 +529,126 @@
       </view>
     </template>
 
+    <!-- ⑥ 写译精批 -->
+    <template v-else-if="activeTab === 'exam_reports'">
+      <view v-if="examReportList.length > 0" class="fav-list">
+        <view
+          v-for="report in examReportList"
+          :key="report.id"
+          class="fav-card glass-card fav-report-card"
+        >
+          <view class="fav-rich-head">
+            <view class="fav-badges">
+              <text class="fav-report-badge">{{ reportTypeLabel(report) }}</text>
+              <text class="fav-report-score serif">{{ report.score }} / {{ report.maxScore }} 分</text>
+              <text class="fav-loc-badge">{{ report.bandLabel }}</text>
+              <text class="fav-time-text">{{ formatTime(report.favoritedAt) }}</text>
+            </view>
+          </view>
+
+          <view class="fav-exam-title">{{ report.title }}</view>
+
+          <view v-if="report.overallComment" class="fav-report-comment">
+            <text class="fav-report-sub-tag">精批总评</text>
+            <text class="fav-report-comment-text">{{ report.overallComment }}</text>
+          </view>
+
+          <view v-if="report.highlightSentences && report.highlightSentences.length > 0" class="fav-report-highlights">
+            <text class="fav-report-sub-tag">⭐ 收藏高分范句</text>
+            <view
+              v-for="(sent, sIdx) in report.highlightSentences"
+              :key="`hs-${report.id}-${sIdx}`"
+              class="fav-report-sent"
+            >
+              <text class="serif">{{ sent }}</text>
+            </view>
+          </view>
+
+          <view v-if="report.referenceModel" class="fav-report-model">
+            <view class="fav-ai-head">
+              <text class="fav-report-sub-tag">
+                {{ report.examType === 'translation' ? '参考译文' : '高分范文' }}
+              </text>
+              <button
+                v-if="report.referenceModel.length > 220"
+                class="fav-ai-expand-btn"
+                @click.stop="toggleExpand(`rep-${report.id}`)"
+              >
+                <text>{{ isExpanded(`rep-${report.id}`) ? '收起' : '展开全文' }}</text>
+              </button>
+            </view>
+            <text
+              class="fav-report-model-text serif"
+              :class="{ 'is-clamped-rich': report.referenceModel.length > 220 && !isExpanded(`rep-${report.id}`) }"
+            >{{ report.referenceModel }}</text>
+          </view>
+
+          <view v-if="report.vocabUpgrades && report.vocabUpgrades.length > 0" class="fav-report-upgrades">
+            <text class="fav-report-sub-tag">✨ 已学词库升级词条</text>
+            <view class="fav-upgrade-list">
+              <view
+                v-for="(up, uIdx) in report.vocabUpgrades"
+                :key="`up-${report.id}-${uIdx}`"
+                class="fav-upgrade-row"
+              >
+                <view class="fav-upgrade-pair">
+                  <text class="fav-upgrade-old">{{ up.original }}</text>
+                  <text class="fav-upgrade-arrow">→</text>
+                  <text class="fav-upgrade-new serif">{{ up.upgraded }}</text>
+                  <text v-if="up.unit && up.lesson" class="fav-loc-badge">U{{ up.unit }} · L{{ up.lesson }}</text>
+                </view>
+                <text v-if="up.meaning" class="fav-upgrade-meta">{{ up.meaning }}</text>
+                <text v-if="up.example" class="fav-upgrade-ex serif">{{ up.example }}</text>
+              </view>
+            </view>
+          </view>
+
+          <view class="fav-footer fav-rich-footer">
+            <view class="fav-rich-acts">
+              <button
+                v-if="report.referenceModel"
+                class="fav-mini-btn is-speak"
+                :class="{ 'is-speaking': speakingKey === `rep-${report.id}` }"
+                @click.stop="toggleSpeakReport(report)"
+              >
+                <AppIcon name="volume" :size="12" />
+                <text>{{ speakingKey === `rep-${report.id}` ? '停止朗读' : (report.examType === 'writing' ? '朗读范文' : '朗读译文') }}</text>
+              </button>
+              <button
+                v-if="report.referenceModel"
+                class="fav-mini-btn is-copy"
+                @click.stop="copyContent(report.referenceModel, '已复制参考范本')"
+              >
+                <text>复制</text>
+              </button>
+              <button
+                v-if="hasOriginalPassage(report.passageId)"
+                class="fav-jump-btn"
+                @click.stop="jumpToExamPassage(report.passageId)"
+              >
+                <text>回原题</text>
+              </button>
+            </view>
+            <button class="fav-mini-btn is-del" @click.stop="removeExamReport(report.id)">
+              <AppIcon name="trash" :size="12" />
+              <text>取消收藏</text>
+            </button>
+          </view>
+        </view>
+      </view>
+
+      <view v-else class="fav-empty glass-card">
+        <view class="fav-empty-icon"><AppIcon name="pen" :size="38" /></view>
+        <view class="fav-empty-title">还没有收藏写译精批</view>
+        <view class="fav-empty-copy">
+          在「真题工坊」完成英译汉、小作文或图表大作文精批后，点击星标即可收藏整篇精批报告或单句高分范句，随时朗读与背诵。
+        </view>
+        <view class="fav-empty-acts">
+          <button class="primary-button fav-empty-btn" @click="goExamStudio">去「真题工坊」练写译</button>
+        </view>
+      </view>
+    </template>
+
     <WordAiHelperModal
       v-if="aiModalOpen"
       :open="aiModalOpen"
@@ -549,7 +669,7 @@ import { getRareMeaning, type RareMeaningInfo } from '@/data/rareMeanings';
 import { useAiContextStore } from '@/stores/aiContext';
 import { useExamStore } from '@/stores/exam';
 import { useProgressStore } from '@/stores/progress';
-import type { ReadingQuestionType } from '@/utils/examStudio';
+import type { FavoriteExamReportItem, ReadingQuestionType } from '@/utils/examStudio';
 import {
   computeWordTemperature,
   MEMORY_TEMP_META,
@@ -566,7 +686,7 @@ import {
 } from '@/utils/storyTheater';
 import { getWordById, wordById } from '@/utils/wordLookup';
 
-export type FavoritesTab = 'words' | 'ai_notes' | 'ai_replies' | 'stories' | 'exam_questions';
+export type FavoritesTab = 'words' | 'ai_notes' | 'ai_replies' | 'stories' | 'exam_questions' | 'exam_reports';
 
 interface TextSegment {
   text: string;
@@ -623,13 +743,18 @@ const LONG_NOTE_CHARS = 160;
 const LONG_NOTE_LINES = 5;
 const LONG_RICH_CHARS = 220;
 const LONG_RICH_LINES = 6;
-const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
-const QUESTION_TYPE_LABELS: Record<ReadingQuestionType, string> = {
+const OPTION_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
+const QUESTION_TYPE_LABELS: Partial<Record<ReadingQuestionType, string>> = {
   detail: '细节题',
   vocab: '词义题',
   inference: '推理题',
   attitude: '态度题',
-  main_idea: '主旨题'
+  main_idea: '主旨题',
+  cloze_vocab: '完形词义',
+  cloze_logic: '完形逻辑',
+  cloze_collocation: '固定搭配',
+  new_headings: '小标题匹配',
+  new_matching: '多项对应'
 };
 const STYLE_LABEL_MAP = STORY_STYLE_OPTIONS.reduce<Record<StoryStyle, string>>((acc, opt) => {
   acc[opt.value] = opt.label;
@@ -648,6 +773,7 @@ function normalizeTab(raw?: string): FavoritesTab {
   if (raw === 'ai_replies' || raw === 'replies') return 'ai_replies';
   if (raw === 'stories' || raw === 'story') return 'stories';
   if (raw === 'exam_questions' || raw === 'exam') return 'exam_questions';
+  if (raw === 'exam_reports' || raw === 'reports' || raw === 'writing') return 'exam_reports';
   return 'words';
 }
 
@@ -823,13 +949,15 @@ const storyEntries = computed<StoryCardEntry[]>(() =>
 );
 
 const examFavoriteList = computed(() => exam.favoriteQuestions);
+const examReportList = computed<FavoriteExamReportItem[]>(() => exam.favoriteExamReports);
 
 const tabItems = computed<Array<{ id: FavoritesTab; label: string; count: number }>>(() => [
   { id: 'words', label: '收藏单词', count: favoriteEntries.value.length },
   { id: 'ai_notes', label: 'AI 助记', count: aiNoteEntries.value.length },
   { id: 'ai_replies', label: 'AI 回复', count: aiReplyEntries.value.length },
   { id: 'stories', label: '小剧场', count: storyEntries.value.length },
-  { id: 'exam_questions', label: '阅读单题', count: examFavoriteList.value.length }
+  { id: 'exam_questions', label: '阅读单题', count: examFavoriteList.value.length },
+  { id: 'exam_reports', label: '写译精批', count: examReportList.value.length }
 ]);
 
 const totalSavedCount = computed(() =>
@@ -838,10 +966,11 @@ const totalSavedCount = computed(() =>
   + aiReplyEntries.value.length
   + storyEntries.value.length
   + examFavoriteList.value.length
+  + examReportList.value.length
 );
 
 const headerSubtitle = computed(() =>
-  `共 ${totalSavedCount.value} 项 · 单词 ${favoriteEntries.value.length} · 助记 ${aiNoteEntries.value.length} · 回复 ${aiReplyEntries.value.length}`
+  `共 ${totalSavedCount.value} 项 · 单词 ${favoriteEntries.value.length} · 助记 ${aiNoteEntries.value.length} · 写译 ${examReportList.value.length}`
 );
 
 function formatLoc(word: WordItem): string {
@@ -1014,6 +1143,43 @@ function removeExamFavorite(passageId: string, questionId: string) {
   uni.showToast({ title: '已取消收藏', icon: 'none', duration: 1100 });
 }
 
+function reportTypeLabel(item: FavoriteExamReportItem): string {
+  if (item.examType === 'translation') return '英译汉';
+  return item.writingPart === 'small' ? '小作文' : '大作文';
+}
+
+function hasOriginalPassage(passageId: string): boolean {
+  return exam.archive.some((p) => p.id === passageId);
+}
+
+function toggleSpeakReport(item: FavoriteExamReportItem) {
+  const key = `rep-${item.id}`;
+  if (speakingKey.value === key) {
+    tts.stop();
+    speakingKey.value = null;
+    return;
+  }
+  const text = (item.referenceModel || '').trim();
+  if (!text) return;
+  speakingKey.value = key;
+  const lang = item.examType === 'writing' ? 'en' : 'zh';
+  tts
+    .speak(text, { lang })
+    .catch(() => undefined)
+    .finally(() => {
+      if (speakingKey.value === key) speakingKey.value = null;
+    });
+}
+
+function removeExamReport(id: string) {
+  if (speakingKey.value === `rep-${id}`) {
+    tts.stop();
+    speakingKey.value = null;
+  }
+  exam.removeFavoriteExamReport(id);
+  uni.showToast({ title: '已取消收藏', icon: 'none', duration: 1100 });
+}
+
 function startFavoriteStudy() {
   if (progress.favoriteWords.length === 0) {
     uni.showToast({
@@ -1064,7 +1230,7 @@ function syncAiContext() {
     page: 'other',
     label: `正在浏览：收藏夹 · ${activeLabel}`,
     word: null,
-    extraHint: `单词 ${favoriteEntries.value.length} · 助记 ${aiNoteEntries.value.length} · 回复 ${aiReplyEntries.value.length} · 小剧场 ${storyEntries.value.length} · 单题 ${examFavoriteList.value.length}`
+    extraHint: `单词 ${favoriteEntries.value.length} · 助记 ${aiNoteEntries.value.length} · 回复 ${aiReplyEntries.value.length} · 小剧场 ${storyEntries.value.length} · 单题 ${examFavoriteList.value.length} · 写译 ${examReportList.value.length}`
   });
 }
 
@@ -1913,6 +2079,105 @@ onBeforeUnmount(() => {
 .fav-jump-btn::after { border: 0; }
 .fav-jump-btn:active { transform: scale(0.95); }
 
+/* 写译精批收藏卡片 */
+.fav-report-badge {
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  background: rgba(var(--accent-rgb), 0.16);
+  border: 1rpx solid rgba(var(--accent-rgb), 0.34);
+  color: var(--accent-ink);
+  font-size: 19rpx;
+  font-weight: 740;
+}
+.fav-report-score {
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  background: rgba(22, 136, 95, 0.14);
+  border: 1rpx solid rgba(22, 136, 95, 0.34);
+  color: var(--success);
+  font-size: 20rpx;
+  font-weight: 780;
+}
+.fav-report-sub-tag {
+  display: inline-block;
+  font-size: 20rpx;
+  font-weight: 740;
+  color: var(--accent-ink);
+}
+.fav-report-comment,
+.fav-report-highlights,
+.fav-report-model,
+.fav-report-upgrades {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+  padding: 14rpx 16rpx;
+  border-radius: 16rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+}
+.fav-report-comment-text,
+.fav-report-model-text {
+  font-size: 23rpx;
+  line-height: 1.62;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.fav-report-sent {
+  padding: 10rpx 12rpx;
+  border-radius: 12rpx;
+  background: var(--surface);
+  border-left: 5rpx solid var(--accent);
+  font-size: 23rpx;
+  line-height: 1.55;
+  color: var(--text);
+}
+.fav-upgrade-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+.fav-upgrade-row {
+  padding: 10rpx 12rpx;
+  border-radius: 12rpx;
+  background: var(--surface);
+  border: 1rpx solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+.fav-upgrade-pair {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+.fav-upgrade-old {
+  font-size: 21rpx;
+  color: var(--text-secondary);
+  text-decoration: line-through;
+}
+.fav-upgrade-arrow {
+  font-size: 20rpx;
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+.fav-upgrade-new {
+  font-size: 24rpx;
+  font-weight: 760;
+  color: var(--accent-ink);
+}
+.fav-upgrade-meta {
+  font-size: 20rpx;
+  color: var(--text-secondary);
+}
+.fav-upgrade-ex {
+  font-size: 21rpx;
+  line-height: 1.48;
+  color: var(--text);
+}
+
 /* 空状态 */
 .fav-empty {
   margin-top: 28rpx;
@@ -2022,6 +2287,12 @@ html.has-photo.photo-dark .favorites-panel .fav-exam-type {
   border-color: rgba(129, 140, 248, 0.38);
   background: rgba(99, 102, 241, 0.22);
   color: #c7d2fe;
+}
+html[data-theme="dark"] .favorites-panel .fav-report-score,
+html.has-photo.photo-dark .favorites-panel .fav-report-score {
+  color: #5ce0a8;
+  border-color: rgba(92, 224, 168, 0.42);
+  background: rgba(92, 224, 168, 0.16);
 }
 html.glass-liquid .favorites-panel .fav-card,
 html.glass-liquid .favorites-panel .fav-tabs {

@@ -17,16 +17,14 @@
       <view class="aao-orb-body" :class="{ 'is-busy': aiRuntime.hasBackgroundActivity }">
         <view class="aao-orb-ring" aria-hidden="true" />
         <AppIcon class="aao-orb-icon" name="sparkles" :size="22" />
-        <!-- 运行态：微型呼吸指示点（仅 opacity/transform） -->
+        <!-- 运行态或未读完成态：汇总 totalUnreadCount > 0 || runningSessionCount > 0（含小剧场） -->
         <view
-          v-if="aiRuntime.hasBackgroundActivity"
-          class="aao-orb-dot is-running"
-          aria-hidden="true"
-        />
-        <!-- 未读完成态：仅在后台任务完成且用户未查看时亮起绿点，点开即清零 -->
-        <view
-          v-else-if="aiRuntime.hasUnread"
-          class="aao-orb-dot is-unread"
+          v-if="aiRuntime.totalUnreadCount > 0 || aiRuntime.runningSessionCount > 0 || aiRuntime.unreadStoryCount > 0 || aiRuntime.storyRunning"
+          class="aao-orb-dot"
+          :class="{
+            'is-unread': aiRuntime.totalUnreadCount > 0 || aiRuntime.unreadStoryCount > 0,
+            'is-running': aiRuntime.totalUnreadCount === 0 && aiRuntime.unreadStoryCount === 0 && (aiRuntime.runningSessionCount > 0 || aiRuntime.storyRunning)
+          }"
           aria-hidden="true"
         />
       </view>
@@ -169,6 +167,70 @@
 
         <!-- ═══ 模式 1：AI 对话 ═══ -->
         <template v-if="aiRuntime.orbMode === 'chat'">
+          <!-- 轻巧多会话切换条 + 新话题按钮（与全屏 AiPanel 严格同脑） -->
+          <view class="aao-session-bar">
+            <button class="aao-session-trigger" @click="toggleSessionSheet">
+              <AppIcon name="list" :size="13" />
+              <text class="aao-session-title">{{ aiRuntime.activeSession?.title || '新话题' }}</text>
+              <text v-if="aiRuntime.sessions.length > 1" class="aao-session-count">{{ aiRuntime.sessions.length }}</text>
+              <text v-if="otherSessionsRunningCount > 0" class="aao-session-run-tag">{{ otherSessionsRunningCount }} 生成中</text>
+              <view v-if="otherSessionsUnreadCount > 0" class="aao-session-dot" aria-hidden="true" />
+            </button>
+            <button class="aao-session-new" @click="onCreateSession">
+              <AppIcon name="plus" :size="12" />
+              <text>新话题</text>
+            </button>
+          </view>
+
+          <!-- 会话切换浮层（置顶/生成中/未读/重命名/删除） -->
+          <view v-if="sessionSheetOpen" class="aao-session-sheet">
+            <view class="aao-ss-head">
+              <text class="aao-ss-title">对话列表（{{ aiRuntime.sessions.length }}）</text>
+              <button class="aao-ss-close" @click="closeSessionSheet">收起</button>
+            </view>
+            <view class="aao-ss-list">
+              <view
+                v-for="sess in aiRuntime.sortedSessions"
+                :key="sess.id"
+                class="aao-ss-item"
+                :class="{ 'is-active': sess.id === aiRuntime.activeSessionId }"
+                @click="onSelectSession(sess.id)"
+              >
+                <view v-if="renamingSessionId === sess.id" class="aao-ss-rename" @click.stop>
+                  <input
+                    v-model="renameDraft"
+                    class="aao-ss-input"
+                    :maxlength="40"
+                    placeholder="输入话题名称"
+                    @confirm="confirmRenameSession"
+                  />
+                  <button class="aao-ss-mini is-primary" @click="confirmRenameSession">保存</button>
+                  <button class="aao-ss-mini" @click="cancelRenameSession">取消</button>
+                </view>
+                <template v-else>
+                  <view class="aao-ss-row">
+                    <text v-if="sess.pinned" class="aao-ss-pin">📌</text>
+                    <text class="aao-ss-name">{{ sess.title || '新话题' }}</text>
+                    <text v-if="aiRuntime.isSessionRunning(sess.id)" class="aao-ss-running">生成中</text>
+                    <view
+                      v-else-if="sess.unread && sess.id !== aiRuntime.activeSessionId"
+                      class="aao-ss-unread"
+                      aria-hidden="true"
+                    />
+                  </view>
+                  <view class="aao-ss-bottom">
+                    <text class="aao-ss-meta">{{ sess.messages.length }} 条消息</text>
+                    <view class="aao-ss-acts" @click.stop>
+                      <button class="aao-ss-mini" @click="startRenameSession(sess)">改名</button>
+                      <button class="aao-ss-mini" @click="aiRuntime.togglePinSession(sess.id)">{{ sess.pinned ? '取消置顶' : '置顶' }}</button>
+                      <button class="aao-ss-mini is-danger" @click="onDeleteSession(sess.id)">删除</button>
+                    </view>
+                  </view>
+                </template>
+              </view>
+            </view>
+          </view>
+
           <!-- 快捷提问气泡 -->
           <view class="aao-quick-row">
             <button
@@ -210,6 +272,11 @@
               >{{ msg.contextLabel }}</text>
 
               <view class="aao-bubble" :class="{ 'is-error': msg.failed }">
+                <ChatImageThumbnails
+                  v-if="msg.images && msg.images.length"
+                  :images="msg.images"
+                  :compact="true"
+                />
                 <view v-if="msg.role === 'assistant' && msg.pending && !msg.content" class="aao-thinking">
                   <text class="aao-thinking-text">{{ aiRuntime.chatStatusText || '思考中…' }}</text>
                   <view class="aao-dot" />
@@ -217,7 +284,7 @@
                   <view class="aao-dot aao-dot-3" />
                 </view>
 
-                <view v-else class="aao-rich-body">
+                <view v-else-if="msg.content || msg.pending" class="aao-rich-body">
                   <SafeMarkdownView :content="msg.content" />
                   <text
                     v-if="msg.pending"
@@ -316,6 +383,11 @@
                   class="aao-msg-act-btn"
                   @click="copyPlainText(msg.content, '已复制回复')"
                 >复制</button>
+                <button
+                  v-if="hasTranscribedReading(msg.content)"
+                  class="aao-msg-act-btn is-import"
+                  @click="importReadingToExam(msg.content)"
+                >📄 一键导入真题工坊</button>
               </view>
 
               <!-- 截断一键续写提示条 -->
@@ -362,15 +434,40 @@
             >停止生成</button>
           </view>
 
+          <!-- 待发送图片缩略图条 + 快捷识图场景胶囊 -->
+          <ChatImageBar
+            v-if="pendingImages.length > 0"
+            :images="pendingImages"
+            :disabled="generating || uploadingImage"
+            :compact="true"
+            @remove="removePendingImage"
+            @quick-send="onQuickImageSend"
+          />
+
+          <view v-if="imageMenuOpen" class="aao-img-menu">
+            <button class="aao-img-menu-btn" :disabled="uploadingImage" @click="pickImages('camera')">📷 拍照</button>
+            <button class="aao-img-menu-btn" :disabled="uploadingImage" @click="pickImages('album')">🖼️ 相册选图</button>
+          </view>
+
           <!-- 输入区 -->
           <view class="aao-input-bar">
+            <button
+              class="aao-img-btn"
+              :class="{ 'is-has': pendingImages.length > 0, 'is-off': !lab.visionSupported }"
+              :disabled="generating || uploadingImage"
+              aria-label="添加图片"
+              @click="onClickImageBtn"
+            >
+              <AppIcon name="image" :size="18" />
+              <text v-if="pendingImages.length > 0" class="aao-img-count">{{ pendingImages.length }}</text>
+            </button>
             <textarea
               v-model="inputText"
               class="aao-input"
               :maxlength="800"
               :auto-height="true"
               confirm-type="send"
-              placeholder="问难句、问选哪题，或说“帮我收藏这个词”…"
+              placeholder="问难句、拍题识图，或说“帮我收藏这个词”…"
               aria-label="向 AI 助教提问"
               @confirm="onSend"
             />
@@ -385,7 +482,7 @@
             <button
               v-else
               class="aao-send-btn"
-              :disabled="!inputText.trim()"
+              :disabled="!canSend"
               aria-label="发送消息"
               @click="onSend"
             >
@@ -585,19 +682,35 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
+import ChatImageBar from '@/components/ChatImageBar.vue';
+import ChatImageThumbnails from '@/components/ChatImageThumbnails.vue';
 import SafeMarkdownView from '@/components/SafeMarkdownView.vue';
 import StoryTheaterModal from '@/components/StoryTheaterModal.vue';
 import { REASONING_EFFORT_OPTIONS, normalizeReasoningEffort } from '@/utils/ai';
 import { useTTS } from '@/composables/useTTS';
 import { getRareMeaning } from '@/data/rareMeanings';
 import { useAiContextStore } from '@/stores/aiContext';
-import { useAiRuntimeStore, type AiChatReceiptItem, type AiRuntimeMessage, type AiRuntimeSource } from '@/stores/aiRuntime';
+import {
+  useAiRuntimeStore,
+  type AiChatReceiptItem,
+  type AiChatSession,
+  type AiRuntimeMessage,
+  type AiRuntimeSource
+} from '@/stores/aiRuntime';
 import { useExamStore } from '@/stores/exam';
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
 import { formatToolReceiptDisplay } from '@/utils/aiAgentTools';
 import { AI_TOOL_META, getActiveAiToolIds } from '@/utils/aiComplexity';
+import {
+  MAX_CHAT_ATTACHMENTS,
+  extractTranscribedReading,
+  savePendingExamImport,
+  type ChatImageRef
+} from '@/utils/chatContracts';
+import { deleteImage, saveImage } from '@/utils/imageStore';
+import { compressChatImageFile, extractClipboardImageFiles, pickChatImageFiles } from '@/utils/photo';
 import { resolveWebSearchEndpoint } from '@/utils/webSearch';
 import type { WordItem } from '@/utils/quiz';
 import {
@@ -684,6 +797,12 @@ const drawerDynamicStyle = computed<Record<string, string>>(() => {
 });
 
 const inputText = ref('');
+const pendingImages = ref<ChatImageRef[]>([]);
+const imageMenuOpen = ref(false);
+const uploadingImage = ref(false);
+const sessionSheetOpen = ref(false);
+const renamingSessionId = ref('');
+const renameDraft = ref('');
 const speakingId = ref('');
 const selectedStoryWords = ref<WordItem[]>([]);
 const expandedHistoryId = ref('');
@@ -696,7 +815,14 @@ let rafOpenId = 0;
 /* ── 统一状态映射 ── */
 const styleOptions = STORY_STYLE_OPTIONS;
 const messages = computed(() => aiRuntime.messages);
-const generating = computed(() => aiRuntime.chatRunning);
+const generating = computed(() => aiRuntime.sending);
+const canSend = computed(() => !generating.value && !uploadingImage.value && (inputText.value.trim().length > 0 || pendingImages.value.length > 0));
+const otherSessionsUnreadCount = computed(() =>
+  aiRuntime.sessions.filter((s) => s.id !== aiRuntime.activeSessionId && s.unread).length
+);
+const otherSessionsRunningCount = computed(() =>
+  aiRuntime.sessions.filter((s) => s.id !== aiRuntime.activeSessionId && aiRuntime.isSessionRunning(s.id)).length
+);
 const hasCloud = computed(() => lab.cloudReady && lab.ai.network === true);
 const hasLocal = computed(() => lab.localLoaded);
 const hasAnyEngine = computed(() => hasCloud.value || hasLocal.value);
@@ -983,13 +1109,193 @@ function openDrawer() {
 
 function closeDrawer() {
   stopSpeaking();
+  imageMenuOpen.value = false;
+  closeSessionSheet();
   // 仅关闭抽屉视图，绝不中断后台对话或小剧场生成
   aiRuntime.closeOrb();
 }
 
-function clearConversation() {
+function toggleSessionSheet() {
+  imageMenuOpen.value = false;
+  renamingSessionId.value = '';
+  sessionSheetOpen.value = !sessionSheetOpen.value;
+}
+
+function closeSessionSheet() {
+  renamingSessionId.value = '';
+  sessionSheetOpen.value = false;
+}
+
+function onCreateSession() {
   stopSpeaking();
-  aiRuntime.clearConversation();
+  aiRuntime.createSession();
+  closeSessionSheet();
+  scrollToBottom(true);
+}
+
+function onSelectSession(sessionId: string) {
+  stopSpeaking();
+  aiRuntime.switchSession(sessionId);
+  closeSessionSheet();
+  scrollToBottom(true);
+}
+
+function startRenameSession(sess: AiChatSession) {
+  renamingSessionId.value = sess.id;
+  renameDraft.value = sess.title || '';
+}
+
+function confirmRenameSession() {
+  if (!renamingSessionId.value) return;
+  const trimmed = renameDraft.value.trim();
+  if (trimmed) {
+    aiRuntime.renameSession(renamingSessionId.value, trimmed);
+  }
+  renamingSessionId.value = '';
+  renameDraft.value = '';
+}
+
+function cancelRenameSession() {
+  renamingSessionId.value = '';
+  renameDraft.value = '';
+}
+
+async function onDeleteSession(sessionId: string) {
+  stopSpeaking();
+  await aiRuntime.deleteSession(sessionId);
+}
+
+/* ── 悬浮球多模态图片输入与纸质转录导入 ── */
+function promptVisionUnsupported() {
+  const reason = lab.visionReason || '当前配置不支持识图，请切换支持识图的云端模型或在配置中开启识图。';
+  uni.showModal({
+    title: '当前配置暂不支持识图',
+    content: reason,
+    showCancel: false,
+    confirmText: '知道了'
+  });
+}
+
+function onClickImageBtn() {
+  if (!lab.visionSupported) {
+    imageMenuOpen.value = false;
+    promptVisionUnsupported();
+    return;
+  }
+  if (pendingImages.value.length >= MAX_CHAT_ATTACHMENTS) {
+    uni.showToast({ title: `最多附带 ${MAX_CHAT_ATTACHMENTS} 张图片`, icon: 'none' });
+    return;
+  }
+  imageMenuOpen.value = !imageMenuOpen.value;
+}
+
+async function appendCompressedImageFiles(files: File[]) {
+  if (!files.length) return;
+  if (!lab.visionSupported) {
+    promptVisionUnsupported();
+    return;
+  }
+  const remain = MAX_CHAT_ATTACHMENTS - pendingImages.value.length;
+  if (remain <= 0) {
+    uni.showToast({ title: `最多附带 ${MAX_CHAT_ATTACHMENTS} 张图片`, icon: 'none' });
+    return;
+  }
+  uploadingImage.value = true;
+  try {
+    for (const file of files.slice(0, remain)) {
+      const compressed = await compressChatImageFile(file);
+      const refItem = await saveImage({
+        dataUrl: compressed.dataUrl,
+        thumbDataUrl: compressed.thumbDataUrl,
+        width: compressed.width,
+        height: compressed.height,
+        mimeType: compressed.mimeType,
+        sizeBytes: compressed.sizeBytes,
+        label: file.name ? file.name.replace(/\.[^.]+$/, '').slice(0, 40) : undefined
+      });
+      pendingImages.value = [...pendingImages.value, refItem];
+    }
+  } catch (err) {
+    uni.showToast({ title: (err as Error)?.message || '图片处理失败，请重试', icon: 'none' });
+  } finally {
+    uploadingImage.value = false;
+  }
+}
+
+async function pickImages(mode: 'camera' | 'album') {
+  imageMenuOpen.value = false;
+  if (!lab.visionSupported) {
+    promptVisionUnsupported();
+    return;
+  }
+  const remain = MAX_CHAT_ATTACHMENTS - pendingImages.value.length;
+  if (remain <= 0) {
+    uni.showToast({ title: `最多附带 ${MAX_CHAT_ATTACHMENTS} 张图片`, icon: 'none' });
+    return;
+  }
+  const files = await pickChatImageFiles({
+    ...(mode === 'camera' ? { capture: 'environment' as const, multiple: false, maxCount: 1 } : { multiple: true, maxCount: remain })
+  });
+  if (files.length > 0) {
+    await appendCompressedImageFiles(files);
+  }
+}
+
+function removePendingImage(imageId: string) {
+  pendingImages.value = pendingImages.value.filter((item) => item.imageId !== imageId);
+  void deleteImage(imageId);
+}
+
+async function onQuickImageSend(promptText: string) {
+  if (generating.value || uploadingImage.value || pendingImages.value.length === 0) return;
+  imageMenuOpen.value = false;
+  const imgs = [...pendingImages.value];
+  pendingImages.value = [];
+  inputText.value = '';
+  scrollToBottom(true);
+  await aiRuntime.sendMessage(promptText, {
+    engine: activeEngine.value,
+    source: 'orb',
+    images: imgs
+  });
+  scrollToBottom(false);
+}
+
+function onPasteEvent(event: ClipboardEvent) {
+  if (!aiRuntime.orbOpen || aiRuntime.orbMode !== 'chat') return;
+  const files = extractClipboardImageFiles(event);
+  if (!files.length) return;
+  event.preventDefault();
+  void appendCompressedImageFiles(files);
+}
+
+function hasTranscribedReading(content: string): boolean {
+  return extractTranscribedReading(content) !== null;
+}
+
+function importReadingToExam(content: string) {
+  const parsed = extractTranscribedReading(content);
+  if (!parsed) {
+    uni.showToast({ title: '未识别到可导入的英文阅读段落', icon: 'none' });
+    return;
+  }
+  const ok = savePendingExamImport({
+    title: parsed.title,
+    paragraphs: parsed.paragraphs,
+    source: 'photo_transcribe',
+    createdAt: Date.now()
+  });
+  if (!ok) {
+    uni.showToast({ title: '暂存转录稿失败，请稍后重试', icon: 'none' });
+    return;
+  }
+  closeDrawer();
+  uni.navigateTo({ url: '/pages/exam/exam?autoImport=1' });
+}
+
+async function clearConversation() {
+  stopSpeaking();
+  await aiRuntime.clearChat(aiRuntime.activeSessionId);
 }
 
 function stopGeneration() {
@@ -1006,16 +1312,20 @@ function onQuickPrompt(text: string) {
 async function onSend(arg?: unknown) {
   const forceInterrupt = arg === true;
   const prompt = inputText.value.trim();
-  if (!prompt) return;
-  if (generating.value && !forceInterrupt) return;
+  const imgs = [...pendingImages.value];
+  if (!prompt && imgs.length === 0) return;
+  if ((generating.value && !forceInterrupt) || uploadingImage.value) return;
+  imageMenuOpen.value = false;
   inputText.value = '';
-  scrollToBottom();
+  pendingImages.value = [];
+  scrollToBottom(true);
   await aiRuntime.sendMessage(prompt, {
     engine: activeEngine.value,
     source: 'orb',
-    forceInterrupt
+    forceInterrupt,
+    ...(imgs.length > 0 ? { images: imgs } : {})
   });
-  scrollToBottom();
+  scrollToBottom(false);
 }
 
 async function retryLastFailed() {
@@ -1541,8 +1851,15 @@ function clearScrollBottomTimers() {
   }
 }
 
+function isMsgListNearBottom(): boolean {
+  const el = resolveMsgListEl();
+  if (!el) return true;
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= 108;
+}
+
 function scrollToBottom(force = false) {
   if (!force && (!aiRuntime.orbOpen || aiRuntime.orbMode !== 'chat')) return;
+  if (!force && !isMsgListNearBottom()) return;
   clearScrollBottomTimers();
   nextTick(() => {
     applyScrollToBottom();
@@ -1703,15 +2020,15 @@ watch(
   }
 );
 
-/* ── 实时自动滚底 ── */
+/* ── 实时自动滚底（防抢滑） ── */
 watch(
   () => {
     const last = aiRuntime.messages[aiRuntime.messages.length - 1];
-    return `${aiRuntime.messages.length}:${last?.content?.length ?? 0}`;
+    return `${aiRuntime.activeSessionId}:${aiRuntime.messages.length}:${last?.content?.length ?? 0}`;
   },
   () => {
     if (aiRuntime.orbOpen && aiRuntime.orbMode === 'chat') {
-      scrollToBottom();
+      scrollToBottom(false);
     }
   }
 );
@@ -1738,6 +2055,7 @@ onMounted(async () => {
   restorePosition();
   if (typeof window !== 'undefined') {
     window.addEventListener('resize', onViewportResize);
+    window.addEventListener('paste', onPasteEvent);
   }
   if (settings.aiOrbEnabled && aiRuntime.orbVisibleToUser) {
     await nextTick();
@@ -1752,6 +2070,7 @@ onBeforeUnmount(() => {
   unbindHandleListeners();
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', onViewportResize);
+    window.removeEventListener('paste', onPasteEvent);
   }
   if (drawerUnmountTimer !== null) clearTimeout(drawerUnmountTimer);
   if (snapTimer !== null) clearTimeout(snapTimer);
@@ -2864,6 +3183,286 @@ onBeforeUnmount(() => {
   background: var(--danger);
 }
 
+/* ── 悬浮球多会话切换条与浮层 ── */
+.aao-session-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8rpx;
+  padding: 10rpx 0 4rpx;
+  flex: 0 0 auto;
+}
+.aao-session-trigger {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 6rpx 12rpx;
+  border-radius: 12rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  line-height: 1.3;
+}
+.aao-session-trigger::after { border: 0; }
+.aao-session-title {
+  font-size: 20rpx;
+  font-weight: 720;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aao-session-count {
+  flex: 0 0 auto;
+  padding: 1rpx 8rpx;
+  border-radius: 999rpx;
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-ink);
+  font-size: 16rpx;
+  font-weight: 720;
+}
+.aao-session-run-tag {
+  flex: 0 0 auto;
+  padding: 1rpx 8rpx;
+  border-radius: 999rpx;
+  background: rgba(245, 158, 11, 0.16);
+  color: #b77505;
+  font-size: 16rpx;
+  font-weight: 700;
+}
+.aao-session-dot {
+  flex: 0 0 auto;
+  width: 10rpx;
+  height: 10rpx;
+  border-radius: 50%;
+  background: #22c55e;
+}
+.aao-session-new {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6rpx 14rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.42);
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-ink);
+  font-size: 18rpx;
+  font-weight: 720;
+  line-height: 1.25;
+  display: inline-flex;
+  align-items: center;
+  gap: 4rpx;
+}
+.aao-session-new::after { border: 0; }
+.aao-session-new:active { transform: scale(0.95); }
+
+.aao-session-sheet {
+  flex: 0 0 auto;
+  max-height: 36vh;
+  margin: 4rpx 0 6rpx;
+  padding: 12rpx;
+  border-radius: 18rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+  overflow: hidden;
+}
+.aao-ss-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8rpx;
+}
+.aao-ss-title {
+  color: var(--text);
+  font-size: 20rpx;
+  font-weight: 740;
+}
+.aao-ss-close {
+  margin: 0;
+  padding: 2rpx 12rpx;
+  border: 0;
+  background: transparent;
+  color: var(--accent-ink);
+  font-size: 19rpx;
+  font-weight: 700;
+}
+.aao-ss-close::after { border: 0; }
+.aao-ss-list {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+.aao-ss-item {
+  padding: 10rpx 12rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+.aao-ss-item.is-active {
+  border-color: rgba(var(--accent-rgb), 0.48);
+  background: rgba(var(--accent-rgb), 0.12);
+}
+.aao-ss-row {
+  display: flex;
+  align-items: center;
+  gap: 6rpx;
+}
+.aao-ss-pin { font-size: 18rpx; flex: 0 0 auto; }
+.aao-ss-name {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-size: 21rpx;
+  font-weight: 720;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aao-ss-running {
+  flex: 0 0 auto;
+  padding: 1rpx 8rpx;
+  border-radius: 999rpx;
+  background: rgba(245, 158, 11, 0.18);
+  color: #b77505;
+  font-size: 16rpx;
+  font-weight: 700;
+}
+.aao-ss-unread {
+  flex: 0 0 auto;
+  width: 11rpx;
+  height: 11rpx;
+  border-radius: 50%;
+  background: #22c55e;
+}
+.aao-ss-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8rpx;
+}
+.aao-ss-meta {
+  color: var(--text-secondary);
+  font-size: 17rpx;
+}
+.aao-ss-acts {
+  display: flex;
+  align-items: center;
+  gap: 6rpx;
+}
+.aao-ss-rename {
+  display: flex;
+  align-items: center;
+  gap: 6rpx;
+}
+.aao-ss-input {
+  flex: 1;
+  min-width: 0;
+  height: 48rpx;
+  padding: 0 10rpx;
+  border-radius: 10rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.48);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 20rpx;
+}
+.aao-ss-mini {
+  margin: 0;
+  padding: 3rpx 10rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 17rpx;
+  font-weight: 680;
+  line-height: 1.3;
+}
+.aao-ss-mini::after { border: 0; }
+.aao-ss-mini.is-primary {
+  border-color: rgba(var(--accent-rgb), 0.48);
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--accent-ink);
+}
+.aao-ss-mini.is-danger {
+  border-color: rgba(215, 76, 100, 0.36);
+  color: var(--danger);
+}
+
+/* ── 悬浮球图片选择按钮与转录导入 ── */
+.aao-img-menu {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  padding: 4rpx 0 6rpx;
+  flex: 0 0 auto;
+}
+.aao-img-menu-btn {
+  margin: 0;
+  padding: 6rpx 14rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 19rpx;
+  font-weight: 680;
+  line-height: 1.3;
+}
+.aao-img-menu-btn::after { border: 0; }
+.aao-img-btn {
+  position: relative;
+  flex: 0 0 auto;
+  width: 64rpx;
+  height: 64rpx;
+  margin: 0 0 3rpx 0;
+  padding: 0;
+  border-radius: 18rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.aao-img-btn::after { border: 0; }
+.aao-img-btn:active { transform: scale(0.94); }
+.aao-img-btn.is-has {
+  border-color: rgba(var(--accent-rgb), 0.5);
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-ink);
+}
+.aao-img-btn.is-off {
+  opacity: 0.54;
+}
+.aao-img-count {
+  position: absolute;
+  top: -6rpx;
+  right: -6rpx;
+  min-width: 24rpx;
+  height: 24rpx;
+  padding: 0 5rpx;
+  border-radius: 999rpx;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 15rpx;
+  font-weight: 760;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.aao-msg-act-btn.is-import {
+  border-color: rgba(56, 178, 172, 0.48);
+  background: rgba(56, 178, 172, 0.14);
+  color: #1f8a84;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .aao-orb-anchor.is-snapping,
   .aao-orb-body,
@@ -2913,8 +3512,18 @@ html.has-photo.photo-dark .ai-agent-orb-root .aao-msg-act-btn.is-fav {
   color: #fcd88f;
 }
 html[data-theme="dark"] .ai-agent-orb-root .aao-story-rare,
-html.has-photo.photo-dark .ai-agent-orb-root .aao-story-rare {
+html.has-photo.photo-dark .ai-agent-orb-root .aao-story-rare,
+html[data-theme="dark"] .ai-agent-orb-root .aao-session-run-tag,
+html.has-photo.photo-dark .ai-agent-orb-root .aao-session-run-tag,
+html[data-theme="dark"] .ai-agent-orb-root .aao-ss-running,
+html.has-photo.photo-dark .ai-agent-orb-root .aao-ss-running {
   color: #fcd88f;
+}
+html[data-theme="dark"] .ai-agent-orb-root .aao-msg-act-btn.is-import,
+html.has-photo.photo-dark .ai-agent-orb-root .aao-msg-act-btn.is-import {
+  border-color: rgba(86, 212, 206, 0.48);
+  background: rgba(56, 178, 172, 0.22);
+  color: #8ceae5;
 }
 html.glass-liquid .ai-agent-orb-root .aao-drawer {
   border-color: var(--glass-edge);

@@ -98,6 +98,10 @@
                   </view>
                   <text class="profile-name">{{ profile.name }}</text>
                   <text v-if="lab.ai.activeProfileId === profile.id" class="profile-active-tag">当前</text>
+                  <text
+                    class="profile-vision-tag"
+                    :class="profileSupportsVision(profile) ? 'is-vision' : 'is-text-only'"
+                  >{{ profileSupportsVision(profile) ? '识图' : '纯文本' }}</text>
                 </view>
                 <text class="profile-meta">{{ presetLabelOf(profile.providerId) }} · {{ profile.model }}</text>
               </view>
@@ -257,6 +261,7 @@
                 @click="pickModel(id)"
               >
                 <text class="model-option-id">{{ id }}</text>
+                <text v-if="!isNonChatModel(id) && inferModelSupportsVision(id)" class="model-option-tag is-vision">识图</text>
                 <text v-if="showAllModels && isNonChatModel(id)" class="model-option-tag is-nonchat">非对话</text>
                 <AppIcon v-if="modelDraft.trim() === id" name="check" :size="14" />
               </button>
@@ -278,6 +283,29 @@
             >{{ opt.label }}</button>
           </view>
           <text class="field-hint">「自动」不发送额外参数；DeepSeek 官方端点自动映射 thinking 开关，其他端点传 reasoning_effort（不支持时自动回退）。</text>
+        </view>
+
+        <!-- 多模态识图（Vision）能力配置 -->
+        <view class="field field-compact">
+          <view class="field-head">
+            <text class="field-label">支持识图（Vision）</text>
+            <text
+              class="vision-detect-pill"
+              :class="effectiveVisionOn ? 'is-on' : 'is-off'"
+            >{{ effectiveVisionOn ? '可发图识图' : '仅纯文本' }}</text>
+          </view>
+          <view class="preset-row">
+            <button
+              v-for="opt in VISION_MODE_OPTIONS"
+              :key="opt.key"
+              class="preset-chip"
+              :class="{ 'is-on': supportsVisionDraft === opt.value }"
+              @click="selectVisionMode(opt.value)"
+            >{{ opt.label }}</button>
+          </view>
+          <text class="field-hint">
+            自动启发式检测：当前模型「{{ effectiveModelName }}」默认{{ autoVisionDetected ? '支持识图' : '不支持识图（纯文本）' }}。若使用中转站自定义模型名，可手动强制开启或关闭。
+          </text>
         </view>
 
         <view v-if="keyError" class="field-error">{{ keyError }}</view>
@@ -305,6 +333,7 @@ import {
   REASONING_EFFORT_OPTIONS,
   configMismatch,
   filterChatModels,
+  inferModelSupportsVision,
   isNonChatModel,
   isValidApiBase,
   isValidApiKey,
@@ -312,6 +341,7 @@ import {
   normalizeApiKey,
   normalizeModel,
   normalizeReasoningEffort,
+  normalizeSupportsVision,
   type AiPreset,
   type CloudAiProfile,
   type ReasoningEffort
@@ -350,8 +380,15 @@ const keyDraft = ref('');
 const baseDraft = ref('');
 const modelDraft = ref('');
 const reasoningEffortDraft = ref<ReasoningEffort>('auto');
+const supportsVisionDraft = ref<boolean | null>(null);
 const keyError = ref('');
 const deleteConfirmId = ref('');
+
+const VISION_MODE_OPTIONS: ReadonlyArray<{ key: string; value: boolean | null; label: string }> = [
+  { key: 'auto', value: null, label: '自动识别' },
+  { key: 'on', value: true, label: '强制开启' },
+  { key: 'off', value: false, label: '强制关闭' }
+];
 
 /* ── 自动拉取模型列表与筛选 ── */
 const modelsCacheDraft = ref<string[]>([]);
@@ -378,6 +415,21 @@ const defaultNamePlaceholder = computed(() => {
   return hit ? `${hit.label} 主力` : '例如：自建中转主力';
 });
 const mismatch = computed(() => configMismatch(baseDraft.value, modelDraft.value));
+const effectiveModelName = computed(() => normalizeModel(modelDraft.value));
+const autoVisionDetected = computed(() => inferModelSupportsVision(effectiveModelName.value));
+const effectiveVisionOn = computed(() => (
+  supportsVisionDraft.value !== null ? supportsVisionDraft.value : autoVisionDetected.value
+));
+
+function profileSupportsVision(profile: CloudAiProfile): boolean {
+  const override = normalizeSupportsVision(profile.supportsVision);
+  return override !== undefined ? override : inferModelSupportsVision(profile.model);
+}
+
+function selectVisionMode(value: boolean | null) {
+  supportsVisionDraft.value = value;
+  void playTapFeedback();
+}
 
 const filteredModels = computed(() => {
   const baseList = filterChatModels(modelsCacheDraft.value, showAllModels.value);
@@ -411,6 +463,8 @@ function loadDraftFromProfile(profile: CloudAiProfile | null) {
     baseDraft.value = profile.apiBase;
     modelDraft.value = profile.model;
     reasoningEffortDraft.value = normalizeReasoningEffort(profile.reasoningEffort);
+    const visionOverride = normalizeSupportsVision(profile.supportsVision);
+    supportsVisionDraft.value = visionOverride !== undefined ? visionOverride : null;
     modelsCacheDraft.value = Array.isArray(profile.modelsCache) ? [...profile.modelsCache] : [];
     modelPickerOpen.value = false;
     return;
@@ -422,6 +476,8 @@ function loadDraftFromProfile(profile: CloudAiProfile | null) {
   baseDraft.value = lab.ai.apiKey ? lab.ai.apiBase : fallbackPreset.apiBase;
   modelDraft.value = lab.ai.apiKey ? lab.ai.model : fallbackPreset.model;
   reasoningEffortDraft.value = normalizeReasoningEffort(lab.ai.reasoningEffort);
+  const topVision = normalizeSupportsVision(lab.ai.supportsVision);
+  supportsVisionDraft.value = topVision !== undefined ? topVision : null;
   modelsCacheDraft.value = [];
   modelPickerOpen.value = false;
 }
@@ -433,6 +489,8 @@ function startNewProfile() {
   keyDraft.value = '';
   baseDraft.value = preset.apiBase;
   modelDraft.value = preset.model;
+  reasoningEffortDraft.value = 'auto';
+  supportsVisionDraft.value = null;
   modelsCacheDraft.value = [];
   modelPickerOpen.value = false;
   modelSearch.value = '';
@@ -613,7 +671,8 @@ function submitKey() {
     apiBase: baseDraft.value,
     model: normalizeModel(modelDraft.value),
     modelsCache: modelsCacheDraft.value.length ? modelsCacheDraft.value : undefined,
-    reasoningEffort: reasoningEffortDraft.value
+    reasoningEffort: reasoningEffortDraft.value,
+    supportsVision: supportsVisionDraft.value
   });
   if (!result.ok) {
     keyError.value = result.reason;
@@ -738,6 +797,12 @@ function submitKey() {
 }
 .profile-name { color: var(--text); font-size: 22rpx; font-weight: 720; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .profile-active-tag { flex: none; padding: 1rpx 10rpx; border-radius: 999rpx; background: rgba(56, 178, 172, .16); color: #2f9c96; font-size: 16rpx; font-weight: 700; }
+.profile-vision-tag { flex: none; padding: 1rpx 10rpx; border-radius: 999rpx; font-size: 16rpx; font-weight: 700; }
+.profile-vision-tag.is-vision { background: rgba(var(--accent-rgb), .16); color: var(--accent-ink); }
+.profile-vision-tag.is-text-only { background: var(--surface-soft); border: 1rpx solid var(--line); color: var(--text-secondary); }
+.vision-detect-pill { flex: none; padding: 3rpx 12rpx; border-radius: 999rpx; font-size: 17rpx; font-weight: 700; }
+.vision-detect-pill.is-on { background: rgba(58, 166, 117, .15); color: #26845c; }
+.vision-detect-pill.is-off { background: var(--surface-soft); border: 1rpx solid var(--line); color: var(--text-secondary); }
 .profile-meta { color: var(--text-secondary); font-size: 18rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .profile-ops { flex: none; display: flex; align-items: center; gap: 6rpx; }
 .profile-op-btn {
@@ -917,6 +982,15 @@ function submitKey() {
   font-weight: 700;
 }
 .model-option-id { flex: 1; min-width: 0; font-size: 20rpx; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+.model-option-tag.is-vision {
+  flex: none;
+  padding: 1rpx 8rpx;
+  border-radius: 999rpx;
+  background: rgba(var(--accent-rgb), .14);
+  color: var(--accent-ink);
+  font-size: 16rpx;
+  font-weight: 680;
+}
 .model-option-tag.is-nonchat {
   flex: none;
   padding: 1rpx 8rpx;
@@ -955,7 +1029,9 @@ html.has-photo.photo-dark .ai-setup-mask .editor-badge.is-new {
   color: #7ee3dc;
 }
 html[data-theme="dark"] .ai-setup-mask .model-fetch-msg.is-ok,
-html.has-photo.photo-dark .ai-setup-mask .model-fetch-msg.is-ok {
+html.has-photo.photo-dark .ai-setup-mask .model-fetch-msg.is-ok,
+html[data-theme="dark"] .ai-setup-mask .vision-detect-pill.is-on,
+html.has-photo.photo-dark .ai-setup-mask .vision-detect-pill.is-on {
   background: rgba(67, 182, 141, .2);
   color: #8ee8c6;
 }
@@ -966,7 +1042,16 @@ html.has-photo.photo-dark .ai-setup-mask .profile-confirm-text {
   color: #ff9eb0;
 }
 html[data-theme="dark"] .ai-setup-mask .model-option-tag.is-nonchat,
-html.has-photo.photo-dark .ai-setup-mask .model-option-tag.is-nonchat {
+html.has-photo.photo-dark .ai-setup-mask .model-option-tag.is-vision {
+  flex: none;
+  padding: 1rpx 8rpx;
+  border-radius: 999rpx;
+  background: rgba(var(--accent-rgb), .14);
+  color: var(--accent-ink);
+  font-size: 16rpx;
+  font-weight: 680;
+}
+.model-option-tag.is-nonchat {
   background: rgba(246, 178, 92, .22);
   color: #ffc57c;
 }

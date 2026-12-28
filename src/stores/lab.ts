@@ -3,9 +3,12 @@ import {
   canUseCloud,
   defaultAiConfig,
   duplicateCloudProfile as duplicateCloudProfileInConfig,
+  getVisionStatus,
   isValidApiBase,
   isValidApiKey,
+  isVisionCapable,
   normalizeReasoningEffort,
+  normalizeSupportsVision,
   providerLabel,
   readAiConfig,
   removeCloudProfile as removeCloudProfileInConfig,
@@ -17,7 +20,8 @@ import {
   type AiProvider,
   type CheckResult,
   type CloudAiProfile,
-  type ReasoningEffort
+  type ReasoningEffort,
+  type VisionStatus
 } from '@/utils/ai';
 import {
   emptyHealth,
@@ -105,6 +109,9 @@ export const useLabStore = defineStore('lab', {
     aiReady: (state) => state.ai.provider !== null,
     aiLabel: (state) => providerLabel(state.ai.provider),
     cloudReady: (state) => canUseCloud(state.ai),
+    visionStatus: (state): VisionStatus => getVisionStatus(state.ai),
+    visionSupported: (state): boolean => isVisionCapable(state.ai),
+    visionReason: (state): string => getVisionStatus(state.ai).reason,
     cloudProfiles: (state): CloudAiProfile[] => (Array.isArray(state.ai.profiles) ? state.ai.profiles : []),
     activeCloudProfile: (state): CloudAiProfile | null => {
       const profiles = Array.isArray(state.ai.profiles) ? state.ai.profiles : [];
@@ -228,6 +235,7 @@ export const useLabStore = defineStore('lab', {
       model: string;
       modelsCache?: string[];
       reasoningEffort?: ReasoningEffort;
+      supportsVision?: boolean | null;
     }): CheckResult & { profileId?: string } {
       const keyCheck = isValidApiKey(input.apiKey);
       if (!keyCheck.ok) return keyCheck;
@@ -243,12 +251,35 @@ export const useLabStore = defineStore('lab', {
           apiBase: input.apiBase,
           model: input.model,
           modelsCache: input.modelsCache,
-          reasoningEffort: input.reasoningEffort
+          reasoningEffort: input.reasoningEffort,
+          supportsVision: input.supportsVision
         }
       );
       this.ai = config;
       saveAiConfig(this.ai);
       return { ok: true, reason: '', profileId: profile.id };
+    },
+    /** 实时设置当前激活配置的识图开关（true/false 手动覆盖，undefined/null 恢复自动识别） */
+    setSupportsVision(value: boolean | null | undefined): void {
+      const normalized = value === null ? undefined : normalizeSupportsVision(value);
+      const activeId = this.ai.activeProfileId;
+      const profiles = Array.isArray(this.ai.profiles)
+        ? this.ai.profiles.map((item) => {
+          if (item.id !== activeId) return item;
+          const updated: CloudAiProfile = { ...item, updatedAt: Date.now() };
+          if (normalized !== undefined) updated.supportsVision = normalized;
+          else delete updated.supportsVision;
+          return updated;
+        })
+        : [];
+      const next: AiConfig = {
+        ...this.ai,
+        profiles
+      };
+      if (normalized !== undefined) next.supportsVision = normalized;
+      else delete next.supportsVision;
+      this.ai = next;
+      saveAiConfig(this.ai);
     },
     /** 实时切换当前激活配置的思考强度（同步镜像顶层与激活配置并落盘） */
     setReasoningEffort(effort: ReasoningEffort): void {

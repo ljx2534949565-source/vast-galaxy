@@ -9,11 +9,11 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedOutputStream;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -21,8 +21,10 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -38,9 +40,11 @@ import java.util.concurrent.atomic.AtomicLong;
 @CapacitorPlugin(name = "CloudStream")
 public class CloudStreamPlugin extends Plugin {
 
-    private static final int CONNECT_TIMEOUT_MS = 12000;
-    // 流式期间只要持续有数据到达就不会超时；思考链模型首字等待可能较长，给足 90 秒
-    private static final int READ_TIMEOUT_MS = 90000;
+    private static final int CONNECT_TIMEOUT_MS = 20000;
+    // 流式期间只要持续有数据到达就不会超时；多模态大图上传与思考链推理给足 120 秒
+    private static final int READ_TIMEOUT_MS = 120000;
+    // 多模态大体积 JSON 请求体分块缓冲写入（64KB），避免 HttpURLConnection 二次整包缓冲引发 OOM
+    private static final int WRITE_BUFFER_BYTES = 64 * 1024;
     private static final int FETCH_CONNECT_TIMEOUT_MS = 12000;
     private static final int FETCH_READ_TIMEOUT_MS = 20000;
     // 拉取模型列表响应体上限 2MB，防止异常大包导致 OOM
@@ -48,19 +52,32 @@ public class CloudStreamPlugin extends Plugin {
     // 非 SSE 代理整段 JSON 响应体上限 4MB
     private static final int MAX_NON_SSE_BODY_BYTES = 4 * 1024 * 1024;
 
+    private static final String DEFAULT_SLOT_ID = "__default__";
+
+    /** 单路流运行槽位：按 requestId 独立隔离连接与取消态，支持多会话并发后台续跑 */
+    private static final class StreamSlot {
+        final String requestId;
+        final long seq;
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        volatile HttpURLConnection conn;
+
+        StreamSlot(String requestId, long seq) {
+            this.requestId = requestId;
+            this.seq = seq;
+        }
+    }
+
     /**
      * 流式推理弹性线程池：旧连接 disconnect() 后即便底层 Socket 慢退，
-     * 也绝不阻塞后续新请求；配合 streamSeq 代际守卫确保只有最新一代事件推给前端。
+     * 也绝不阻塞后续新请求；按 requestId 槽位独立隔离，支持多会话并发后台流式生成。
      */
     private final ExecutorService worker = Executors.newCachedThreadPool();
     /** 拉取模型列表等元数据请求使用独立线程池，避免与进行中的 stream() 互相阻塞 */
     private final ExecutorService metaWorker = Executors.newSingleThreadExecutor();
-    /** 流式请求代际序号：新请求或 cancel() 立即递增，旧流静默退出且不再发事件 */
+    /** 全局单调递增代际号 */
     private final AtomicLong streamSeq = new AtomicLong(0);
-    /** 仅保护 currentConn 引用切换（绝不包裹任何网络 I/O） */
-    private final Object streamLock = new Object();
-    /** 当前正在跑的连接，供 cancel() / 新流中断 */
-    private HttpURLConnection currentConn = null;
+    /** 活跃流槽位表（key = requestId，未传时用 DEFAULT_SLOT_ID） */
+    private final ConcurrentHashMap<String, StreamSlot> activeSlots = new ConcurrentHashMap<>();
 
     /**
      * 发起一次流式请求。
@@ -85,15 +102,17 @@ public class CloudStreamPlugin extends Plugin {
             return;
         }
 
-        // 同时只跑一路流：递增代际序号并异步掐掉旧连接，旧 Socket 慢退绝不阻塞新请求
+        // 按 requestId 分配独立并发槽位；同一槽位重入时才掐掉旧连接，不同会话互不干扰
+        String rawReqId = call.getString("requestId", "");
+        final String slotId = (rawReqId != null && !rawReqId.trim().isEmpty())
+                ? rawReqId.trim()
+                : DEFAULT_SLOT_ID;
+        final boolean hasExplicitReqId = !DEFAULT_SLOT_ID.equals(slotId);
         final long mySeq = streamSeq.incrementAndGet();
-        final HttpURLConnection prev;
-        synchronized (streamLock) {
-            prev = currentConn;
-            currentConn = null;
-        }
+        final StreamSlot slot = new StreamSlot(slotId, mySeq);
+        final StreamSlot prev = activeSlots.put(slotId, slot);
         if (prev != null) {
-            disconnectAsync(prev);
+            cancelSlot(prev);
         }
 
         final Map<String, String> headerMap = copyHeaders(headers);
@@ -104,18 +123,16 @@ public class CloudStreamPlugin extends Plugin {
             StringBuilder full = new StringBuilder();
             String finishReason = null;
             try {
-                if (!isCurrentSeq(mySeq)) {
+                if (!isSlotActive(slot)) {
                     call.reject("请求已取消", "STREAM_CANCELLED");
                     return;
                 }
                 URL target = new URL(url);
                 conn = (HttpURLConnection) target.openConnection();
-                synchronized (streamLock) {
-                    if (!isCurrentSeq(mySeq)) {
-                        call.reject("请求已取消", "STREAM_CANCELLED");
-                        return;
-                    }
-                    currentConn = conn;
+                slot.conn = conn;
+                if (!isSlotActive(slot)) {
+                    call.reject("请求已取消", "STREAM_CANCELLED");
+                    return;
                 }
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
@@ -128,22 +145,36 @@ public class CloudStreamPlugin extends Plugin {
                     conn.setRequestProperty(entry.getKey(), entry.getValue());
                 }
 
-                byte[] payload = payloadText.getBytes(StandardCharsets.UTF_8);
-                conn.setFixedLengthStreamingMode(payload.length);
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(payload);
-                    os.flush();
+                byte[] bodyBytes = payloadText.getBytes(StandardCharsets.UTF_8);
+                conn.setFixedLengthStreamingMode(bodyBytes.length);
+                try (BufferedOutputStream bos = new BufferedOutputStream(conn.getOutputStream(), WRITE_BUFFER_BYTES)) {
+                    int offset = 0;
+                    while (offset < bodyBytes.length) {
+                        if (!isSlotActive(slot)) {
+                            break;
+                        }
+                        int chunk = Math.min(WRITE_BUFFER_BYTES, bodyBytes.length - offset);
+                        bos.write(bodyBytes, offset, chunk);
+                        offset += chunk;
+                    }
+                    bos.flush();
+                }
+                bodyBytes = null;
+
+                if (!isSlotActive(slot)) {
+                    call.reject("请求已取消", "STREAM_CANCELLED");
+                    return;
                 }
 
                 int status = conn.getResponseCode();
-                if (!isCurrentSeq(mySeq)) {
+                if (!isSlotActive(slot)) {
                     call.reject("请求已取消", "STREAM_CANCELLED");
                     return;
                 }
                 if (status < 200 || status >= 300) {
                     String errBody = readAll(conn.getErrorStream());
                     String message = "请求失败（" + status + "）" + (errBody.isEmpty() ? "" : "：" + clip(errBody, 120));
-                    emitDoneWithError(mySeq, message);
+                    emitDoneWithError(slot, hasExplicitReqId, message);
                     call.reject(message, "HTTP_" + status);
                     return;
                 }
@@ -157,7 +188,7 @@ public class CloudStreamPlugin extends Plugin {
                     String rawJson = readLimitedUtf8(conn.getInputStream(), MAX_NON_SSE_BODY_BYTES);
                     if (rawJson == null) {
                         String message = "响应内容超过 4MB 上限";
-                        emitDoneWithError(mySeq, message);
+                        emitDoneWithError(slot, hasExplicitReqId, message);
                         call.reject(message, "BODY_TOO_LARGE");
                         return;
                     }
@@ -167,7 +198,7 @@ public class CloudStreamPlugin extends Plugin {
                     String content = extractNonSseContent(trimmedJson);
                     if (content != null && !content.isEmpty()) {
                         full.append(content);
-                        emitToken(mySeq, content);
+                        emitToken(slot, hasExplicitReqId, content);
                     }
                 } else {
                     boolean sawSseData = false;
@@ -176,7 +207,7 @@ public class CloudStreamPlugin extends Plugin {
                          BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
                         String line;
                         while ((line = reader.readLine()) != null) {
-                            if (!isCurrentSeq(mySeq)) break;
+                            if (!isSlotActive(slot)) break;
                             String trimmed = line.trim();
                             if (trimmed.startsWith("data:")) {
                                 sawSseData = true;
@@ -190,7 +221,7 @@ public class CloudStreamPlugin extends Plugin {
                                 String piece = extractDelta(data);
                                 if (piece != null && !piece.isEmpty()) {
                                     full.append(piece);
-                                    emitToken(mySeq, piece);
+                                    emitToken(slot, hasExplicitReqId, piece);
                                 }
                             } else if (!sawSseData && rawFallback.length() < MAX_NON_SSE_BODY_BYTES) {
                                 rawFallback.append(line).append('\n');
@@ -199,30 +230,31 @@ public class CloudStreamPlugin extends Plugin {
                     }
 
                     // 兜底：响应头未标 application/json 但实际吐出整段普通 JSON（无 data: 行）
-                    if (isCurrentSeq(mySeq) && !sawSseData && full.length() == 0 && rawFallback.length() > 0) {
+                    if (isSlotActive(slot) && !sawSseData && full.length() == 0 && rawFallback.length() > 0) {
                         String rawText = rawFallback.toString().trim();
                         String fr = extractFinishReason(rawText);
                         if (fr != null) finishReason = fr;
                         String content = extractNonSseContent(rawText);
                         if (content != null && !content.isEmpty()) {
                             full.append(content);
-                            emitToken(mySeq, content);
+                            emitToken(slot, hasExplicitReqId, content);
                         }
                     }
                 }
 
-                if (!isCurrentSeq(mySeq)) {
+                if (!isSlotActive(slot)) {
                     call.reject("请求已取消", "STREAM_CANCELLED");
                     return;
                 }
 
                 boolean truncated = "length".equalsIgnoreCase(finishReason);
                 JSObject done = new JSObject();
+                if (hasExplicitReqId) done.put("requestId", slotId);
                 done.put("text", "");
                 done.put("done", true);
                 if (finishReason != null) done.put("finishReason", finishReason);
                 done.put("truncated", truncated);
-                if (isCurrentSeq(mySeq)) {
+                if (isSlotActive(slot)) {
                     notifyListeners("cloudToken", done);
                 }
 
@@ -232,19 +264,16 @@ public class CloudStreamPlugin extends Plugin {
                 ret.put("truncated", truncated);
                 call.resolve(ret);
             } catch (Exception e) {
-                if (!isCurrentSeq(mySeq)) {
+                if (!isSlotActive(slot)) {
                     call.reject("请求已取消", "STREAM_CANCELLED");
                     return;
                 }
                 String message = translate(e);
-                emitDoneWithError(mySeq, message);
+                emitDoneWithError(slot, hasExplicitReqId, message);
                 call.reject(message, "STREAM_FAIL");
             } finally {
-                synchronized (streamLock) {
-                    if (currentConn == conn) {
-                        currentConn = null;
-                    }
-                }
+                activeSlots.remove(slotId, slot);
+                slot.conn = null;
                 if (conn != null) {
                     try { conn.disconnect(); } catch (Exception ignored) { }
                 }
@@ -307,25 +336,39 @@ public class CloudStreamPlugin extends Plugin {
         });
     }
 
-    /** 主动取消当前流（用户切模型 / 清空对话 / 停止生成时调用） */
+    /** 主动取消指定 requestId 的流；未传 requestId 时取消全部活跃流 */
     @PluginMethod
     public void cancel(PluginCall call) {
-        streamSeq.incrementAndGet();
-        final HttpURLConnection conn;
-        synchronized (streamLock) {
-            conn = currentConn;
-            currentConn = null;
-        }
-        if (conn != null) {
-            disconnectAsync(conn);
+        String rawReqId = call.getString("requestId", "");
+        if (rawReqId != null && !rawReqId.trim().isEmpty()) {
+            StreamSlot slot = activeSlots.remove(rawReqId.trim());
+            if (slot != null) {
+                cancelSlot(slot);
+            }
+        } else {
+            for (String key : activeSlots.keySet()) {
+                StreamSlot slot = activeSlots.remove(key);
+                if (slot != null) {
+                    cancelSlot(slot);
+                }
+            }
         }
         JSObject ret = new JSObject();
         ret.put("ok", true);
         call.resolve(ret);
     }
 
-    private boolean isCurrentSeq(long seq) {
-        return streamSeq.get() == seq;
+    private boolean isSlotActive(StreamSlot slot) {
+        return !slot.cancelled.get() && activeSlots.get(slot.requestId) == slot;
+    }
+
+    private void cancelSlot(StreamSlot slot) {
+        slot.cancelled.set(true);
+        HttpURLConnection conn = slot.conn;
+        slot.conn = null;
+        if (conn != null) {
+            disconnectAsync(conn);
+        }
     }
 
     private void disconnectAsync(HttpURLConnection conn) {
@@ -338,9 +381,10 @@ public class CloudStreamPlugin extends Plugin {
         }
     }
 
-    private void emitToken(long seq, String piece) {
-        if (!isCurrentSeq(seq) || piece == null || piece.isEmpty()) return;
+    private void emitToken(StreamSlot slot, boolean includeRequestId, String piece) {
+        if (!isSlotActive(slot) || piece == null || piece.isEmpty()) return;
         JSObject ev = new JSObject();
+        if (includeRequestId) ev.put("requestId", slot.requestId);
         ev.put("text", piece);
         ev.put("done", false);
         notifyListeners("cloudToken", ev);
@@ -491,10 +535,11 @@ public class CloudStreamPlugin extends Plugin {
         return value instanceof String ? (String) value : null;
     }
 
-    private void emitDoneWithError(long seq, String message) {
-        if (!isCurrentSeq(seq)) return;
+    private void emitDoneWithError(StreamSlot slot, boolean includeRequestId, String message) {
+        if (!isSlotActive(slot)) return;
         try {
             JSObject ev = new JSObject();
+            if (includeRequestId) ev.put("requestId", slot.requestId);
             ev.put("text", "");
             ev.put("done", true);
             ev.put("error", message);
@@ -532,14 +577,16 @@ public class CloudStreamPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
-        streamSeq.incrementAndGet();
-        final HttpURLConnection conn;
-        synchronized (streamLock) {
-            conn = currentConn;
-            currentConn = null;
-        }
-        if (conn != null) {
-            try { conn.disconnect(); } catch (Exception ignored) { }
+        for (String key : activeSlots.keySet()) {
+            StreamSlot slot = activeSlots.remove(key);
+            if (slot != null) {
+                slot.cancelled.set(true);
+                HttpURLConnection conn = slot.conn;
+                slot.conn = null;
+                if (conn != null) {
+                    try { conn.disconnect(); } catch (Exception ignored) { }
+                }
+            }
         }
         worker.shutdownNow();
         metaWorker.shutdownNow();

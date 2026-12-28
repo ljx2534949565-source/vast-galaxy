@@ -20,8 +20,10 @@ import { buildRequestBody, parseReply, resolveEndpoint } from '@/utils/chat';
 import type { ChatTurn } from '@/utils/chat';
 
 export const DEFAULT_STREAM_TIMEOUT_MS = 95000;
+export const DEFAULT_VISION_STREAM_TIMEOUT_MS = 120000;
 
 interface CloudTokenEvent {
+  requestId?: string;
   text?: string;
   done?: boolean;
   error?: string;
@@ -34,14 +36,17 @@ interface CloudStreamPluginApi {
     url: string;
     headers: Record<string, string>;
     body: Record<string, unknown>;
+    requestId?: string;
   }): Promise<{ text?: string; finishReason?: string; truncated?: boolean }>;
   fetchModels(options: {
     url: string;
     headers: Record<string, string>;
   }): Promise<{ status?: number; body?: string }>;
-  cancel(): Promise<{ ok?: boolean }>;
+  cancel(options?: { requestId?: string }): Promise<{ ok?: boolean }>;
   addListener(eventName: string, listener: (event: CloudTokenEvent) => void): { remove: () => void };
 }
+
+let nativeStreamIdSeq = 0;
 
 const CloudStream = registerPlugin<CloudStreamPluginApi>('CloudStream');
 
@@ -105,8 +110,25 @@ export interface StreamResult {
 
 export interface StreamChatOptions {
   maxTokens?: number;
-  /** 流式无首字/总超时硬熔断（毫秒），默认 95000 */
+  /** 可选原生并发流槽位 ID（多会话并发续跑时按 sessionId 隔离，不互相掐断） */
+  requestId?: string;
+  /** 流式无首字/总超时硬熔断（毫秒），默认 95000（含图片多模态时默认放宽至 120000） */
   timeoutMs?: number;
+  /** 是否允许发送多模态 image_url 载荷 */
+  visionEnabled?: boolean;
+  /** 图片 imageId -> dataUrl 映射表 */
+  imageDataUrls?: ReadonlyMap<string, string> | Record<string, string>;
+}
+
+function bodyContainsImageUrl(body: Record<string, unknown>): boolean {
+  const msgs = body.messages;
+  if (!Array.isArray(msgs)) return false;
+  return msgs.some((msg) => {
+    const content = (msg as Record<string, unknown>)?.content;
+    return Array.isArray(content) && content.some(
+      (part) => part && typeof part === 'object' && (part as Record<string, unknown>).type === 'image_url'
+    );
+  });
 }
 
 /**
@@ -131,13 +153,21 @@ export async function streamChat(
     systemPrompt,
     true,
     options?.maxTokens,
-    { reasoningEffort: config.reasoningEffort, apiBase: config.apiBase }
+    { reasoningEffort: config.reasoningEffort, apiBase: config.apiBase },
+    options?.visionEnabled !== undefined || options?.imageDataUrls !== undefined
+      ? { visionEnabled: options.visionEnabled, imageDataUrls: options.imageDataUrls }
+      : undefined
   );
+  const hasImages = bodyContainsImageUrl(body);
+  const defaultTimeout = hasImages ? DEFAULT_VISION_STREAM_TIMEOUT_MS : DEFAULT_STREAM_TIMEOUT_MS;
   const timeoutMs = Number.isFinite(Number(options?.timeoutMs)) && Number(options?.timeoutMs) > 0
     ? Number(options?.timeoutMs)
-    : DEFAULT_STREAM_TIMEOUT_MS;
+    : defaultTimeout;
 
   if (native()) {
+    const requestId = (typeof options?.requestId === 'string' && options.requestId.trim())
+      ? options.requestId.trim()
+      : `stream_${Date.now()}_${++nativeStreamIdSeq}`;
     let full = '';
     let eventFinishReason: string | undefined;
     let eventTruncated = false;
@@ -158,13 +188,14 @@ export async function streamChat(
           cleanupTimer();
           timer = setTimeout(() => {
             timedOut = true;
-            void cancelCloudStream();
+            void cancelCloudStream(requestId);
             reject(new Error('流式请求超时，请检查网络后重试。'));
           }, timeoutMs);
         };
         arm();
         handle = CloudStream.addListener('cloudToken', (event: CloudTokenEvent) => {
           if (!event || timedOut) return;
+          if (event.requestId && event.requestId !== requestId) return;
           if (typeof event.finishReason === 'string' && event.finishReason.trim() && event.finishReason.trim().toLowerCase() !== 'null') {
             eventFinishReason = event.finishReason.trim();
           }
@@ -186,7 +217,8 @@ export async function streamChat(
           CloudStream.stream({
             url: endpoint.url,
             headers: endpoint.headers,
-            body: body as unknown as Record<string, unknown>
+            body: body as unknown as Record<string, unknown>,
+            requestId
           }),
           timeoutPromise
         ]);
@@ -203,7 +235,8 @@ export async function streamChat(
             CloudStream.stream({
               url: endpoint.url,
               headers: endpoint.headers,
-              body: stripReasoningEffortParams(body)
+              body: stripReasoningEffortParams(body),
+              requestId
             }),
             timeoutPromise
           ]);
@@ -490,8 +523,10 @@ export async function fetchCloudModels(
   }
 }
 
-/** 取消当前流（切模型/清空对话时调用） */
-export async function cancelCloudStream(): Promise<void> {
+/** 取消指定槽位流或全部活跃流（切模型/清空对话/停止单会话时调用） */
+export async function cancelCloudStream(requestId?: string): Promise<void> {
   if (!native()) return;
-  try { await CloudStream.cancel(); } catch { /* 忽略 */ }
+  try {
+    await CloudStream.cancel(requestId ? { requestId } : undefined);
+  } catch { /* 忽略 */ }
 }

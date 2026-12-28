@@ -1,8 +1,32 @@
 /**
  * 英语二真题工坊：题型插件注册表、数据结构、论证结构、避重黑名单与防淘汰存档清洗。
  */
+import { sanitizeChatImageRefs, type ChatImageRef } from '@/utils/chatContracts';
 
 export type ExamTypeId = 'reading_part_a' | 'new_type' | 'cloze' | 'translation' | 'writing';
+
+export type WritingPart = 'small' | 'big';
+export type WritingChartType = 'bar' | 'line' | 'pie' | 'table';
+
+export const WRITING_GENRE_OPTIONS: readonly string[] = [
+  '建议信',
+  '道歉信',
+  '推荐信',
+  '邀请信',
+  '感谢信',
+  '咨询信',
+  '投诉信',
+  '活动通知',
+  '招募告示',
+  '电子邮件'
+];
+
+export const WRITING_CHART_OPTIONS: ReadonlyArray<{ id: WritingChartType; label: string }> = [
+  { id: 'bar', label: '柱状图' },
+  { id: 'line', label: '折线图' },
+  { id: 'pie', label: '饼图' },
+  { id: 'table', label: '对比表格' }
+];
 
 export interface ExamTypePlugin {
   id: ExamTypeId;
@@ -52,25 +76,25 @@ export const EXAM_PLUGINS: readonly ExamTypePlugin[] = [
   },
   {
     id: 'translation',
-    label: '英译汉（翻译）',
+    label: '英译汉（Part C）',
     shortLabel: '翻译',
-    badge: '敬请期待',
-    description: '长难句拆解与地道学术汉译批改。',
+    badge: '已开放',
+    description: '英语二 150 词外刊段落汉译（15 分）：支持键盘作答、手写拍照交卷与已背词库点拨。',
     scorePerQuestion: 15,
     questionCount: 1,
     totalScore: 15,
-    available: false
+    available: true
   },
   {
     id: 'writing',
     label: '写作（小作文 / 大作文）',
     shortLabel: '写作',
-    badge: '敬请期待',
-    description: '应用文与图表议论文结构模板及范文生成。',
+    badge: '已开放',
+    description: '应用文小作文（10 分）与 SVG 图表大作文（15 分）：支持手写拍照精批与已背词升级替换。',
     scorePerQuestion: 15,
     questionCount: 1,
     totalScore: 15,
-    available: false
+    available: true
   }
 ];
 
@@ -87,6 +111,100 @@ export interface ExamCustomConfig {
   embedMistakes: boolean;
   clozeBlankCount?: 10 | 20;
   newTypeSubtype?: 'headings' | 'matching';
+  writingPart?: WritingPart;
+  writingGenre?: string;
+  chartType?: WritingChartType;
+}
+
+export interface WritingChartSeries {
+  name: string;
+  values: number[];
+  color?: string;
+}
+
+export interface WritingChartSpec {
+  type: WritingChartType;
+  title: string;
+  subtitle?: string;
+  unit?: string;
+  categories: string[];
+  series: WritingChartSeries[];
+  footnotes?: string[];
+}
+
+export interface WritingPromptSpec {
+  part: WritingPart;
+  genre: string;
+  directions: string;
+  requirements: string[];
+  wordLimit: { min: number; max: number };
+  chart?: WritingChartSpec;
+  sampleOutline?: string[];
+}
+
+export interface TranslationPromptSpec {
+  directions: string;
+  sourceParagraph: string;
+  referenceTranslation: string;
+  keyPoints?: string[];
+}
+
+export interface SentenceCorrectionItem {
+  original: string;
+  issue: string;
+  improved: string;
+  category?: 'grammar' | 'vocab' | 'logic' | 'style';
+}
+
+export interface VocabUpgradeItem {
+  original: string;
+  upgraded: string;
+  wordId?: number;
+  unit?: number;
+  lesson?: number;
+  meaning?: string;
+  example?: string;
+  reason?: string;
+}
+
+export interface SubjectiveDimensionScore {
+  content?: string;
+  structure?: string;
+  grammar?: string;
+  vocabulary?: string;
+  accuracy?: string;
+  fluency?: string;
+}
+
+export interface SubjectiveGradeReport {
+  score: number;
+  maxScore: number;
+  bandLabel: string;
+  overallComment: string;
+  dimensions: SubjectiveDimensionScore;
+  transcript?: string;
+  isHandwritten?: boolean;
+  corrections: SentenceCorrectionItem[];
+  vocabUpgrades: VocabUpgradeItem[];
+  referenceModel: string;
+  gradedAt: number;
+}
+
+export interface FavoriteExamReportItem {
+  id: string;
+  passageId: string;
+  examType: 'translation' | 'writing';
+  writingPart?: WritingPart;
+  title: string;
+  score: number;
+  maxScore: number;
+  bandLabel: string;
+  overallComment?: string;
+  referenceModel: string;
+  highlightSentences?: string[];
+  vocabUpgrades?: VocabUpgradeItem[];
+  createdAt: number;
+  favoritedAt: number;
 }
 
 export interface ExamPreset {
@@ -157,6 +275,16 @@ export interface ReadingPassageRecord {
   optionBank?: OptionBankItem[];
   blankCount?: number;
   customConfig?: ExamCustomConfig;
+  translationSpec?: TranslationPromptSpec;
+  writingSpec?: WritingPromptSpec;
+  /** 主观题作答正文（键盘作答或核对后的手写转录稿） */
+  userDraft?: string;
+  /** 手写拍照交卷的轻量图片引用（仅存 IndexedDB imageId，绝不含 Base64） */
+  handwritingImages?: ChatImageRef[];
+  /** 模型识别的手写稿转录正文，支持核对修改后重批 */
+  handwritingTranscript?: string;
+  /** 翻译/写作精批报告 */
+  gradeReport?: SubjectiveGradeReport;
   userAnswers: Array<number | null>;
   submitted: boolean;
   submittedAt?: number;
@@ -433,13 +561,33 @@ export function normalizeExamCustomConfig(value: unknown): ExamCustomConfig {
   const raw = value as Record<string, unknown>;
   const style = cleanText(raw.style, 40) || DEFAULT_EXAM_CUSTOM_CONFIG.style;
   const topic = cleanText(raw.topic, 40) || DEFAULT_EXAM_CUSTOM_CONFIG.topic;
+  const clozeBlankCount: 10 | 20 | undefined = raw.clozeBlankCount === 10 || raw.clozeBlankCount === 20
+    ? raw.clozeBlankCount
+    : undefined;
+  const newTypeSubtype: 'headings' | 'matching' | undefined =
+    raw.newTypeSubtype === 'headings' || raw.newTypeSubtype === 'matching'
+      ? raw.newTypeSubtype
+      : undefined;
+  const writingPart: WritingPart | undefined = raw.writingPart === 'small' || raw.writingPart === 'big'
+    ? raw.writingPart
+    : undefined;
+  const writingGenre = cleanText(raw.writingGenre, 40);
+  const chartType: WritingChartType | undefined =
+    raw.chartType === 'bar' || raw.chartType === 'line' || raw.chartType === 'pie' || raw.chartType === 'table'
+      ? raw.chartType
+      : undefined;
   return {
     style,
     topic,
     worldview: cleanText(raw.worldview, 120),
     protagonist: cleanText(raw.protagonist, 60),
     plot: cleanText(raw.plot, 180),
-    embedMistakes: typeof raw.embedMistakes === 'boolean' ? raw.embedMistakes : true
+    embedMistakes: typeof raw.embedMistakes === 'boolean' ? raw.embedMistakes : true,
+    ...(clozeBlankCount ? { clozeBlankCount } : {}),
+    ...(newTypeSubtype ? { newTypeSubtype } : {}),
+    ...(writingPart ? { writingPart } : {}),
+    ...(writingGenre ? { writingGenre } : {}),
+    ...(chartType ? { chartType } : {})
   };
 }
 
@@ -680,29 +828,219 @@ function sanitizeQuestion(raw: unknown, fallbackIndex: number, maxParagraph: num
   };
 }
 
+const DATA_IMAGE_URI_STRIP_RE = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi;
+
+function cleanMultilineText(value: unknown, maxLen = 4000): string {
+  if (typeof value !== 'string') return '';
+  return value.replace(DATA_IMAGE_URI_STRIP_RE, '').trim().slice(0, maxLen);
+}
+
+export function sanitizeWritingChartSpec(raw: unknown): WritingChartSpec | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const type: WritingChartType =
+    obj.type === 'bar' || obj.type === 'line' || obj.type === 'pie' || obj.type === 'table'
+      ? obj.type
+      : 'bar';
+  const title = cleanText(obj.title, 140);
+  const categories = Array.isArray(obj.categories)
+    ? obj.categories.map((c) => cleanText(c, 48)).filter(Boolean).slice(0, 12)
+    : [];
+  const rawSeries = Array.isArray(obj.series) ? obj.series : [];
+  const series: WritingChartSeries[] = [];
+  for (const entry of rawSeries.slice(0, 6)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Record<string, unknown>;
+    const name = cleanText(item.name, 48) || `系列 ${series.length + 1}`;
+    const values = Array.isArray(item.values)
+      ? item.values.map((v) => {
+        const num = Number(v);
+        return Number.isFinite(num) ? Math.round(num * 100) / 100 : 0;
+      })
+      : [];
+    if (!values.length) continue;
+    const aligned = categories.length > 0
+      ? categories.map((_, idx) => (idx < values.length ? values[idx] : 0))
+      : values.slice(0, 12);
+    const color = typeof item.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(item.color.trim())
+      ? item.color.trim()
+      : undefined;
+    series.push({ name, values: aligned, ...(color ? { color } : {}) });
+  }
+  if (!title || !categories.length || !series.length) return undefined;
+  const subtitle = cleanText(obj.subtitle, 160);
+  const unit = cleanText(obj.unit, 24);
+  const footnotes = Array.isArray(obj.footnotes)
+    ? obj.footnotes.map((f) => cleanText(f, 160)).filter(Boolean).slice(0, 4)
+    : [];
+  return {
+    type,
+    title,
+    ...(subtitle ? { subtitle } : {}),
+    ...(unit ? { unit } : {}),
+    categories,
+    series,
+    ...(footnotes.length ? { footnotes } : {})
+  };
+}
+
+function sanitizeTranslationSpec(raw: unknown): TranslationPromptSpec | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const sourceParagraph = cleanMultilineText(obj.sourceParagraph, 3000);
+  if (!sourceParagraph) return undefined;
+  const directions = cleanMultilineText(obj.directions, 600)
+    || 'Translate the following text into Chinese. Write your translation neatly.';
+  const referenceTranslation = cleanMultilineText(obj.referenceTranslation, 3000);
+  const keyPoints = Array.isArray(obj.keyPoints)
+    ? obj.keyPoints.map((k) => cleanText(k, 220)).filter(Boolean).slice(0, 8)
+    : [];
+  return {
+    directions,
+    sourceParagraph,
+    referenceTranslation,
+    ...(keyPoints.length ? { keyPoints } : {})
+  };
+}
+
+function sanitizeWritingSpec(raw: unknown): WritingPromptSpec | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const part: WritingPart = obj.part === 'small' ? 'small' : 'big';
+  const directions = cleanMultilineText(obj.directions, 1500);
+  if (!directions) return undefined;
+  const genre = cleanText(obj.genre, 60) || (part === 'small' ? '应用文' : '图表作文');
+  const requirements = Array.isArray(obj.requirements)
+    ? obj.requirements.map((r) => cleanText(r, 240)).filter(Boolean).slice(0, 8)
+    : [];
+  const rawLimit = obj.wordLimit as Record<string, unknown> | undefined;
+  const min = Number.isFinite(Number(rawLimit?.min)) && Number(rawLimit?.min) > 0
+    ? Math.round(Number(rawLimit?.min))
+    : (part === 'small' ? 100 : 150);
+  const max = Number.isFinite(Number(rawLimit?.max)) && Number(rawLimit?.max) >= min
+    ? Math.round(Number(rawLimit?.max))
+    : (part === 'small' ? 120 : 200);
+  const chart = sanitizeWritingChartSpec(obj.chart);
+  const sampleOutline = Array.isArray(obj.sampleOutline)
+    ? obj.sampleOutline.map((o) => cleanText(o, 220)).filter(Boolean).slice(0, 6)
+    : [];
+  return {
+    part,
+    genre,
+    directions,
+    requirements,
+    wordLimit: { min, max },
+    ...(chart ? { chart } : {}),
+    ...(sampleOutline.length ? { sampleOutline } : {})
+  };
+}
+
+export function sanitizeVocabUpgrades(raw: unknown): VocabUpgradeItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: VocabUpgradeItem[] = [];
+  for (const entry of raw.slice(0, 12)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Record<string, unknown>;
+    const original = cleanText(item.original, 160);
+    const upgraded = cleanText(item.upgraded, 160);
+    if (!original || !upgraded) continue;
+    const wordId = Number.isInteger(Number(item.wordId)) && Number(item.wordId) > 0
+      ? Number(item.wordId)
+      : undefined;
+    const unit = Number.isInteger(Number(item.unit)) && Number(item.unit) > 0
+      ? Number(item.unit)
+      : undefined;
+    const lesson = Number.isInteger(Number(item.lesson)) && Number(item.lesson) > 0
+      ? Number(item.lesson)
+      : undefined;
+    const meaning = cleanText(item.meaning, 160);
+    const example = cleanText(item.example, 320);
+    const reason = cleanText(item.reason, 220);
+    out.push({
+      original,
+      upgraded,
+      ...(wordId !== undefined ? { wordId } : {}),
+      ...(unit !== undefined ? { unit } : {}),
+      ...(lesson !== undefined ? { lesson } : {}),
+      ...(meaning ? { meaning } : {}),
+      ...(example ? { example } : {}),
+      ...(reason ? { reason } : {})
+    });
+  }
+  return out;
+}
+
+export function sanitizeSubjectiveGradeReport(raw: unknown): SubjectiveGradeReport | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const maxScore = Number.isFinite(Number(obj.maxScore)) && Number(obj.maxScore) > 0
+    ? Math.round(Number(obj.maxScore) * 10) / 10
+    : 15;
+  const rawScore = Number(obj.score);
+  const score = Number.isFinite(rawScore)
+    ? Math.max(0, Math.min(maxScore, Math.round(rawScore * 10) / 10))
+    : 0;
+  const bandLabel = cleanText(obj.bandLabel, 40) || '综合评定';
+  const overallComment = cleanMultilineText(obj.overallComment, 1500);
+  const referenceModel = cleanMultilineText(obj.referenceModel, 4000);
+  if (!overallComment && !referenceModel) return undefined;
+
+  const rawDims = (obj.dimensions && typeof obj.dimensions === 'object')
+    ? (obj.dimensions as Record<string, unknown>)
+    : {};
+  const dimensions: SubjectiveDimensionScore = {};
+  for (const key of ['content', 'structure', 'grammar', 'vocabulary', 'accuracy', 'fluency'] as const) {
+    const text = cleanText(rawDims[key], 320);
+    if (text) dimensions[key] = text;
+  }
+
+  const corrections: SentenceCorrectionItem[] = [];
+  if (Array.isArray(obj.corrections)) {
+    for (const entry of obj.corrections.slice(0, 15)) {
+      if (!entry || typeof entry !== 'object') continue;
+      const item = entry as Record<string, unknown>;
+      const original = cleanText(item.original, 360);
+      const improved = cleanText(item.improved, 360);
+      const issue = cleanText(item.issue, 300);
+      if (!original && !improved) continue;
+      const category =
+        item.category === 'grammar' || item.category === 'vocab' || item.category === 'logic' || item.category === 'style'
+          ? item.category
+          : undefined;
+      corrections.push({
+        original,
+        issue,
+        improved,
+        ...(category ? { category } : {})
+      });
+    }
+  }
+
+  const transcript = cleanMultilineText(obj.transcript, 6000);
+  const gradedAt = Number.isFinite(Number(obj.gradedAt)) && Number(obj.gradedAt) > 0
+    ? Math.floor(Number(obj.gradedAt))
+    : Date.now();
+
+  return {
+    score,
+    maxScore,
+    bandLabel,
+    overallComment,
+    dimensions,
+    ...(transcript ? { transcript } : {}),
+    ...(obj.isHandwritten === true ? { isHandwritten: true } : {}),
+    corrections,
+    vocabUpgrades: sanitizeVocabUpgrades(obj.vocabUpgrades),
+    referenceModel,
+    gradedAt
+  };
+}
+
 function sanitizePassageRecord(raw: unknown): ReadingPassageRecord | null {
   if (!raw || typeof raw !== 'object') return null;
   const item = raw as Record<string, unknown>;
   const id = cleanText(item.id, 80);
   if (!id) return null;
-  if (!Array.isArray(item.paragraphs)) return null;
-  const paragraphs = item.paragraphs
-    .map((p) => (typeof p === 'string' ? p.trim() : ''))
-    .filter(Boolean);
-  if (!paragraphs.length) return null;
-
-  const maxParagraph = paragraphs.length - 1;
-  const questions = Array.isArray(item.questions)
-    ? item.questions
-      .map((q, idx) => sanitizeQuestion(q, idx, maxParagraph))
-      .filter((q): q is ReadingQuestion => q !== null)
-    : [];
-  if (!questions.length) return null;
-
-  const rawTranslations = Array.isArray(item.translations) ? item.translations : [];
-  const translations = paragraphs.map((_, idx) =>
-    typeof rawTranslations[idx] === 'string' ? String(rawTranslations[idx]).trim() : ''
-  );
 
   const examTypeRaw = item.examType;
   const examType: ExamTypeId =
@@ -713,6 +1051,35 @@ function sanitizePassageRecord(raw: unknown): ReadingPassageRecord | null {
     || examTypeRaw === 'writing'
       ? examTypeRaw
       : 'reading_part_a';
+
+  const isSubjective = examType === 'translation' || examType === 'writing';
+  const translationSpec = sanitizeTranslationSpec(item.translationSpec);
+  const writingSpec = sanitizeWritingSpec(item.writingSpec);
+
+  const rawParagraphs = Array.isArray(item.paragraphs)
+    ? item.paragraphs.map((p) => (typeof p === 'string' ? cleanMultilineText(p, 4000) : '')).filter(Boolean)
+    : [];
+  const paragraphs = rawParagraphs.length > 0
+    ? rawParagraphs
+    : translationSpec
+      ? [translationSpec.sourceParagraph]
+      : writingSpec
+        ? [writingSpec.directions]
+        : [];
+  if (!paragraphs.length) return null;
+
+  const maxParagraph = Math.max(0, paragraphs.length - 1);
+  const questions = Array.isArray(item.questions)
+    ? item.questions
+      .map((q, idx) => sanitizeQuestion(q, idx, maxParagraph))
+      .filter((q): q is ReadingQuestion => q !== null)
+    : [];
+  if (!isSubjective && !questions.length) return null;
+
+  const rawTranslations = Array.isArray(item.translations) ? item.translations : [];
+  const translations = paragraphs.map((_, idx) =>
+    typeof rawTranslations[idx] === 'string' ? cleanMultilineText(rawTranslations[idx], 4000) : ''
+  );
 
   const questionIdSet = new Set(questions.map((q) => q.id));
   const sanitizeIdList = (list: unknown): string[] => {
@@ -743,6 +1110,11 @@ function sanitizePassageRecord(raw: unknown): ReadingPassageRecord | null {
     ? Math.round(Number(item.blankCount))
     : undefined;
 
+  const userDraft = cleanMultilineText(item.userDraft, 8000);
+  const handwritingImages = sanitizeChatImageRefs(item.handwritingImages, 2);
+  const handwritingTranscript = cleanMultilineText(item.handwritingTranscript, 8000);
+  const gradeReport = sanitizeSubjectiveGradeReport(item.gradeReport);
+
   const computedWordCount = paragraphs
     .join(' ')
     .split(/\s+/)
@@ -754,7 +1126,7 @@ function sanitizePassageRecord(raw: unknown): ReadingPassageRecord | null {
     createdAt: Number.isFinite(Number(item.createdAt)) ? Number(item.createdAt) : 0,
     title: cleanText(item.title, 160) || 'Untitled Passage',
     topic: cleanText(item.topic, 80) || '综合评述',
-    structure: cleanText(item.structure, 60) || '对比评述',
+    structure: cleanText(item.structure, 60) || (examType === 'translation' ? '英译汉' : examType === 'writing' ? '英语二写作' : '对比评述'),
     wordCount: Number.isFinite(Number(item.wordCount)) && Number(item.wordCount) > 0
       ? Math.round(Number(item.wordCount))
       : computedWordCount,
@@ -768,6 +1140,12 @@ function sanitizePassageRecord(raw: unknown): ReadingPassageRecord | null {
     ...(optionBank ? { optionBank } : {}),
     ...(blankCount ? { blankCount } : {}),
     ...(item.customConfig ? { customConfig: normalizeExamCustomConfig(item.customConfig) } : {}),
+    ...(translationSpec ? { translationSpec } : {}),
+    ...(writingSpec ? { writingSpec } : {}),
+    ...(userDraft ? { userDraft } : {}),
+    ...(handwritingImages.length ? { handwritingImages } : {}),
+    ...(handwritingTranscript ? { handwritingTranscript } : {}),
+    ...(gradeReport ? { gradeReport } : {}),
     userAnswers,
     submitted: item.submitted === true,
     ...(Number.isFinite(Number(item.submittedAt)) && Number(item.submittedAt) > 0

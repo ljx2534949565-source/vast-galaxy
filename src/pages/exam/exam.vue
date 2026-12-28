@@ -60,7 +60,7 @@
             <text
               class="exam-channel-badge"
               :class="plugin.available ? 'is-live' : 'is-soon'"
-            >{{ plugin.available ? '10分' : plugin.badge }}</text>
+            >{{ plugin.available ? (plugin.id === 'writing' ? '10/15分' : `${plugin.totalScore}分`) : plugin.badge }}</text>
           </button>
         </view>
       </scroll-view>
@@ -167,6 +167,460 @@
               <AppIcon name="upload" :size="18" />
               <text>复制 Prompt / 导入 JSON</text>
             </button>
+          </view>
+        </view>
+
+        <!-- ════════════════ 主观题（英译汉 Part C / 写作 Part A & B）专属工作区 ════════════════ -->
+        <view v-else-if="isSubjectivePassage" class="exam-split">
+          <!-- 左栏：题干 / 原文 / 原生 SVG 图表 -->
+          <view class="exam-passage-pane">
+            <view class="exam-passage-head glass-card">
+              <view class="exam-passage-title-row">
+                <text class="exam-passage-title serif">{{ activePassage.title }}</text>
+                <button
+                  class="exam-star-btn"
+                  :class="{ 'is-fav': activePassage.favorite }"
+                  :aria-pressed="activePassage.favorite"
+                  :aria-label="activePassage.favorite ? '取消收藏题目' : '收藏题目'"
+                  @click="onTogglePassageFavorite(activePassage.id)"
+                >
+                  <svg
+                    class="exam-svg"
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    :fill="activePassage.favorite ? 'currentColor' : 'none'"
+                    stroke="currentColor"
+                    stroke-width="1.9"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                  </svg>
+                </button>
+              </view>
+
+              <view class="exam-meta-pills">
+                <text class="exam-meta-pill is-accent">{{ subjectiveTypeBadge(activePassage) }}</text>
+                <text class="exam-meta-pill">{{ activePassage.topic }}</text>
+                <text v-if="activePassage.examType === 'translation'" class="exam-meta-pill">
+                  {{ activePassage.wordCount }} 词 · 15 分
+                </text>
+                <text v-else-if="activePassage.writingSpec" class="exam-meta-pill">
+                  {{ activePassage.writingSpec.wordLimit.min }}–{{ activePassage.writingSpec.wordLimit.max }} 词 · {{ totalScoreOf(activePassage) }} 分
+                </text>
+                <text
+                  v-if="activePassage.gradeReport"
+                  class="exam-meta-pill"
+                  :class="scoreToneClass(activePassage.gradeReport.score, activePassage.gradeReport.maxScore)"
+                >
+                  {{ activePassage.gradeReport.score }} / {{ activePassage.gradeReport.maxScore }} 分 · {{ activePassage.gradeReport.bandLabel }}
+                </text>
+              </view>
+
+              <view v-if="activePassage.examType === 'translation'" class="exam-tool-strip">
+                <button
+                  class="exam-switch-chip"
+                  :class="{ on: showHighlights }"
+                  :aria-pressed="showHighlights"
+                  @click="showHighlights = !showHighlights"
+                >
+                  <text class="exam-switch-dot is-highlight" aria-hidden="true" />
+                  <text>{{ showHighlights ? '核心词高亮：开' : '核心词高亮：关' }}</text>
+                </button>
+                <button
+                  v-if="activePassage.translationSpec?.referenceTranslation"
+                  class="exam-switch-chip"
+                  :class="{ on: showTranslations }"
+                  :aria-pressed="showTranslations"
+                  @click="showTranslations = !showTranslations"
+                >
+                  <text class="exam-switch-dot is-trans" aria-hidden="true" />
+                  <text>{{ showTranslations ? '参考译文：开' : '参考译文：关' }}</text>
+                </button>
+              </view>
+            </view>
+
+            <!-- ① 英译汉原文区（复用核心词点词查询） -->
+            <template v-if="activePassage.examType === 'translation'">
+              <view class="exam-article glass-card">
+                <view v-if="activePassage.translationSpec?.directions" class="exam-subj-directions">
+                  <text class="exam-subj-dir-tag">Directions</text>
+                  <text class="exam-subj-dir-text serif">{{ activePassage.translationSpec.directions }}</text>
+                </view>
+                <view class="exam-article-tip">
+                  <text>点击段落中任意英文词即可查释义、定位 2192 词库课次与收藏</text>
+                </view>
+                <view
+                  v-for="(paraTokens, pIdx) in tokenizedParagraphs"
+                  :key="`${activePassage.id}_tp_${pIdx}`"
+                  class="exam-para-block"
+                >
+                  <view class="exam-para-line">
+                    <text class="exam-para-index">P{{ pIdx + 1 }}</text>
+                    <view class="exam-para-text serif"><template
+                        v-for="(tok, tIdx) in paraTokens"
+                        :key="tIdx"
+                      ><text
+                          class="exam-token"
+                          :class="tokenClasses(tok)"
+                          @click="onClickToken(tok)"
+                        >{{ tok.text }}</text></template></view>
+                  </view>
+                </view>
+
+                <view
+                  v-if="showTranslations && activePassage.translationSpec?.referenceTranslation"
+                  class="exam-trans-box"
+                >
+                  <text class="exam-trans-tag">参</text>
+                  <text class="exam-trans-text">{{ activePassage.translationSpec.referenceTranslation }}</text>
+                </view>
+
+                <view
+                  v-if="activePassage.translationSpec?.keyPoints?.length && (activePassage.submitted || showTranslations)"
+                  class="exam-subj-keypoints"
+                >
+                  <text class="exam-subj-sub-title">核心采分点提示</text>
+                  <view
+                    v-for="(kp, kIdx) in activePassage.translationSpec.keyPoints"
+                    :key="`kp-${kIdx}`"
+                    class="exam-subj-kp-item"
+                  >
+                    <text class="exam-subj-kp-num">{{ kIdx + 1 }}</text>
+                    <text class="exam-subj-kp-text">{{ kp }}</text>
+                  </view>
+                </view>
+              </view>
+            </template>
+
+            <!-- ② 写作题目区（小作文要点卡 / 大作文原生 SVG 图表） -->
+            <template v-else-if="activePassage.writingSpec">
+              <WritingChartView
+                v-if="activePassage.writingSpec.chart"
+                :chart="activePassage.writingSpec.chart"
+                class="exam-subj-chart"
+              />
+
+              <view class="exam-article glass-card">
+                <view class="exam-subj-directions">
+                  <text class="exam-subj-dir-tag">
+                    {{ activePassage.writingSpec.part === 'small' ? `小作文 · ${activePassage.writingSpec.genre}` : '图表大作文 · Part B' }}
+                  </text>
+                  <text class="exam-subj-dir-text serif">{{ activePassage.writingSpec.directions }}</text>
+                </view>
+
+                <view v-if="activePassage.writingSpec.requirements.length > 0" class="exam-subj-keypoints">
+                  <text class="exam-subj-sub-title">审题要点</text>
+                  <view
+                    v-for="(req, rIdx) in activePassage.writingSpec.requirements"
+                    :key="`req-${rIdx}`"
+                    class="exam-subj-kp-item"
+                  >
+                    <text class="exam-subj-kp-num">{{ rIdx + 1 }}</text>
+                    <text class="exam-subj-kp-text">{{ req }}</text>
+                  </view>
+                </view>
+
+                <view v-if="activePassage.writingSpec.sampleOutline?.length" class="exam-subj-outline">
+                  <button class="exam-switch-chip" :class="{ on: showWritingOutline }" @click="showWritingOutline = !showWritingOutline">
+                    <text>{{ showWritingOutline ? '收起参考提纲' : '展开三段式参考提纲' }}</text>
+                  </button>
+                  <view v-if="showWritingOutline" class="exam-subj-outline-list">
+                    <text
+                      v-for="(step, sIdx) in activePassage.writingSpec.sampleOutline"
+                      :key="`ol-${sIdx}`"
+                      class="exam-subj-outline-step"
+                    >{{ sIdx + 1 }}. {{ step }}</text>
+                  </view>
+                </view>
+              </view>
+            </template>
+          </view>
+
+          <!-- 右栏：作答区 + 手写拍照交卷 + 精批结果报告 -->
+          <view class="exam-questions-pane">
+            <!-- 作答与手写拍照卡 -->
+            <view class="exam-subj-composer glass-card">
+              <view class="exam-subj-comp-head">
+                <view class="exam-subj-comp-meta">
+                  <text class="exam-subj-comp-title">
+                    {{ activePassage.examType === 'translation' ? '中文译文作答区' : '英文作文作答区' }}
+                  </text>
+                  <text class="exam-subj-word-stat" :class="subjectiveCountTone">
+                    {{ subjectiveWordStatText }}
+                  </text>
+                </view>
+                <button
+                  v-if="subjectiveDraft.trim()"
+                  class="exam-mini-btn"
+                  @click="clearSubjectiveDraft"
+                >清空</button>
+              </view>
+
+              <textarea
+                v-model="subjectiveDraft"
+                class="exam-subj-textarea"
+                :class="{ serif: activePassage.examType === 'writing' }"
+                maxlength="8000"
+                :placeholder="activePassage.examType === 'translation'
+                  ? '在这里输入你的中文译文（或直接点击下方「📷 拍手写稿交卷」拍照提交）…'
+                  : 'Write your English essay here (or tap the camera button below to submit handwritten sheets)...'"
+                aria-label="主观题作答文本框"
+                @input="onSubjectiveDraftInput"
+              />
+
+              <!-- 手写拍照交卷栏（支持 1–2 页） -->
+              <view class="exam-hw-section">
+                <view class="exam-hw-bar">
+                  <button
+                    class="exam-hw-primary-btn"
+                    :disabled="gradingThisPassage || uploadingHandwriting"
+                    @click="onPickHandwriting('camera')"
+                  >
+                    <AppIcon name="image" :size="16" />
+                    <text>📷 拍手写稿交卷（{{ handwritingRefs.length }}/2 页）</text>
+                  </button>
+                  <button
+                    class="exam-mini-btn"
+                    :disabled="gradingThisPassage || uploadingHandwriting"
+                    @click="onPickHandwriting('album')"
+                  >
+                    <text>相册选图</text>
+                  </button>
+                </view>
+
+                <text v-if="!lab.visionSupported" class="exam-hw-vision-hint">
+                  提示：当前配置未启用识图（{{ lab.visionReason || '请切至支持识图的云端模型如 Gemini / GPT-4o / Qwen-VL' }}），可先键盘输入交卷。
+                </text>
+
+                <view v-if="handwritingRefs.length > 0" class="exam-hw-thumbs">
+                  <view
+                    v-for="(refItem, idx) in handwritingRefs"
+                    :key="refItem.imageId"
+                    class="exam-hw-thumb-card"
+                  >
+                    <image
+                      v-if="handwritingThumbUrls[refItem.imageId]"
+                      class="exam-hw-thumb-img"
+                      :src="handwritingThumbUrls[refItem.imageId]"
+                      mode="aspectFill"
+                    />
+                    <view v-else class="exam-hw-thumb-placeholder">
+                      <text>手写第 {{ idx + 1 }} 页</text>
+                    </view>
+                    <text class="exam-hw-page-tag">第 {{ idx + 1 }} 页</text>
+                    <button
+                      class="exam-hw-remove-btn"
+                      :aria-label="`移除手写第 ${idx + 1} 页`"
+                      @click.stop="onRemoveHandwriting(refItem.imageId)"
+                    >
+                      <AppIcon name="close" :size="12" />
+                    </button>
+                  </view>
+                </view>
+              </view>
+
+              <!-- 精批中状态 / 报错提示 -->
+              <view v-if="gradingThisPassage" class="exam-subj-status-bar" role="status">
+                <view class="exam-gen-dot" aria-hidden="true" />
+                <text class="exam-subj-status-text">{{ exam.gradingStatus || '正在精批答卷…' }}</text>
+              </view>
+              <view v-else-if="exam.gradingError" class="exam-subj-error-bar" role="alert">
+                <text class="exam-subj-error-text">{{ exam.gradingError }}</text>
+                <button class="exam-mini-btn" @click="exam.dismissGradingError()">收起</button>
+              </view>
+
+              <!-- 提交精批按钮组 -->
+              <view class="exam-subj-submit-row">
+                <button
+                  v-if="handwritingRefs.length > 0"
+                  class="primary-button exam-submit-btn"
+                  :disabled="gradingThisPassage"
+                  @click="onSubmitSubjectiveGrade(true)"
+                >
+                  <AppIcon name="sparkles" :size="17" />
+                  <text>{{ gradingThisPassage ? '手写识图精批中…' : '📷 交卷手写拍照精批' }}</text>
+                </button>
+                <button
+                  :class="handwritingRefs.length > 0 ? 'secondary-button exam-submit-btn' : 'primary-button exam-submit-btn'"
+                  :disabled="gradingThisPassage || !subjectiveDraft.trim()"
+                  @click="onSubmitSubjectiveGrade(false)"
+                >
+                  <AppIcon name="check" :size="17" />
+                  <text>{{ gradingThisPassage ? '精批中…' : (handwritingRefs.length > 0 ? '按文字稿精批' : '交卷 AI 红笔精批') }}</text>
+                </button>
+              </view>
+            </view>
+
+            <!-- ════════════════ 精批结果报告面板 ════════════════ -->
+            <view v-if="activePassage.gradeReport" class="exam-report-stack">
+              <!-- ① 手写识别转录稿可编辑卡（手写交卷时置顶） -->
+              <view
+                v-if="activePassage.gradeReport.isHandwritten || activePassage.handwritingTranscript"
+                class="exam-report-card glass-card is-transcript"
+              >
+                <view class="exam-report-head">
+                  <text class="exam-report-title">📝 手写识别转录稿（可核对修改）</text>
+                  <button
+                    class="exam-mini-btn is-primary"
+                    :disabled="gradingThisPassage || !transcriptDraft.trim()"
+                    @click="onRegradeWithTranscript"
+                  >
+                    <AppIcon name="reset" :size="12" />
+                    <text>按修改后文字重批</text>
+                  </button>
+                </view>
+                <text class="exam-report-tip">若个别字词识别有偏差，可直接编辑下方转录文字并点击「按修改后文字重批」。</text>
+                <textarea
+                  v-model="transcriptDraft"
+                  class="exam-subj-textarea is-compact"
+                  maxlength="8000"
+                  aria-label="手写识别转录稿"
+                  @input="onTranscriptDraftInput"
+                />
+              </view>
+
+              <!-- ② 考研真题档位与分数卡 -->
+              <view class="exam-report-card glass-card is-score">
+                <view class="exam-report-score-row">
+                  <view class="exam-report-score-main">
+                    <text class="exam-score-num serif">{{ activePassage.gradeReport.score }}</text>
+                    <text class="exam-score-denom">/ {{ activePassage.gradeReport.maxScore }} 分</text>
+                    <text class="exam-band-pill">{{ activePassage.gradeReport.bandLabel }}</text>
+                  </view>
+                  <button
+                    class="exam-star-pill-btn"
+                    :class="{ 'is-fav': exam.isReportFavorited(activePassage.id) }"
+                    @click="onToggleFavoriteReport"
+                  >
+                    <text>{{ exam.isReportFavorited(activePassage.id) ? '★ 已收藏精批' : '☆ 收藏整篇精批' }}</text>
+                  </button>
+                </view>
+
+                <text class="exam-report-overall">{{ activePassage.gradeReport.overallComment }}</text>
+
+                <view v-if="dimensionEntries.length > 0" class="exam-dim-grid">
+                  <view
+                    v-for="dim in dimensionEntries"
+                    :key="dim.key"
+                    class="exam-dim-card"
+                  >
+                    <text class="exam-dim-label">{{ dim.label }}</text>
+                    <text class="exam-dim-text">{{ dim.text }}</text>
+                  </view>
+                </view>
+              </view>
+
+              <!-- ③ 逐句红笔批改卡 -->
+              <view
+                v-if="activePassage.gradeReport.corrections.length > 0"
+                class="exam-report-card glass-card"
+              >
+                <view class="exam-report-head">
+                  <text class="exam-report-title">🖍️ 逐句红笔批改（{{ activePassage.gradeReport.corrections.length }} 处）</text>
+                </view>
+                <view class="exam-corr-list">
+                  <view
+                    v-for="(item, cIdx) in activePassage.gradeReport.corrections"
+                    :key="`corr-${cIdx}`"
+                    class="exam-corr-item"
+                  >
+                    <text v-if="item.original" class="exam-corr-orig serif">{{ item.original }}</text>
+                    <view class="exam-corr-issue-row">
+                      <text class="exam-corr-tag">{{ correctionCategoryLabel(item.category) }}</text>
+                      <text class="exam-corr-issue">{{ item.issue }}</text>
+                    </view>
+                    <view class="exam-corr-imp-row">
+                      <text class="exam-corr-imp serif">{{ item.improved }}</text>
+                      <button
+                        v-if="item.improved"
+                        class="exam-mini-btn is-accent"
+                        @click="onFavoriteSentence(item.improved)"
+                      >
+                        <text>⭐ 收藏范句</text>
+                      </button>
+                    </view>
+                  </view>
+                </view>
+              </view>
+
+              <!-- ④ ✨ 用你背过的词升级表达（2192 核心词库闭环） -->
+              <view
+                v-if="activePassage.gradeReport.vocabUpgrades.length > 0"
+                class="exam-report-card glass-card is-vocab"
+              >
+                <view class="exam-report-head">
+                  <text class="exam-report-title">
+                    {{ activePassage.examType === 'translation' ? '✨ 已背词库点拨与表达衔接' : '✨ 用你背过的词升级表达' }}
+                  </text>
+                  <text class="exam-report-sub-badge">点击升级词可查课次</text>
+                </view>
+                <view class="exam-up-list">
+                  <view
+                    v-for="(up, uIdx) in activePassage.gradeReport.vocabUpgrades"
+                    :key="`up-${uIdx}`"
+                    class="exam-up-item"
+                  >
+                    <view class="exam-up-top">
+                      <text class="exam-up-orig">{{ up.original }}</text>
+                      <text class="exam-up-arrow">→</text>
+                      <button class="exam-up-word-btn" @click="onClickUpgradeWord(up)">
+                        <text class="serif">{{ up.upgraded }}</text>
+                      </button>
+                      <text v-if="up.unit && up.lesson" class="exam-up-loc">
+                        Unit {{ up.unit }} · Lesson {{ up.lesson }}
+                      </text>
+                    </view>
+                    <text v-if="up.meaning" class="exam-up-meaning">{{ up.meaning }}</text>
+                    <text v-if="up.reason" class="exam-up-reason">{{ up.reason }}</text>
+                    <view v-if="up.example" class="exam-up-ex-row">
+                      <text class="exam-up-ex serif">{{ up.example }}</text>
+                      <button
+                        class="exam-mini-btn"
+                        @click="onFavoriteSentence(up.example)"
+                      >⭐ 收藏</button>
+                    </view>
+                  </view>
+                </view>
+              </view>
+
+              <!-- ⑤ 高分参考范文 / 参考译文 -->
+              <view
+                v-if="activePassage.gradeReport.referenceModel"
+                class="exam-report-card glass-card"
+              >
+                <view class="exam-report-head">
+                  <text class="exam-report-title">
+                    {{ activePassage.examType === 'translation' ? '📖 高分参考译文' : '📖 高分参考范文' }}
+                  </text>
+                  <view class="exam-report-acts">
+                    <button
+                      class="exam-mini-btn is-accent"
+                      :class="{ 'is-speaking': speakingModel }"
+                      @click="onToggleSpeakReferenceModel"
+                    >
+                      <AppIcon name="volume" :size="13" />
+                      <text>{{ speakingModel ? '停止朗读' : '一键朗读' }}</text>
+                    </button>
+                    <button
+                      class="exam-mini-btn"
+                      @click="onCopyReferenceModel"
+                    >
+                      <text>复制</text>
+                    </button>
+                    <button
+                      class="exam-mini-btn is-accent"
+                      @click="onToggleFavoriteReport"
+                    >
+                      <text>{{ exam.isReportFavorited(activePassage.id) ? '★ 已收藏' : '☆ 收藏' }}</text>
+                    </button>
+                  </view>
+                </view>
+                <text class="exam-report-model-text serif">{{ activePassage.gradeReport.referenceModel }}</text>
+              </view>
+            </view>
           </view>
         </view>
 
@@ -783,7 +1237,8 @@
             </view>
 
             <view class="exam-meta-pills">
-              <text class="exam-meta-pill is-accent">{{ item.topic }}</text>
+              <text class="exam-meta-pill is-accent">{{ archiveTypeLabel(item) }}</text>
+              <text class="exam-meta-pill">{{ item.topic }}</text>
               <text class="exam-meta-pill">{{ item.structure }}</text>
               <text class="exam-meta-pill">{{ item.wordCount }} 词</text>
               <text class="exam-meta-pill">{{ formatDate(item.createdAt) }}</text>
@@ -972,7 +1427,9 @@
       :visible="importModalOpen"
       :prompt-text="currentPromptText"
       :exam-type="activePluginId"
-      @close="importModalOpen = false"
+      :initial-title="importInitialTitle"
+      :initial-text="importInitialText"
+      @close="closeImportModal"
       @imported="onImportedPassage"
     />
 
@@ -998,6 +1455,8 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import ExamCustomizerModal from '@/components/ExamCustomizerModal.vue';
 import ReadingImportModal from '@/components/ReadingImportModal.vue';
 import ReadingWordSheet from '@/components/ReadingWordSheet.vue';
+import WritingChartView from '@/components/WritingChartView.vue';
+import { useTTS } from '@/composables/useTTS';
 import { getRareMeaningWords } from '@/data/rareMeanings';
 import { useAiContextStore } from '@/stores/aiContext';
 import { useExamStore } from '@/stores/exam';
@@ -1005,6 +1464,7 @@ import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
 import { buildContinuePrompt } from '@/utils/chat';
+import { consumePendingExamImport, type ChatImageRef } from '@/utils/chatContracts';
 import { cancelCloudStream, streamChat } from '@/utils/cloudStream';
 import {
   buildReadingPartAPrompt,
@@ -1023,6 +1483,14 @@ import {
   parseNewTypeJson
 } from '@/utils/examPlugins/newType';
 import {
+  buildTranslationPrompt,
+  parseTranslationJson
+} from '@/utils/examPlugins/translation';
+import {
+  buildWritingPrompt,
+  parseWritingJson
+} from '@/utils/examPlugins/writing';
+import {
   DEFAULT_EXAM_CUSTOM_CONFIG,
   EXAM_PLUGINS,
   extractRecentBlacklist,
@@ -1035,12 +1503,16 @@ import {
   type LoreCard,
   type ReadingPassageRecord,
   type ReadingQuestion,
-  type ReadingQuestionType
+  type ReadingQuestionType,
+  type VocabUpgradeItem
 } from '@/utils/examStudio';
+import { getImageThumbUrl, saveImage } from '@/utils/imageStore';
 import { generateStream as localGenerateStream, runLocalExclusive } from '@/utils/localModel';
 import { applyBgmMood } from '@/utils/musicPlayer';
+import { compressChatImageFile, pickChatImageFiles } from '@/utils/photo';
 import type { WordItem } from '@/utils/quiz';
 import { canUseWebSearch, resolveLoreWithCache, type WebSearchConfig } from '@/utils/webSearch';
+import { getWordById } from '@/utils/wordLookup';
 
 type ExamViewTab = 'practice' | 'wrong' | 'fav_q' | 'archive';
 
@@ -1061,6 +1533,7 @@ const progress = useProgressStore();
 const settings = useSettingsStore();
 const lab = useLabStore();
 const aiContext = useAiContextStore();
+const tts = useTTS();
 
 const examPlugins = EXAM_PLUGINS;
 const activePluginId = ref<ExamTypeId>('reading_part_a');
@@ -1082,10 +1555,20 @@ const retryDraft = reactive<Record<string, number>>({});
 const customizerOpen = ref(false);
 const customizerInitialConfig = ref<ExamCustomConfig | undefined>(undefined);
 const importModalOpen = ref(false);
+const importInitialTitle = ref('');
+const importInitialText = ref('');
 const wordSheetOpen = ref(false);
 const selectedSurfaceWord = ref('');
 const selectedWordItem = ref<WordItem | null>(null);
 const dialog = ref<DialogState | null>(null);
+
+// 主观题（英译汉 / 写作）工作区状态
+const subjectiveDraft = ref('');
+const transcriptDraft = ref('');
+const showWritingOutline = ref(false);
+const uploadingHandwriting = ref(false);
+const handwritingThumbUrls = reactive<Record<string, string>>({});
+const speakingModel = ref(false);
 
 // 角色设定卡管理抽屉 & 联网新收录反馈
 const loreManagerOpen = ref(false);
@@ -1111,11 +1594,15 @@ let bgmSwitchedNotified = false;
 const activePluginLabel = computed(() => {
   if (activePluginId.value === 'cloze') return '完形填空';
   if (activePluginId.value === 'new_type') return '阅读新题型';
+  if (activePluginId.value === 'translation') return '英译汉 Part C';
+  if (activePluginId.value === 'writing') return '英语二写作';
   return '阅读理解 Part A';
 });
 const activePluginShortLabel = computed(() => {
   if (activePluginId.value === 'cloze') return '完形';
   if (activePluginId.value === 'new_type') return '新题型';
+  if (activePluginId.value === 'translation') return '翻译';
+  if (activePluginId.value === 'writing') return '写作';
   return '阅读';
 });
 const activeEmptyDesc = computed(() => {
@@ -1125,6 +1612,12 @@ const activeEmptyDesc = computed(() => {
   if (activePluginId.value === 'new_type') {
     return '对标考研英语（二）阅读新题型 Part B：7 选 5 小标题对应 / 多项对应，每题 2 分满分 10 分，附完整译文与干扰项解析。';
   }
+  if (activePluginId.value === 'translation') {
+    return '对标考研英语（二）英译汉 Part C（15 分）：约 150 词外刊段落，支持点词查课次、键盘作答与手写拍照精批。';
+  }
+  if (activePluginId.value === 'writing') {
+    return '对标考研英语（二）应用文小作文（10 分）与原生 SVG 图表大作文（15 分）：支持手写拍照精批与 ✨ 已背 2192 词库升级替换闭环。';
+  }
   return '对标考研英语（二）Part A：350–420 词学术评述、4–5 段、5 道四选题。自动埋入你的错词与熟词僻义，点击正文任意单词即可定位词库课次。';
 });
 
@@ -1133,6 +1626,71 @@ const activePassage = computed<ReadingPassageRecord | null>(() => {
   if (cur && (cur.examType || 'reading_part_a') === activePluginId.value) return cur;
   const fallback = exam.archive.find((item) => (item.examType || 'reading_part_a') === activePluginId.value);
   return fallback ?? null;
+});
+
+const isSubjectivePassage = computed(() =>
+  activePassage.value?.examType === 'translation' || activePassage.value?.examType === 'writing'
+);
+
+const handwritingRefs = computed<ChatImageRef[]>(() => activePassage.value?.handwritingImages ?? []);
+
+const gradingThisPassage = computed(() =>
+  Boolean(exam.grading && activePassage.value && exam.gradingPassageId === activePassage.value.id)
+);
+
+const draftChineseCount = computed(() => {
+  const clean = subjectiveDraft.value.replace(/\s+/g, '');
+  return clean.length;
+});
+
+const draftEnglishWordCount = computed(() => {
+  const words = subjectiveDraft.value.trim().match(/[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*/g);
+  return words ? words.length : 0;
+});
+
+const subjectiveWordStatText = computed(() => {
+  const p = activePassage.value;
+  if (!p) return '';
+  if (p.examType === 'translation') {
+    return `已写 ${draftChineseCount.value} 字`;
+  }
+  const limit = p.writingSpec?.wordLimit ?? { min: 150, max: 200 };
+  const count = draftEnglishWordCount.value;
+  const tag = count === 0 ? '' : count < limit.min ? ' · 偏少' : count > limit.max + 30 ? ' · 略超' : ' · 达标';
+  return `已写 ${count} 词（建议 ${limit.min}–${limit.max} 词${tag}）`;
+});
+
+const subjectiveCountTone = computed(() => {
+  const p = activePassage.value;
+  if (!p || p.examType !== 'writing') return '';
+  const limit = p.writingSpec?.wordLimit ?? { min: 150, max: 200 };
+  const count = draftEnglishWordCount.value;
+  if (!count) return '';
+  if (count >= limit.min && count <= limit.max + 30) return 'is-ok';
+  return 'is-warn';
+});
+
+const DIMENSION_LABELS: Record<string, string> = {
+  accuracy: '忠实准确',
+  fluency: '通顺地道',
+  content: '内容要点',
+  structure: '结构衔接',
+  grammar: '语法句式',
+  vocabulary: '用词表达'
+};
+
+const dimensionEntries = computed<Array<{ key: string; label: string; text: string }>>(() => {
+  const dims = activePassage.value?.gradeReport?.dimensions;
+  if (!dims) return [];
+  const order = ['accuracy', 'fluency', 'content', 'structure', 'grammar', 'vocabulary'] as const;
+  const out: Array<{ key: string; label: string; text: string }> = [];
+  for (const key of order) {
+    const val = dims[key];
+    if (typeof val === 'string' && val.trim()) {
+      out.push({ key, label: DIMENSION_LABELS[key] || key, text: val.trim() });
+    }
+  }
+  return out;
 });
 
 const usedBankKeys = computed<Set<number>>(() => {
@@ -1267,8 +1825,39 @@ const focusedQuestion = computed<ReadingQuestion | null>(() => {
 
 function totalScoreOf(passage: ReadingPassageRecord): number {
   if (passage.examType === 'cloze') return 10;
+  if (passage.examType === 'translation') return 15;
+  if (passage.examType === 'writing') {
+    return passage.writingSpec?.part === 'small' ? 10 : 15;
+  }
   const plugin = getExamPlugin(passage.examType || 'reading_part_a');
   return passage.questions.length * plugin.scorePerQuestion;
+}
+
+function subjectiveTypeBadge(passage: ReadingPassageRecord): string {
+  if (passage.examType === 'translation') return '英译汉 Part C';
+  return passage.writingSpec?.part === 'small'
+    ? `小作文 · ${passage.writingSpec.genre || '应用文'}`
+    : '图表大作文 Part B';
+}
+
+function archiveTypeLabel(passage: ReadingPassageRecord): string {
+  switch (passage.examType) {
+    case 'cloze': return '完形';
+    case 'new_type': return '新题型';
+    case 'translation': return '英译汉';
+    case 'writing': return passage.writingSpec?.part === 'small' ? '小作文' : '大作文';
+    default: return '阅读 A';
+  }
+}
+
+function correctionCategoryLabel(cat?: string): string {
+  switch (cat) {
+    case 'grammar': return '语法';
+    case 'vocab': return '用词';
+    case 'logic': return '逻辑';
+    case 'style': return '地道度';
+    default: return '批改';
+  }
 }
 
 function questionScoreOf(passage: ReadingPassageRecord): number {
@@ -1372,6 +1961,200 @@ function resetPassageViewState(passage?: ReadingPassageRecord | null) {
   // 做题态默认关闭高亮防剧透，交卷态默认亮起
   showHighlights.value = Boolean(passage?.submitted);
   showTranslations.value = false;
+  showWritingOutline.value = false;
+  subjectiveDraft.value = passage?.userDraft ?? '';
+  transcriptDraft.value = passage?.handwritingTranscript || passage?.gradeReport?.transcript || '';
+  if (speakingModel.value) {
+    tts.stop();
+    speakingModel.value = false;
+  }
+  void hydrateHandwritingThumbs(passage?.handwritingImages ?? []);
+}
+
+async function hydrateHandwritingThumbs(refs: ChatImageRef[]) {
+  for (const refItem of refs) {
+    if (handwritingThumbUrls[refItem.imageId]) continue;
+    try {
+      const thumb = await getImageThumbUrl(refItem.imageId);
+      if (thumb) handwritingThumbUrls[refItem.imageId] = thumb;
+    } catch {
+      // 忽略单张缩略图加载异常
+    }
+  }
+}
+
+function onSubjectiveDraftInput() {
+  const p = activePassage.value;
+  if (!p) return;
+  exam.updateSubjectiveDraft(p.id, subjectiveDraft.value);
+}
+
+function clearSubjectiveDraft() {
+  const p = activePassage.value;
+  if (!p) return;
+  subjectiveDraft.value = '';
+  exam.updateSubjectiveDraft(p.id, '');
+}
+
+function onTranscriptDraftInput() {
+  const p = activePassage.value;
+  if (!p) return;
+  exam.updateHandwritingTranscript(p.id, transcriptDraft.value);
+}
+
+async function onPickHandwriting(source: 'camera' | 'album') {
+  const p = activePassage.value;
+  if (!p) return;
+  lab.init();
+  if (!lab.visionSupported) {
+    uni.showModal({
+      title: '当前模型暂不支持手写识图',
+      content: `${lab.visionReason || '当前配置的模型不支持图片识别。'}\n\n可在「AI」设置中切换支持识图的云端模型（如 Gemini / GPT-4o / Qwen-VL）并开启联网，或直接在上方文本框键盘输入作答。`,
+      showCancel: false,
+      confirmText: '知道了'
+    });
+    return;
+  }
+  const existing = p.handwritingImages?.length ?? 0;
+  if (existing >= 2) {
+    uni.showToast({ title: '最多上传 2 页手写照片，请先删除旧图', icon: 'none' });
+    return;
+  }
+  uploadingHandwriting.value = true;
+  try {
+    const remain = 2 - existing;
+    const files = await pickChatImageFiles({
+      capture: source === 'camera' ? 'environment' : undefined,
+      multiple: source === 'album' && remain > 1,
+      maxCount: remain
+    });
+    if (!files.length) return;
+    const refs: ChatImageRef[] = [];
+    for (const file of files.slice(0, remain)) {
+      const compressed = await compressChatImageFile(file, { maxEdge: 1440, quality: 0.84 });
+      const savedRef = await saveImage({
+        dataUrl: compressed.dataUrl,
+        thumbDataUrl: compressed.thumbDataUrl,
+        width: compressed.width,
+        height: compressed.height,
+        mimeType: compressed.mimeType,
+        sizeBytes: compressed.sizeBytes,
+        label: `手写稿_${p.id}`
+      });
+      handwritingThumbUrls[savedRef.imageId] = compressed.thumbDataUrl;
+      refs.push(savedRef);
+    }
+    if (refs.length) {
+      exam.attachHandwritingImages(p.id, refs);
+      uni.showToast({ title: `已添加 ${refs.length} 页手写照片`, icon: 'success' });
+    }
+  } catch (err) {
+    uni.showToast({ title: (err as Error)?.message || '读取手写照片失败', icon: 'none' });
+  } finally {
+    uploadingHandwriting.value = false;
+  }
+}
+
+function onRemoveHandwriting(imageId: string) {
+  const p = activePassage.value;
+  if (!p) return;
+  delete handwritingThumbUrls[imageId];
+  exam.removeHandwritingImage(p.id, imageId);
+}
+
+async function onSubmitSubjectiveGrade(useHandwriting: boolean) {
+  const p = activePassage.value;
+  if (!p) return;
+  if (subjectiveDraft.value !== (p.userDraft ?? '')) {
+    exam.updateSubjectiveDraft(p.id, subjectiveDraft.value);
+  }
+  const res = await exam.gradeSubjectivePassage(p.id, { useHandwriting });
+  if (res.ok && res.report) {
+    transcriptDraft.value = res.report.transcript || exam.archive.find((x) => x.id === p.id)?.handwritingTranscript || '';
+    showHighlights.value = true;
+    uni.showToast({
+      title: `精批完成：${res.report.score}/${res.report.maxScore} 分`,
+      icon: 'success',
+      duration: 2400
+    });
+  } else if (res.error) {
+    uni.showToast({ title: res.error, icon: 'none', duration: 2600 });
+  }
+}
+
+async function onRegradeWithTranscript() {
+  const p = activePassage.value;
+  if (!p) return;
+  const text = transcriptDraft.value.trim();
+  if (!text) return;
+  exam.updateHandwritingTranscript(p.id, text);
+  const res = await exam.gradeSubjectivePassage(p.id, {
+    useHandwriting: false,
+    customTranscript: text
+  });
+  if (res.ok && res.report) {
+    subjectiveDraft.value = text;
+    uni.showToast({
+      title: `重批完成：${res.report.score}/${res.report.maxScore} 分`,
+      icon: 'success',
+      duration: 2400
+    });
+  } else if (res.error) {
+    uni.showToast({ title: res.error, icon: 'none', duration: 2600 });
+  }
+}
+
+function onClickUpgradeWord(up: VocabUpgradeItem) {
+  const byId = up.wordId ? getWordById(up.wordId) : undefined;
+  const item = byId ?? lookupCoreWord(up.upgraded);
+  selectedSurfaceWord.value = up.upgraded;
+  selectedWordItem.value = item ?? null;
+  wordSheetOpen.value = true;
+}
+
+function onToggleFavoriteReport() {
+  const p = activePassage.value;
+  if (!p || !p.gradeReport) return;
+  const saved = exam.toggleFavoriteExamReport(p);
+  uni.showToast({ title: saved ? '已收藏整篇精批至「收藏夹」' : '已取消精批收藏', icon: 'none' });
+}
+
+function onFavoriteSentence(sentence: string) {
+  const p = activePassage.value;
+  if (!p) return;
+  const ok = exam.addFavoriteExamSentence(p, sentence);
+  if (ok) {
+    uni.showToast({ title: '已收藏高分范句至「收藏夹」', icon: 'success' });
+  }
+}
+
+function onToggleSpeakReferenceModel() {
+  const p = activePassage.value;
+  const text = p?.gradeReport?.referenceModel?.trim() || '';
+  if (!p || !text) return;
+  if (speakingModel.value) {
+    tts.stop();
+    speakingModel.value = false;
+    return;
+  }
+  speakingModel.value = true;
+  const lang = p.examType === 'writing' ? 'en' : 'zh';
+  tts
+    .speak(text, { lang })
+    .catch(() => undefined)
+    .finally(() => {
+      speakingModel.value = false;
+    });
+}
+
+function onCopyReferenceModel() {
+  const text = activePassage.value?.gradeReport?.referenceModel?.trim() || '';
+  if (!text) return;
+  uni.setClipboardData({
+    data: text,
+    success: () => uni.showToast({ title: '已复制高分参考范本', icon: 'success' }),
+    fail: () => uni.showToast({ title: '复制失败', icon: 'none' })
+  });
 }
 
 function clearRetryDraft() {
@@ -1506,6 +2289,24 @@ function buildPromptPreview(config: ExamCustomConfig): string {
       loreSummary
     });
   }
+  if (activePluginId.value === 'translation') {
+    return buildTranslationPrompt({
+      config,
+      blacklist,
+      embeddedWords,
+      loreCard: loreCards[0] ?? null,
+      loreCards
+    });
+  }
+  if (activePluginId.value === 'writing') {
+    return buildWritingPrompt({
+      config,
+      blacklist,
+      embeddedWords,
+      loreCard: loreCards[0] ?? null,
+      loreCards
+    });
+  }
   return buildReadingPartAPrompt({
     config,
     embeddedWords,
@@ -1516,8 +2317,26 @@ function buildPromptPreview(config: ExamCustomConfig): string {
 }
 
 function openImportModal() {
+  importInitialTitle.value = '';
+  importInitialText.value = '';
   currentPromptText.value = buildPromptPreview(exam.lastCustomConfig || DEFAULT_EXAM_CUSTOM_CONFIG);
   importModalOpen.value = true;
+}
+
+function closeImportModal() {
+  importModalOpen.value = false;
+  importInitialTitle.value = '';
+  importInitialText.value = '';
+}
+
+function tryConsumePendingPhotoImport() {
+  const pending = consumePendingExamImport();
+  if (!pending || !pending.paragraphs.length) return false;
+  importInitialTitle.value = pending.title || '纸质转录阅读文章';
+  importInitialText.value = pending.paragraphs.join('\n\n');
+  currentPromptText.value = buildPromptPreview(exam.lastCustomConfig || DEFAULT_EXAM_CUSTOM_CONFIG);
+  importModalOpen.value = true;
+  return true;
 }
 
 function onImportedPassage(record: ReadingPassageRecord) {
@@ -1747,13 +2566,28 @@ async function continueGenerate() {
         ? (await import('@/utils/examPlugins/cloze')).parseClozeJson(merged, { config: ctx.config, structure: ctx.structureLabel })
         : ctx.examType === 'new_type'
           ? parseNewTypeJson(merged, { config: ctx.config, structure: ctx.structureLabel, subtype: ctx.config.newTypeSubtype })
-          : parseReadingJson(merged, {
-            topic: ctx.config.topic,
-            structure: ctx.structureLabel,
-            embeddedWords: ctx.embeddedWords,
-            customConfig: ctx.config,
-            examType: 'reading_part_a'
-          });
+          : ctx.examType === 'translation'
+            ? parseTranslationJson(merged, {
+              topic: ctx.config.topic,
+              structure: '英译汉 Part C',
+              embeddedWords: ctx.embeddedWords,
+              customConfig: ctx.config
+            })
+            : ctx.examType === 'writing'
+              ? parseWritingJson(merged, {
+                topic: ctx.config.topic,
+                structure: ctx.config.writingPart === 'small' ? '小作文 Part A' : '大作文 Part B',
+                embeddedWords: ctx.embeddedWords,
+                customConfig: ctx.config,
+                writingPart: ctx.config.writingPart
+              })
+              : parseReadingJson(merged, {
+                topic: ctx.config.topic,
+                structure: ctx.structureLabel,
+                embeddedWords: ctx.embeddedWords,
+                customConfig: ctx.config,
+                examType: 'reading_part_a'
+              });
       exam.generatingRawOutput = '';
       exam.generatingTruncated = false;
       exam.lastGenMeta = null;
@@ -2002,7 +2836,11 @@ function syncAiContext() {
   const p = activePassage.value;
   const q = activeTab.value === 'practice' ? focusedQuestion.value : null;
   const tabLabels: Record<ExamViewTab, string> = {
-    practice: '真题工坊 · 阅读',
+    practice: p?.examType === 'translation'
+      ? '真题工坊 · 英译汉'
+      : p?.examType === 'writing'
+        ? (p.writingSpec?.part === 'small' ? '真题工坊 · 小作文' : '真题工坊 · 大作文')
+        : '真题工坊 · 阅读',
     wrong: '真题工坊 · 错题本',
     fav_q: '真题工坊 · 收藏题',
     archive: '真题工坊 · 存档'
@@ -2048,6 +2886,7 @@ onLoad((query) => {
   if (rawId && exam.archive.some((item) => item.id === rawId)) {
     exam.setActivePassage(rawId);
     const target = exam.archive.find((item) => item.id === rawId) ?? null;
+    if (target) activePluginId.value = target.examType || 'reading_part_a';
     resetPassageViewState(target);
     if (rawQid && target) {
       const q = target.questions.find((item) => item.id === rawQid);
@@ -2063,6 +2902,8 @@ onLoad((query) => {
   } else {
     resetPassageViewState(exam.activePassage);
   }
+
+  tryConsumePendingPhotoImport();
 
   syncAiContext();
 });
@@ -2080,16 +2921,25 @@ onShow(() => {
       uni.showToast({ title: '后台新题已就绪', icon: 'success' });
     }
   }
+  tryConsumePendingPhotoImport();
   syncAiContext();
 });
 
 onUnload(() => {
   // 退出页面绝不中止 exam store 后台出题任务
+  if (speakingModel.value) {
+    tts.stop();
+    speakingModel.value = false;
+  }
   aiContext.clearContext('exam');
 });
 
 onBeforeUnmount(() => {
   // 退出页面绝不中止 exam store 后台出题任务
+  if (speakingModel.value) {
+    tts.stop();
+    speakingModel.value = false;
+  }
   aiContext.clearContext('exam');
 });
 </script>
@@ -3907,5 +4757,526 @@ html.is-wide .exam-page .exam-list-wrap {
 }
 .exam-newtype-btn.is-dimmed {
   opacity: 0.45;
+}
+
+/* ── 主观题（英译汉 / 小作文 / 图表大作文）专属工作区与精批报告样式 ── */
+.exam-page .exam-subj-chart {
+  margin-bottom: 18rpx;
+}
+.exam-page .exam-subj-directions {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+  padding: 14rpx 16rpx;
+  margin-bottom: 14rpx;
+  border-radius: 16rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.28);
+  background: rgba(var(--accent-rgb), 0.08);
+}
+.exam-page .exam-subj-dir-tag {
+  align-self: flex-start;
+  padding: 3rpx 12rpx;
+  border-radius: 999rpx;
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--accent-ink);
+  font-size: 19rpx;
+  font-weight: 740;
+}
+.exam-page .exam-subj-dir-text {
+  font-size: 24rpx;
+  line-height: 1.62;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.exam-page .exam-subj-keypoints {
+  margin-top: 16rpx;
+  padding-top: 14rpx;
+  border-top: 1rpx solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+.exam-page .exam-subj-sub-title {
+  font-size: 22rpx;
+  font-weight: 760;
+  color: var(--accent-ink);
+}
+.exam-page .exam-subj-kp-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10rpx;
+}
+.exam-page .exam-subj-kp-num {
+  flex: 0 0 auto;
+  width: 34rpx;
+  height: 34rpx;
+  border-radius: 999rpx;
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-ink);
+  font-size: 19rpx;
+  font-weight: 760;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.exam-page .exam-subj-kp-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 22rpx;
+  line-height: 1.55;
+  color: var(--text);
+}
+.exam-page .exam-subj-outline {
+  margin-top: 14rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+.exam-page .exam-subj-outline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+  padding: 12rpx 14rpx;
+  border-radius: 14rpx;
+  background: var(--surface-soft);
+  border: 1rpx solid var(--line);
+}
+.exam-page .exam-subj-outline-step {
+  font-size: 22rpx;
+  line-height: 1.52;
+  color: var(--text-secondary);
+}
+
+.exam-page .exam-subj-composer {
+  padding: 20rpx 22rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+}
+.exam-page .exam-subj-comp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10rpx;
+}
+.exam-page .exam-subj-comp-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+.exam-page .exam-subj-comp-title {
+  font-size: 26rpx;
+  font-weight: 760;
+  color: var(--text);
+}
+.exam-page .exam-subj-word-stat {
+  font-size: 21rpx;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.exam-page .exam-subj-word-stat.is-ok {
+  color: var(--success);
+  font-weight: 700;
+}
+.exam-page .exam-subj-word-stat.is-warn {
+  color: #c87a1c;
+}
+.exam-page .exam-subj-textarea {
+  width: 100%;
+  min-height: 260rpx;
+  padding: 16rpx 18rpx;
+  box-sizing: border-box;
+  border-radius: 18rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 25rpx;
+  line-height: 1.66;
+}
+.exam-page .exam-subj-textarea.is-compact {
+  min-height: 170rpx;
+  font-size: 23rpx;
+}
+
+.exam-page .exam-hw-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+.exam-page .exam-hw-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+.exam-page .exam-hw-primary-btn {
+  flex: 1;
+  min-width: 260rpx;
+  height: 70rpx;
+  margin: 0;
+  padding: 0 18rpx;
+  border-radius: 18rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.42);
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-ink);
+  font-size: 23rpx;
+  font-weight: 740;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8rpx;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.exam-page .exam-hw-primary-btn::after { border: 0; }
+.exam-page .exam-hw-primary-btn:active { transform: scale(0.97); }
+.exam-page .exam-hw-primary-btn[disabled] { opacity: 0.48; }
+.exam-page .exam-hw-vision-hint {
+  font-size: 20rpx;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+.exam-page .exam-hw-thumbs {
+  display: flex;
+  gap: 12rpx;
+  flex-wrap: wrap;
+}
+.exam-page .exam-hw-thumb-card {
+  position: relative;
+  width: 176rpx;
+  height: 220rpx;
+  border-radius: 16rpx;
+  overflow: hidden;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+}
+.exam-page .exam-hw-thumb-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.exam-page .exam-hw-thumb-placeholder {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20rpx;
+  color: var(--text-secondary);
+}
+.exam-page .exam-hw-page-tag {
+  position: absolute;
+  left: 8rpx;
+  bottom: 8rpx;
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  background: rgba(15, 23, 42, 0.72);
+  color: #ffffff;
+  font-size: 18rpx;
+  font-weight: 700;
+}
+.exam-page .exam-hw-remove-btn {
+  position: absolute;
+  top: 8rpx;
+  right: 8rpx;
+  width: 40rpx;
+  height: 40rpx;
+  margin: 0;
+  padding: 0;
+  border-radius: 999rpx;
+  border: 0;
+  background: rgba(15, 23, 42, 0.72);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.exam-page .exam-hw-remove-btn::after { border: 0; }
+
+.exam-page .exam-subj-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.34);
+  background: rgba(var(--accent-rgb), 0.10);
+}
+.exam-page .exam-subj-status-text {
+  font-size: 22rpx;
+  font-weight: 680;
+  color: var(--accent-ink);
+}
+.exam-page .exam-subj-error-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid rgba(215, 76, 100, 0.36);
+  background: rgba(215, 76, 100, 0.10);
+}
+.exam-page .exam-subj-error-text {
+  flex: 1;
+  font-size: 21rpx;
+  line-height: 1.45;
+  color: var(--danger);
+}
+.exam-page .exam-subj-submit-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+
+.exam-page .exam-report-stack {
+  margin-top: 18rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+}
+.exam-page .exam-report-card {
+  padding: 20rpx 22rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+.exam-page .exam-report-card.is-vocab {
+  border-color: rgba(var(--accent-rgb), 0.36);
+}
+.exam-page .exam-report-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+.exam-page .exam-report-title {
+  font-size: 26rpx;
+  font-weight: 760;
+  color: var(--text);
+}
+.exam-page .exam-report-sub-badge {
+  font-size: 19rpx;
+  color: var(--accent-ink);
+  font-weight: 660;
+}
+.exam-page .exam-report-tip {
+  font-size: 21rpx;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+.exam-page .exam-report-score-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12rpx;
+}
+.exam-page .exam-report-score-main {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+.exam-page .exam-band-pill {
+  padding: 5rpx 14rpx;
+  border-radius: 999rpx;
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--accent-ink);
+  font-size: 21rpx;
+  font-weight: 760;
+}
+.exam-page .exam-star-pill-btn {
+  margin: 0;
+  padding: 8rpx 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 21rpx;
+  font-weight: 700;
+  line-height: 1.25;
+  transition: transform 120ms ease;
+}
+.exam-page .exam-star-pill-btn::after { border: 0; }
+.exam-page .exam-star-pill-btn:active { transform: scale(0.95); }
+.exam-page .exam-star-pill-btn.is-fav {
+  border-color: rgba(239, 189, 107, 0.55);
+  background: rgba(239, 189, 107, 0.18);
+  color: #b57b18;
+}
+.exam-page .exam-report-overall {
+  font-size: 24rpx;
+  line-height: 1.62;
+  color: var(--text);
+}
+.exam-page .exam-dim-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10rpx;
+}
+.exam-page .exam-dim-card {
+  padding: 12rpx 14rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+.exam-page .exam-dim-label {
+  font-size: 20rpx;
+  font-weight: 760;
+  color: var(--accent-ink);
+}
+.exam-page .exam-dim-text {
+  font-size: 21rpx;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.exam-page .exam-corr-list,
+.exam-page .exam-up-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+}
+.exam-page .exam-corr-item,
+.exam-page .exam-up-item {
+  padding: 14rpx 16rpx;
+  border-radius: 16rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+.exam-page .exam-corr-orig {
+  font-size: 23rpx;
+  line-height: 1.52;
+  color: var(--danger);
+  text-decoration: line-through;
+  opacity: 0.88;
+}
+.exam-page .exam-corr-issue-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8rpx;
+  flex-wrap: wrap;
+}
+.exam-page .exam-corr-tag {
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  background: rgba(215, 76, 100, 0.14);
+  color: var(--danger);
+  font-size: 18rpx;
+  font-weight: 740;
+}
+.exam-page .exam-corr-issue {
+  font-size: 21rpx;
+  color: var(--text-secondary);
+  line-height: 1.48;
+}
+.exam-page .exam-corr-imp-row,
+.exam-page .exam-up-ex-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10rpx;
+}
+.exam-page .exam-corr-imp {
+  flex: 1;
+  min-width: 0;
+  font-size: 24rpx;
+  font-weight: 660;
+  line-height: 1.55;
+  color: var(--success);
+}
+
+.exam-page .exam-up-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+.exam-page .exam-up-orig {
+  font-size: 22rpx;
+  color: var(--text-secondary);
+  text-decoration: line-through;
+}
+.exam-page .exam-up-arrow {
+  font-size: 21rpx;
+  font-weight: 760;
+  color: var(--accent-ink);
+}
+.exam-page .exam-up-word-btn {
+  margin: 0;
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.38);
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-ink);
+  font-size: 24rpx;
+  font-weight: 780;
+  line-height: 1.3;
+  transition: transform 120ms ease;
+}
+.exam-page .exam-up-word-btn::after { border: 0; }
+.exam-page .exam-up-word-btn:active { transform: scale(0.95); }
+.exam-page .exam-up-loc {
+  padding: 3rpx 12rpx;
+  border-radius: 999rpx;
+  background: rgba(22, 136, 95, 0.14);
+  color: var(--success);
+  font-size: 19rpx;
+  font-weight: 740;
+}
+.exam-page .exam-up-meaning {
+  font-size: 21rpx;
+  font-weight: 660;
+  color: var(--text);
+}
+.exam-page .exam-up-reason {
+  font-size: 21rpx;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+.exam-page .exam-up-ex {
+  flex: 1;
+  min-width: 0;
+  font-size: 22rpx;
+  line-height: 1.52;
+  color: var(--text);
+}
+.exam-page .exam-report-acts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+.exam-page .exam-report-model-text {
+  font-size: 24rpx;
+  line-height: 1.72;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+html[data-theme="dark"] .exam-page .exam-star-pill-btn.is-fav,
+html.has-photo.photo-dark .exam-page .exam-star-pill-btn.is-fav {
+  color: #f4c977;
+  border-color: rgba(239, 189, 107, 0.45);
+  background: rgba(239, 189, 107, 0.18);
+}
+html[data-theme="dark"] .exam-page .exam-up-loc,
+html.has-photo.photo-dark .exam-page .exam-up-loc {
+  color: #5ce0a8;
+  background: rgba(92, 224, 168, 0.18);
+}
+html.glass-off .exam-page .exam-subj-composer,
+html.glass-off .exam-page .exam-report-card {
+  background: var(--surface);
+  border-color: var(--line);
 }
 </style>

@@ -141,6 +141,8 @@ export interface CloudAiProfile {
   modelsCache?: string[];
   /** 思考强度：auto 不传参 / none 关闭 / low / medium / high */
   reasoningEffort?: ReasoningEffort;
+  /** 是否支持多模态识图（undefined=按模型名自动启发式识别，true/false=用户手动覆盖） */
+  supportsVision?: boolean;
   updatedAt: number;
 }
 
@@ -155,6 +157,8 @@ export interface AiConfig {
   model: string;
   /** 激活配置的思考强度镜像（默认 auto） */
   reasoningEffort?: ReasoningEffort;
+  /** 激活配置的识图能力镜像（undefined=自动识别，true/false=手动覆盖） */
+  supportsVision?: boolean;
   /** 多套云端配置列表（仅存本机 ky_v1_ai，绝不进入备份包） */
   profiles: CloudAiProfile[];
   /** 当前激活的云端配置 ID；顶层 apiKey/apiBase/model 始终与它镜像同步 */
@@ -163,6 +167,117 @@ export interface AiConfig {
   guideAt: number;
   /** 上次确定方案的时间，用于在卡片上显示「几时选的」 */
   decidedAt: number;
+}
+
+export function normalizeSupportsVision(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined;
+}
+
+const VISION_MODEL_PATTERNS: readonly RegExp[] = [
+  /(?:^|\/)gemini-/i,
+  /(?:^|\/)gpt-4o/i,
+  /(?:^|\/)gpt-4\.1/i,
+  /(?:^|\/)gpt-4\.5/i,
+  /(?:^|\/)gpt-4-turbo/i,
+  /(?:^|\/)gpt-4-vision/i,
+  /(?:^|\/)gpt-5/i,
+  /(?:^|\/)chatgpt-4o/i,
+  /(?:^|\/)o[134](?:$|[-._])/i,
+  /(?:^|\/)claude-3/i,
+  /(?:^|\/)claude-4/i,
+  /(?:^|\/)claude-(?:sonnet|opus|haiku)-4/i,
+  /(?:^|\/)qwen[\d.]*-vl/i,
+  /(?:^|\/)qwen-vl/i,
+  /(?:^|\/)qvq/i,
+  /(?:^|\/)glm-4(?:\.\d+)?v/i,
+  /(?:^|\/)kimi-vl/i,
+  /(?:^|\/)moonshot-v1-\d+k-vision/i,
+  /(?:^|\/)internvl/i,
+  /(?:^|\/)pixtral/i,
+  /(?:^|\/)llama-3\.2.*vision/i,
+  /(?:^|\/)llama-4/i,
+  /(?:^|\/)doubao.*vision/i,
+  /(?:^|\/)step-1v/i,
+  /(?:^|\/)minicpm-v/i,
+  /(?:^|\/)yi-vision/i,
+  /-vision(?:$|[-._])/i,
+  /-vl(?:$|[-._])/i
+];
+
+const NON_VISION_MODEL_RE = /(?:^|[-_/:.])(embeddings?|embed|tts|whisper|audio|realtime|rerank|reranker|moderation|transcribe)(?:$|[-_/:.\d])/i;
+
+/** 启发式判断模型 ID 默认是否支持多模态识图（Vision） */
+export function inferModelSupportsVision(model: string): boolean {
+  const name = typeof model === 'string' ? model.trim() : '';
+  if (!name || NON_VISION_MODEL_RE.test(name)) return false;
+  return VISION_MODEL_PATTERNS.some((pattern) => pattern.test(name));
+}
+
+export interface VisionStatus {
+  supported: boolean;
+  reason: string;
+  autoDetected: boolean;
+  override?: boolean;
+}
+
+/** 结合当前 provider、联网开关、Key 及 supportsVision 开关返回完整识图可用状态与原因提示 */
+export function getVisionStatus(config: AiConfig): VisionStatus {
+  const autoDetected = inferModelSupportsVision(config.model);
+  const override = normalizeSupportsVision(config.supportsVision);
+  if (config.provider === null) {
+    return {
+      supported: false,
+      reason: '尚未接入 AI 模型，请先配置支持识图的云端模型（如 Gemini / GPT-4o / Claude / Qwen-VL）。',
+      autoDetected,
+      override
+    };
+  }
+  if (config.provider === 'local') {
+    return {
+      supported: false,
+      reason: '当前处于离线本地纯文本模型模式，不支持识图；请切换为支持识图的云端模型配置。',
+      autoDetected,
+      override
+    };
+  }
+  if (!config.network) {
+    return {
+      supported: false,
+      reason: '云端联网总开关未打开，无法发送图片；请先在设置或 AI 面板打开联网开关。',
+      autoDetected,
+      override
+    };
+  }
+  if (!isValidApiKey(config.apiKey).ok) {
+    return {
+      supported: false,
+      reason: '尚未填写云端 API Key，请先完善云端模型配置。',
+      autoDetected,
+      override
+    };
+  }
+  const effective = override !== undefined ? override : autoDetected;
+  if (!effective) {
+    return {
+      supported: false,
+      reason: override === false
+        ? `当前配置「${config.model}」已手动关闭识图能力，可在 AI 配置弹窗中重新开启或切换识图模型。`
+        : `当前模型「${config.model}」默认按纯文本识别，不支持发图；可切换 Gemini / GPT-4o / Claude / Qwen-VL，或在配置中手动开启「支持识图」。`,
+      autoDetected,
+      override
+    };
+  }
+  return {
+    supported: true,
+    reason: '',
+    autoDetected,
+    override
+  };
+}
+
+/** 当前激活配置是否可直接发送图片进行多模态识图 */
+export function isVisionCapable(config: AiConfig): boolean {
+  return getVisionStatus(config).supported;
 }
 
 export function defaultAiConfig(): AiConfig {
@@ -300,6 +415,7 @@ function normalizeProfile(raw: unknown, index: number, usedIds: Set<string>): Cl
   usedIds.add(id);
   const modelsCache = sanitizeModelsCache(item.modelsCache);
   const reasoningEffort = normalizeReasoningEffort(item.reasoningEffort);
+  const supportsVision = normalizeSupportsVision(item.supportsVision);
   const profile: CloudAiProfile = {
     id,
     name: normalizeProfileName(item.name, providerId, index),
@@ -308,6 +424,7 @@ function normalizeProfile(raw: unknown, index: number, usedIds: Set<string>): Cl
     apiKey,
     model,
     reasoningEffort,
+    ...(supportsVision !== undefined ? { supportsVision } : {}),
     updatedAt: Number.isFinite(Number(item.updatedAt)) ? Number(item.updatedAt) : 0
   };
   if (modelsCache !== undefined) profile.modelsCache = modelsCache;
@@ -328,6 +445,7 @@ export function migrateAiConfig(raw: unknown): AiConfig {
   const apiBase = normalizeApiBase(value.apiBase);
   const model = normalizeModel(value.model);
   const reasoningEffort = normalizeReasoningEffort(value.reasoningEffort);
+  const supportsVision = normalizeSupportsVision(value.supportsVision);
   const guideAt = Number.isFinite(Number(value.guideAt)) ? Number(value.guideAt) : 0;
   const decidedAt = Number.isFinite(Number(value.decidedAt)) ? Number(value.decidedAt) : 0;
 
@@ -352,6 +470,7 @@ export function migrateAiConfig(raw: unknown): AiConfig {
       apiKey,
       model,
       reasoningEffort,
+      ...(supportsVision !== undefined ? { supportsVision } : {}),
       updatedAt: decidedAt || 0
     });
   }
@@ -359,6 +478,7 @@ export function migrateAiConfig(raw: unknown): AiConfig {
   if (profiles.length > 0) {
     const requested = typeof value.activeProfileId === 'string' ? value.activeProfileId : '';
     const active = profiles.find((item) => item.id === requested) ?? profiles[0];
+    const activeVision = normalizeSupportsVision(active.supportsVision);
     return {
       provider,
       network,
@@ -367,6 +487,7 @@ export function migrateAiConfig(raw: unknown): AiConfig {
       apiBase: active.apiBase,
       model: active.model,
       reasoningEffort: normalizeReasoningEffort(active.reasoningEffort),
+      ...(activeVision !== undefined ? { supportsVision: activeVision } : {}),
       profiles,
       activeProfileId: active.id,
       guideAt,
@@ -381,6 +502,7 @@ export function migrateAiConfig(raw: unknown): AiConfig {
     apiBase,
     model,
     reasoningEffort,
+    ...(supportsVision !== undefined ? { supportsVision } : {}),
     profiles: [],
     activeProfileId: '',
     guideAt,
@@ -414,9 +536,11 @@ export interface CloudProfileInput {
   model: string;
   modelsCache?: string[];
   reasoningEffort?: ReasoningEffort;
+  /** 显式传入 boolean 设为手动开关；传入 null 表示恢复自动启发式识别；不传(undefined)保留旧值 */
+  supportsVision?: boolean | null;
 }
 
-/** 新增或更新一套云端配置，并设为激活项（顶层 apiKey/apiBase/model/reasoningEffort 同步镜像） */
+/** 新增或更新一套云端配置，并设为激活项（顶层 apiKey/apiBase/model/reasoningEffort/supportsVision 同步镜像） */
 export function upsertCloudProfile(
   config: AiConfig,
   input: CloudProfileInput,
@@ -440,6 +564,13 @@ export function upsertCloudProfile(
     : existingIdx >= 0
       ? normalizeReasoningEffort(profiles[existingIdx].reasoningEffort)
       : normalizeReasoningEffort(config.reasoningEffort);
+  const supportsVision = input.supportsVision === null
+    ? undefined
+    : input.supportsVision !== undefined
+      ? normalizeSupportsVision(input.supportsVision)
+      : existingIdx >= 0
+        ? normalizeSupportsVision(profiles[existingIdx].supportsVision)
+        : undefined;
 
   let profile: CloudAiProfile;
   if (existingIdx >= 0) {
@@ -455,6 +586,7 @@ export function upsertCloudProfile(
       apiKey,
       model,
       reasoningEffort,
+      ...(supportsVision !== undefined ? { supportsVision } : {}),
       updatedAt: at,
       ...(modelsCache !== undefined ? { modelsCache } : {})
     };
@@ -469,22 +601,27 @@ export function upsertCloudProfile(
       apiKey,
       model,
       reasoningEffort,
+      ...(supportsVision !== undefined ? { supportsVision } : {}),
       updatedAt: at,
       ...(modelsCache !== undefined ? { modelsCache } : {})
     };
     profiles.push(profile);
   }
 
+  const nextConfig: AiConfig = {
+    ...config,
+    apiBase: profile.apiBase,
+    apiKey: profile.apiKey,
+    model: profile.model,
+    reasoningEffort: normalizeReasoningEffort(profile.reasoningEffort),
+    profiles,
+    activeProfileId: profile.id
+  };
+  if (profile.supportsVision !== undefined) nextConfig.supportsVision = profile.supportsVision;
+  else delete nextConfig.supportsVision;
+
   return {
-    config: {
-      ...config,
-      apiBase: profile.apiBase,
-      apiKey: profile.apiKey,
-      model: profile.model,
-      reasoningEffort: normalizeReasoningEffort(profile.reasoningEffort),
-      profiles,
-      activeProfileId: profile.id
-    },
+    config: nextConfig,
     profile
   };
 }
@@ -494,7 +631,7 @@ export function selectCloudProfile(config: AiConfig, profileId: string): AiConfi
   const profiles = Array.isArray(config.profiles) ? config.profiles : [];
   const target = profiles.find((item) => item.id === profileId);
   if (!target) return config;
-  return {
+  const next: AiConfig = {
     ...config,
     apiBase: target.apiBase,
     apiKey: target.apiKey,
@@ -503,6 +640,10 @@ export function selectCloudProfile(config: AiConfig, profileId: string): AiConfi
     profiles,
     activeProfileId: target.id
   };
+  const vision = normalizeSupportsVision(target.supportsVision);
+  if (vision !== undefined) next.supportsVision = vision;
+  else delete next.supportsVision;
+  return next;
 }
 
 /** 复制一套云端配置，自动生成「原名 (副本)」且不与已有名称冲突 */
@@ -523,6 +664,7 @@ export function duplicateCloudProfile(
     copyIdx += 1;
   }
 
+  const sourceVision = normalizeSupportsVision(source.supportsVision);
   const copy: CloudAiProfile = {
     id: makeProfileId(profiles, at),
     name,
@@ -531,6 +673,7 @@ export function duplicateCloudProfile(
     apiKey: source.apiKey,
     model: source.model,
     reasoningEffort: normalizeReasoningEffort(source.reasoningEffort),
+    ...(sourceVision !== undefined ? { supportsVision: sourceVision } : {}),
     updatedAt: at,
     ...(source.modelsCache ? { modelsCache: [...source.modelsCache] } : {})
   };
@@ -556,7 +699,8 @@ export function removeCloudProfile(config: AiConfig, profileId: string): AiConfi
   }
   if (profiles.length > 0) {
     const next = profiles[0];
-    return {
+    const nextVision = normalizeSupportsVision(next.supportsVision);
+    const out: AiConfig = {
       ...config,
       apiBase: next.apiBase,
       apiKey: config.provider === 'local' ? '' : next.apiKey,
@@ -565,8 +709,11 @@ export function removeCloudProfile(config: AiConfig, profileId: string): AiConfi
       profiles,
       activeProfileId: next.id
     };
+    if (nextVision !== undefined) out.supportsVision = nextVision;
+    else delete out.supportsVision;
+    return out;
   }
-  return {
+  const out: AiConfig = {
     ...config,
     apiBase: DEFAULT_API_BASE,
     apiKey: '',
@@ -575,6 +722,8 @@ export function removeCloudProfile(config: AiConfig, profileId: string): AiConfi
     profiles: [],
     activeProfileId: ''
   };
+  delete out.supportsVision;
+  return out;
 }
 
 /** 根据 apiBase 推导出 OpenAI/Gemini 兼容的 /models 列表接口地址 */
