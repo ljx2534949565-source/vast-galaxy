@@ -686,8 +686,8 @@ function onComposerTouchMove(event: TouchEvent) {
   padding: 14rpx 18rpx;
   box-sizing: border-box;
   border-radius: 20rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
+  border: 1rpx solid rgba(120, 138, 165, 0.24);
+  background: rgba(255, 255, 255, 0.88);
   color: var(--text);
   font-size: 24rpx;
   line-height: 1.42;
@@ -737,5 +737,19 @@ html.is-tablet.is-wide .chat-composer-panel .composer-inner {
 }
 html.glass-off .chat-composer-panel .web-search-pill {
   background: var(--surface-strong);
+}
+html[data-theme="dark"] .chat-composer-orb .aao-input,
+html.has-photo.photo-dark .chat-composer-orb .aao-input {
+  background: rgba(30, 42, 60, 0.88);
+  border-color: rgba(180, 206, 238, 0.20);
+}
+html.glass-off .chat-composer-orb .aao-input {
+  background: #ffffff;
+  border-color: var(--line);
+}
+html.glass-off[data-theme="dark"] .chat-composer-orb .aao-input,
+html.glass-off.has-photo.photo-dark .chat-composer-orb .aao-input {
+  background: #1f2e42;
+  border-color: var(--line);
 }
 </style>

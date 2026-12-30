@@ -1,5 +1,5 @@
 <template>
-  <view class="ai-page" :class="{ 'has-pending-images': view === 'chat' && pendingImages.length > 0 }">
+  <view class="ai-page" :class="{ 'has-pending-images': view === 'chat' && pendingImages.length > 0, 'is-chat-empty': view === 'chat' && aiRuntime.messages.length === 0 }">
     <!-- 顶部一行固定在屏幕上：聊天从它下面滚过去，它不会跟着消失 -->
     <view class="ai-head" :class="{ 'is-solid': scrolled, 'is-chat': view === 'chat' }">
       <view class="top-bar">
@@ -193,21 +193,6 @@
 
     <!-- ═══ 二级：对话页（共享 ChatViewport + ChatComposer） ═══ -->
     <view v-else ref="chatContentEl" class="page-content chat-view" @scroll="onInnerChatScroll">
-      <!-- 多会话轻巧切换条 -->
-      <view class="chat-session-bar glass-card">
-        <button class="chat-session-pill" @click="openSessionDrawer">
-          <AppIcon name="list" :size="15" />
-          <text class="chat-session-pill-title">{{ aiRuntime.activeSession?.title || '新话题' }}</text>
-          <text v-if="aiRuntime.sessions.length > 1" class="chat-session-pill-count">{{ aiRuntime.sessions.length }}</text>
-          <text v-if="otherSessionsRunningCount > 0" class="chat-session-pill-running">后台 {{ otherSessionsRunningCount }} 生成中</text>
-          <view v-if="otherSessionsUnreadCount > 0" class="chat-session-pill-dot" aria-hidden="true" />
-        </button>
-        <button class="chat-session-new-btn" @click="onCreateSession">
-          <AppIcon name="plus" :size="14" />
-          <text>新话题</text>
-        </button>
-      </view>
-
       <!-- 对话顶栏多配置秒切胶囊 -->
       <view v-if="activeProvider === 'cloud' && lab.ai.provider === 'cloud' && lab.cloudProfiles.length > 0" class="chat-profile-bar glass-card">
         <scroll-view scroll-x class="chat-profile-scroll" :show-scrollbar="false">
@@ -516,12 +501,25 @@ function chatDistanceFromBottom(): number {
 }
 
 function scrollHostToBottom(smooth: boolean) {
+  // 空对话 / 欢迎态绝不强制滚底，防止把模型条与「可以这样问」顶进顶栏
+  if (aiRuntime.messages.length === 0) return;
   const host = chatScrollHost();
   if (host) {
     host.scrollTo({ top: host.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
   } else if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     window.scrollTo({ top: document.documentElement.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
   }
+}
+
+function resetEmptyChatScroll() {
+  if (!isChatScrollActive()) return;
+  const host = chatScrollHost();
+  if (host) {
+    host.scrollTop = 0;
+  } else if (typeof window !== 'undefined') {
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
+  scrolled.value = false;
 }
 
 const chatScroll = useChatScroll({
@@ -568,7 +566,7 @@ function onCreateSession() {
   stopSpeaking();
   aiRuntime.createSession();
   closeSessionDrawer();
-  void chatScroll.scrollToEnd(true);
+  void nextTick(() => resetEmptyChatScroll());
 }
 
 function onSelectSession(sessionId: string) {
@@ -576,7 +574,11 @@ function onSelectSession(sessionId: string) {
   stopSpeaking();
   aiRuntime.switchSession(sessionId);
   closeSessionDrawer();
-  void chatScroll.scrollToEnd(true);
+  if (aiRuntime.messages.length > 0) {
+    void chatScroll.scrollToEnd(true);
+  } else {
+    void nextTick(() => resetEmptyChatScroll());
+  }
 }
 
 async function onDeleteSession(sessionId: string) {
@@ -817,7 +819,12 @@ async function startChat(which: 'cloud' | 'local') {
   aiRuntime.setPreferredEngine(which);
   view.value = 'chat';
   aiRuntime.setFullScreenChatVisible(true);
-  await chatScroll.scrollToEnd(true);
+  if (aiRuntime.messages.length > 0) {
+    await chatScroll.scrollToEnd(true);
+  } else {
+    await nextTick();
+    resetEmptyChatScroll();
+  }
   bindThreadResizeObserver();
 }
 
@@ -878,11 +885,15 @@ watch(
     void nextTick(() => {
       if (!isChatScrollActive()) return;
       bindThreadResizeObserver();
-      void chatScroll.scrollToEnd(true);
-      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-        window.requestAnimationFrame(() => {
-          if (autoFollow.value && isChatScrollActive()) chatScroll.scrollNow(false);
-        });
+      if (aiRuntime.messages.length > 0) {
+        void chatScroll.scrollToEnd(true);
+        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+          window.requestAnimationFrame(() => {
+            if (autoFollow.value && isChatScrollActive() && aiRuntime.messages.length > 0) chatScroll.scrollNow(false);
+          });
+        }
+      } else {
+        resetEmptyChatScroll();
       }
     });
   },
@@ -895,7 +906,7 @@ watch(
     return `${aiRuntime.activeSessionId}:${aiRuntime.messages.length}:${last?.content?.length ?? 0}:${last?.receipts?.length ?? 0}:${last?.sources?.length ?? 0}:${last?.followUps?.length ?? 0}:${last?.truncated ? 1 : 0}:${last?.pending ? 1 : 0}`;
   },
   () => {
-    if (isChatScrollActive() && autoFollow.value) {
+    if (isChatScrollActive() && autoFollow.value && aiRuntime.messages.length > 0) {
       void chatScroll.scrollToEnd(false);
     }
   }
@@ -1107,6 +1118,7 @@ onUnmounted(() => {
 
 <style scoped>
 .ai-page { padding-bottom: 320rpx; }
+.ai-page.is-chat-empty { padding-bottom: 180rpx; }
 .ai-page.has-pending-images { padding-bottom: 430rpx; }
 
 /* ── 固定顶栏（无界渐变毛玻璃，零硬边） ── */
@@ -1311,21 +1323,10 @@ onUnmounted(() => {
 .suggest-text { flex: 1; font-size: 23rpx; }
 .suggest-item .app-icon { color: var(--accent-ink); opacity: .7; }
 
-/* ── 多会话顶栏指示、轻巧切换条与抽屉内容 ── */
+/* ── 多会话顶栏指示与抽屉内容 ── */
 .session-trigger-btn { position: relative; }
 .session-head-dot { position: absolute; top: 8rpx; right: 8rpx; width: 12rpx; height: 12rpx; border-radius: 50%; background: #22c55e; border: 2rpx solid var(--surface); }
 .session-head-dot.is-running { background: #f59e0b; }
-
-.chat-session-bar { display: flex; align-items: center; justify-content: space-between; gap: 10rpx; margin-bottom: 14rpx; padding: 10rpx 14rpx; border-radius: 18rpx; }
-.chat-session-pill { flex: 1; min-width: 0; margin: 0; padding: 6rpx 12rpx; border: 0; border-radius: 12rpx; background: var(--surface-soft); color: var(--text); display: inline-flex; align-items: center; gap: 8rpx; line-height: 1.3; }
-.chat-session-pill::after { border: 0; }
-.chat-session-pill-title { font-size: 21rpx; font-weight: 720; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-session-pill-count { flex: 0 0 auto; padding: 2rpx 10rpx; border-radius: 999rpx; background: rgba(var(--accent-rgb), .14); color: var(--accent-ink); font-size: 17rpx; font-weight: 720; }
-.chat-session-pill-running { flex: 0 0 auto; padding: 2rpx 10rpx; border-radius: 999rpx; background: rgba(245, 158, 11, .16); color: #b77505; font-size: 17rpx; font-weight: 700; }
-.chat-session-pill-dot { flex: 0 0 auto; width: 12rpx; height: 12rpx; border-radius: 50%; background: #22c55e; }
-.chat-session-new-btn { flex: 0 0 auto; margin: 0; padding: 8rpx 16rpx; border-radius: 999rpx; border: 1rpx solid rgba(var(--accent-rgb), .42); background: rgba(var(--accent-rgb), .14); color: var(--accent-ink); font-size: 19rpx; font-weight: 720; line-height: 1.25; display: inline-flex; align-items: center; gap: 4rpx; transition: transform 120ms ease, opacity 120ms ease; }
-.chat-session-new-btn::after { border: 0; }
-.chat-session-new-btn:active { transform: scale(.96); opacity: .85; }
 
 .sd-head { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; padding-bottom: 16rpx; border-bottom: 1rpx solid var(--line); }
 .sd-title { color: var(--text); font-size: 27rpx; font-weight: 780; }
@@ -1364,13 +1365,10 @@ html.has-photo.photo-dark .ai-page .local-rec-tier.is-lite {
   color: #8ee8c6;
 }
 html.glass-off .ai-page .chat-profile-bar,
-html.glass-off .ai-page .chat-session-bar,
 html.glass-off .ai-page .session-drawer {
   background: var(--surface-strong);
   border-color: var(--line);
 }
-html[data-theme="dark"] .ai-page .chat-session-pill-running,
-html.has-photo.photo-dark .ai-page .chat-session-pill-running,
 html[data-theme="dark"] .ai-page .sd-running-badge,
 html.has-photo.photo-dark .ai-page .sd-running-badge {
   background: rgba(245, 189, 86, .2);

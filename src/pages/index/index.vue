@@ -777,23 +777,23 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* 撑满一屏：面板内容短的时候（AI 还没接入、音乐只有空曲库），
-   下面半屏是页面背景而不是 tab-track，从那儿起手滑就收不到事件。
-   有底栏时扣掉底部让位的那段，免得短页面凭空多出一条滚动。 */
+/* 撑满一屏：面板内容短的时候（AI 空欢迎态、音乐空曲库），扣掉 .page 上下内边距，
+   确保短页面不会凭空多出 var(--pad-t) 的幽灵滚动区，彻底杜绝空对话页拖偏/回弹抢手势。 */
 .tab-track {
-  min-height: 100vh;
+  min-height: calc(100vh - var(--pad-t, 0px) - 42rpx - max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
 }
-/* 从二级页返回主界面时仅对内部 .tab-track 施加轻微上浮归位，
-   BottomNav 是 .tab-track 的兄弟节点（不在其内），全程 position:fixed 钉死屏幕底边零瞬移 */
-.tab-track.is-returning {
-  animation: homeTrackReturn 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+/* 从二级页返回主界面时仅对激活面板内部的 .page-content 施加轻微上浮归位，
+   绝不对 .tab-track 施加 transform / opacity —— 否则全屏 AI 的 position:fixed 顶栏
+   .ai-head.is-chat 会被降级下移、暴露硬边白矩形，同时保护 ChatComposer / player-card / BottomNav 零偏移。 */
+.tab-track.is-returning > .tab-panel.is-on :deep(.page-content) {
+  animation: homeContentReturn 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
-@keyframes homeTrackReturn {
-  from { transform: translate3d(0, 18rpx, 0); opacity: 0.92; }
-  to { transform: translate3d(0, 0, 0); opacity: 1; }
+@keyframes homeContentReturn {
+  from { transform: translate3d(0, 16rpx, 0); }
+  to { transform: translate3d(0, 0, 0); }
 }
 .page.has-nav .tab-track {
-  min-height: calc(100vh - 164rpx - max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+  min-height: calc(100vh - var(--pad-t, 0px) - 164rpx - max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
 }
 .tab-panel { display: none; }
 .tab-panel.is-on { display: block; }

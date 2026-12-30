@@ -1,5 +1,5 @@
 <template>
-  <view v-if="settings.aiOrbEnabled && aiRuntime.orbVisibleToUser" class="ai-agent-orb-root">
+  <view v-if="orbShouldRender" class="ai-agent-orb-root">
     <!-- 悬浮球：纯 transform: translate3d 定位与缩放，绝不动 backdrop-filter / border-radius / blur -->
     <view
       ref="orbEl"
@@ -39,7 +39,7 @@
     >
       <view
         ref="drawerEl"
-        class="aao-drawer glass-card"
+        class="aao-drawer"
         :class="{ 'is-open': drawerOpen, 'is-handle-dragging': drawerDragging }"
         :style="drawerDynamicStyle"
         role="dialog"
@@ -621,6 +621,7 @@ let rafOpenId = 0;
 const styleOptions = STORY_STYLE_OPTIONS;
 const messages = computed(() => aiRuntime.messages);
 const generating = computed(() => aiRuntime.sending);
+const orbShouldRender = computed(() => settings.aiOrbEffectiveEnabled && aiRuntime.orbVisibleToUser);
 const hasCloud = computed(() => lab.cloudReady && lab.ai.network === true);
 const hasLocal = computed(() => lab.localLoaded);
 const hasAnyEngine = computed(() => hasCloud.value || hasLocal.value);
@@ -1745,7 +1746,16 @@ useBackOverlay(
 useScrollLock(() => drawerOpen.value, 'aao-drawer');
 
 watch(
-  () => settings.aiOrbEnabled && aiRuntime.orbVisibleToUser,
+  () => settings.experimental,
+  (on) => {
+    if (!on && aiRuntime.orbOpen) {
+      closeDrawer();
+    }
+  }
+);
+
+watch(
+  orbShouldRender,
   async (visible) => {
     if (visible) {
       restorePosition();
@@ -1768,7 +1778,7 @@ onMounted(async () => {
     window.addEventListener('paste', chatShared.onPasteEvent);
     window.addEventListener('keyboardchange', onOrbKeyboardChange);
   }
-  if (settings.aiOrbEnabled && aiRuntime.orbVisibleToUser) {
+  if (orbShouldRender.value) {
     await nextTick();
     bindPointerListeners();
   }
@@ -1869,14 +1879,12 @@ onBeforeUnmount(() => {
   flex-direction: column;
   padding: 0 22rpx calc(18rpx + max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
   border-radius: 34rpx 34rpx 0 0;
-  border: 1rpx solid var(--line);
+  border: 1rpx solid rgba(255, 255, 255, 0.78);
   border-bottom: 0;
-  background:
-    linear-gradient(164deg, var(--surface-strong), var(--surface) 78%) padding-box,
-    linear-gradient(145deg, var(--glass-sheen), rgba(255, 255, 255, 0.08) 46%, var(--glass-refract)) border-box;
-  -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
-  backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
-  box-shadow: 0 -22px 52px -20px var(--shadow-dark), inset 0 1px 0 var(--glass-sheen);
+  background: linear-gradient(164deg, rgba(250, 252, 255, 0.92), rgba(244, 248, 255, 0.89) 78%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  backdrop-filter: blur(24px) saturate(150%);
+  box-shadow: 0 -22px 52px -18px var(--shadow-dark), inset 0 1px 0 rgba(255, 255, 255, 0.92);
   transform: translate3d(0, 100%, 0);
   opacity: 0.72;
   transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 190ms ease, height 220ms cubic-bezier(0.22, 1, 0.32, 1);
@@ -2087,6 +2095,12 @@ html[data-theme="dark"] .ai-agent-orb-root .aao-drawer-mask,
 html.has-photo.photo-dark .ai-agent-orb-root .aao-drawer-mask {
   background: rgba(4, 9, 16, 0.36);
 }
+html[data-theme="dark"] .ai-agent-orb-root .aao-drawer,
+html.has-photo.photo-dark .ai-agent-orb-root .aao-drawer {
+  background: linear-gradient(164deg, rgba(22, 31, 44, 0.93), rgba(18, 26, 38, 0.91) 78%);
+  border-color: rgba(186, 210, 240, 0.22);
+  box-shadow: 0 -22px 52px -18px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(210, 230, 255, 0.16);
+}
 html[data-theme="dark"] .ai-agent-orb-root .aao-msg-act-btn.is-fav,
 html.has-photo.photo-dark .ai-agent-orb-root .aao-msg-act-btn.is-fav {
   border-color: rgba(245, 189, 86, 0.52);
@@ -2102,10 +2116,30 @@ html.has-photo.photo-dark .ai-agent-orb-root .aao-ss-running {
   color: #fcd88f;
 }
 html.glass-liquid .ai-agent-orb-root .aao-drawer {
+  background: linear-gradient(164deg, rgba(248, 251, 255, 0.90), rgba(242, 247, 255, 0.87) 78%);
   border-color: var(--glass-edge);
+  box-shadow:
+    0 -22px 52px -18px var(--shadow-dark),
+    inset 0 2px 0 rgba(255, 255, 255, 0.94),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.16);
+}
+html.glass-liquid[data-theme="dark"] .ai-agent-orb-root .aao-drawer,
+html.glass-liquid.has-photo.photo-dark .ai-agent-orb-root .aao-drawer {
+  background: linear-gradient(164deg, rgba(20, 29, 42, 0.92), rgba(16, 24, 36, 0.90) 78%);
+  border-color: var(--glass-edge);
+  box-shadow:
+    0 -22px 52px -18px rgba(0, 0, 0, 0.56),
+    inset 0 1px 0 rgba(220, 238, 255, 0.22);
 }
 html.glass-off .ai-agent-orb-root .aao-drawer {
-  background: var(--dialog-fill);
+  background: #f8faff;
+  border-color: var(--line);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html.glass-off[data-theme="dark"] .ai-agent-orb-root .aao-drawer,
+html.glass-off.has-photo.photo-dark .ai-agent-orb-root .aao-drawer {
+  background: #16202e;
   border-color: var(--line);
 }
 html.radio-sleep-active .ai-agent-orb-root {

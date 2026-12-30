@@ -635,8 +635,8 @@ onBeforeUnmount(() => {
   max-width: 88%;
   padding: 14rpx 18rpx;
   border-radius: 22rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
+  border: 1rpx solid rgba(120, 138, 165, 0.22);
+  background: rgba(255, 255, 255, 0.88);
   color: var(--text);
 }
 .aao-msg-item.is-user .aao-bubble {
@@ -804,6 +804,20 @@ html.has-photo.photo-dark .chat-viewport.is-panel .import-exam-btn {
   border-color: rgba(86, 212, 206, .48);
   background: rgba(56, 178, 172, .22);
   color: #8ceae5;
+}
+html[data-theme="dark"] .chat-viewport.is-orb .aao-msg-item.is-assistant .aao-bubble,
+html.has-photo.photo-dark .chat-viewport.is-orb .aao-msg-item.is-assistant .aao-bubble {
+  background: rgba(30, 42, 60, 0.88);
+  border-color: rgba(180, 206, 238, 0.18);
+}
+html.glass-off .chat-viewport.is-orb .aao-msg-item.is-assistant .aao-bubble {
+  background: #ffffff;
+  border-color: var(--line);
+}
+html.glass-off[data-theme="dark"] .chat-viewport.is-orb .aao-msg-item.is-assistant .aao-bubble,
+html.glass-off.has-photo.photo-dark .chat-viewport.is-orb .aao-msg-item.is-assistant .aao-bubble {
+  background: #1f2e42;
+  border-color: var(--line);
 }
 html[data-theme="dark"] .chat-viewport.is-orb .aao-bubble.is-error,
 html.has-photo.photo-dark .chat-viewport.is-orb .aao-bubble.is-error {
