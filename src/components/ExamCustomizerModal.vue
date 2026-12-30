@@ -4,7 +4,7 @@
       class="exam-customizer-card glass-card"
       role="dialog"
       aria-modal="true"
-      aria-label="英语二阅读自定义出题面板"
+      :aria-label="`${modalTitle}面板`"
       @click.stop
     >
       <view class="ecm-glow-bar" aria-hidden="true" />
@@ -244,7 +244,7 @@
           </view>
         </view>
 
-        <!-- 角色设定卡区（LoreCard 常驻显眼入口） -->
+        <!-- 角色设定卡区（多选 LoreCard + 全选/清空 + 600字预算可视化） -->
         <view class="ecm-lore-box">
           <view class="ecm-lore-head">
             <view class="ecm-lore-title-group">
@@ -252,6 +252,22 @@
               <text class="ecm-lore-count-badge">{{ exam.loreCards.length }}</text>
             </view>
             <view class="ecm-lore-head-btns">
+              <button
+                v-if="exam.loreCards.length > 0"
+                class="ecm-lore-expand-btn"
+                :disabled="selectedLoreIds.length >= Math.min(exam.loreCards.length, 12)"
+                @click="selectAllLoreCards"
+              >
+                <text>全选</text>
+              </button>
+              <button
+                v-if="exam.loreCards.length > 0"
+                class="ecm-lore-expand-btn"
+                :disabled="selectedLoreIds.length === 0"
+                @click="clearSelectedLoreCards"
+              >
+                <text>清空</text>
+              </button>
               <button
                 class="ecm-lore-expand-btn is-create"
                 @click="onToggleCreateLore"
@@ -268,20 +284,52 @@
             </view>
           </view>
 
-          <!-- 命中 / 联网查设状态条 -->
+          <!-- 多卡聚合缓存 / 预算 / 联网查设横幅 -->
           <view class="ecm-lore-status" :class="`is-${loreStatus.kind}`">
-            <text class="ecm-lore-status-tag">{{ loreStatus.tag }}</text>
-            <text class="ecm-lore-status-text">{{ loreStatus.text }}</text>
-          </view>
-
-          <view v-if="matchedLore" class="ecm-lore-hit">
-            <view class="ecm-lore-hit-head">
-              <text class="ecm-lore-hit-key">已命中：{{ matchedLore.keyword }}</text>
-              <text class="ecm-lore-source" :class="matchedLore.source === 'web' ? 'is-web' : 'is-manual'">
-                {{ matchedLore.source === 'web' ? '🌐 联网查设' : '✏️ 手动创建' }}
-              </text>
+            <view class="ecm-lore-status-top">
+              <text class="ecm-lore-status-tag">{{ loreStatus.tag }}</text>
+              <text class="ecm-lore-status-text">{{ loreStatus.text }}</text>
             </view>
-            <text class="ecm-lore-hit-sum">{{ matchedLore.summary }}</text>
+
+            <view v-if="effectiveLoreCards.length > 0" class="ecm-lore-budget-wrap">
+              <view class="ecm-lore-budget-row">
+                <text class="ecm-lore-budget-stat">
+                  已选 {{ loreBudgetPreview.usedCount }}/5 张 · 约 {{ loreBudgetPreview.totalChars }}/{{ activeLoreMaxChars }} 字
+                </text>
+                <text v-if="loreBudgetPreview.omittedCount > 0" class="ecm-lore-budget-omit">
+                  另有 {{ loreBudgetPreview.omittedCount }} 张超预算略去
+                </text>
+              </view>
+              <view class="ecm-lore-budget-track" aria-hidden="true">
+                <view
+                  class="ecm-lore-budget-fill"
+                  :class="{ 'is-full': loreBudgetRatio >= 0.92 }"
+                  :style="{ transform: `scaleX(${loreBudgetRatio})` }"
+                />
+              </view>
+
+              <view class="ecm-lore-chips">
+                <view
+                  v-for="card in effectiveLoreCards"
+                  :key="card.id"
+                  class="ecm-lore-chip"
+                  :class="{ 'is-auto': !isCardSelected(card.id) }"
+                >
+                  <text class="ecm-lore-chip-text">{{ card.keyword }}</text>
+                  <text v-if="!isCardSelected(card.id)" class="ecm-lore-chip-auto">自动</text>
+                  <button
+                    v-else
+                    class="ecm-lore-chip-del"
+                    :aria-label="`取消选用设定卡 ${card.keyword}`"
+                    @click.stop="removeSelectedLoreCard(card.id)"
+                  >
+                    <AppIcon name="close" :size="10" />
+                  </button>
+                </view>
+              </view>
+            </view>
+
+            <text v-if="unmatchedWebHint" class="ecm-lore-web-hint">{{ unmatchedWebHint }}</text>
           </view>
 
           <!-- 新建 / 编辑设定卡表单 -->
@@ -313,14 +361,14 @@
             </view>
           </view>
 
-          <!-- 本地设定卡列表（常驻可见，支持一键选用/编辑/删除） -->
+          <!-- 本地设定卡列表（常驻可见，支持复选多选/编辑/删除） -->
           <view v-if="loreExpanded" class="ecm-lore-manager">
             <view v-if="exam.loreCards.length > 0" class="ecm-lore-list">
               <view
                 v-for="card in exam.loreCards"
                 :key="card.id"
                 class="ecm-lore-item"
-                :class="{ 'is-matched': matchedLore?.id === card.id }"
+                :class="{ 'is-matched': isCardSelected(card.id) || isCardAutoMatched(card.id) }"
               >
                 <view class="ecm-lore-item-main">
                   <view class="ecm-lore-item-head">
@@ -328,15 +376,19 @@
                     <text class="ecm-lore-source" :class="card.source === 'web' ? 'is-web' : 'is-manual'">
                       {{ card.source === 'web' ? '🌐 联网' : '✏️ 手动' }}
                     </text>
+                    <text v-if="isCardAutoMatched(card.id) && !isCardSelected(card.id)" class="ecm-lore-auto-tag">
+                      自动命中
+                    </text>
                   </view>
                   <text class="ecm-lore-item-sum">{{ card.summary }}</text>
                 </view>
                 <view class="ecm-lore-item-actions">
                   <button
                     class="ecm-lore-use-btn"
-                    :class="{ 'is-active': matchedLore?.id === card.id }"
-                    @click="useLoreCard(card)"
-                  >{{ matchedLore?.id === card.id ? '已选用' : '选用' }}</button>
+                    :class="{ 'is-active': isCardSelected(card.id) }"
+                    :aria-pressed="isCardSelected(card.id)"
+                    @click="toggleLoreCard(card)"
+                  >{{ isCardSelected(card.id) ? '✓ 已选' : '选用' }}</button>
                   <button
                     class="ecm-lore-icon-btn"
                     :aria-label="`编辑设定卡 ${card.keyword}`"
@@ -379,11 +431,15 @@ import AppIcon from '@/components/AppIcon.vue';
 import { useExamStore } from '@/stores/exam';
 import { useLabStore } from '@/stores/lab';
 import { useSettingsStore } from '@/stores/settings';
+import { useBackOverlay } from '@/utils/backNav';
+import { useScrollLock } from '@/utils/scrollLock';
 import {
   DEFAULT_EXAM_CUSTOM_CONFIG,
   findLoreCardByKeyword,
+  formatLoreContextBlock,
   pickNextRandomScenario,
   RANDOM_SCENARIO_SEEDS,
+  resolveSelectedLoreCards,
   STYLE_OPTIONS,
   TOPIC_OPTIONS,
   WRITING_CHART_OPTIONS,
@@ -414,15 +470,15 @@ const modalTitle = computed(() => {
   return '自定义阅读命题';
 });
 const modalSubtitle = computed(() => {
-  if (activeExamType.value === 'cloze') return '英语知识运用 · 默认 10 空速刷 / 可选 20 空全真 · 10 分';
-  if (activeExamType.value === 'new_type') return 'Part B 7选5 匹配 · 小标题对应 / 多项对应 · 10 分';
-  if (activeExamType.value === 'translation') return 'Part C 外刊段落汉译 · 约 150 词 · 15 分 · 支持手写拍照精批';
+  if (activeExamType.value === 'cloze') return '英语知识运用 · 20 空 × 0.5 分（速刷 10 空 × 1 分）共 10 分';
+  if (activeExamType.value === 'new_type') return 'Part B 7 选 5 匹配 · 5 题 × 2 分 = 10 分';
+  if (activeExamType.value === 'translation') return 'Part C 外刊段落汉译 · 约 150 词 · 共 15 分 · 支持手写拍照精批';
   if (activeExamType.value === 'writing') {
     return (form.writingPart ?? 'big') === 'small'
-      ? 'Part A 应用文小作文 · 100–120 词 · 10 分 · 已背词库升级精批'
-      : 'Part B 图表大作文 · 150–200 词 · 15 分 · 原生 SVG 图表 + 精批';
+      ? 'Part A 应用文小作文 · 10 分（写作共 25 分）· 100–120 词'
+      : 'Part B 图表大作文 · 15 分（写作共 25 分）· 150–200 词 · 原生 SVG 图表';
   }
-  return '趣味为壳，英语二学术评述为骨 · 350–420 词 · 5 题';
+  return '单篇 10 分 · 英语二卷面 4 篇共 40 分 · 350–420 词 · 5 题';
 });
 const submitBtnText = computed(() => {
   if (activeExamType.value === 'cloze') return '后台生成完形填空';
@@ -448,7 +504,10 @@ const topicOptions = TOPIC_OPTIONS;
 const writingGenreOptions = WRITING_GENRE_OPTIONS;
 const writingChartOptions = WRITING_CHART_OPTIONS;
 
-const form = reactive<ExamCustomConfig>({ ...DEFAULT_EXAM_CUSTOM_CONFIG });
+const form = reactive<ExamCustomConfig & { selectedLoreCardIds: string[] }>({
+  ...DEFAULT_EXAM_CUSTOM_CONFIG,
+  selectedLoreCardIds: []
+});
 
 const showSavePreset = ref(false);
 const presetNameDraft = ref('');
@@ -459,9 +518,58 @@ const editingLoreId = ref('');
 const loreKeywordDraft = ref('');
 const loreSummaryDraft = ref('');
 
-const matchedLore = computed(() =>
-  findLoreCardByKeyword(exam.loreCards, form.protagonist, form.worldview)
+const validLoreIdSet = computed(() => new Set(exam.loreCards.map((c) => c.id)));
+
+const selectedLoreIds = computed<string[]>(() =>
+  (form.selectedLoreCardIds ?? []).filter((id) => validLoreIdSet.value.has(id))
 );
+
+const selectedLoreIdSet = computed(() => new Set(selectedLoreIds.value));
+
+const autoMatchedLoreIds = computed<Set<string>>(() => {
+  const out = new Set<string>();
+  for (const query of [form.protagonist, form.worldview]) {
+    const hit = findLoreCardByKeyword(exam.loreCards, query);
+    if (hit) out.add(hit.id);
+  }
+  return out;
+});
+
+const effectiveLoreCards = computed<LoreCard[]>(() =>
+  resolveSelectedLoreCards(exam.loreCards, {
+    ...form,
+    selectedLoreCardIds: selectedLoreIds.value
+  })
+);
+
+const activeLoreMaxChars = computed(() =>
+  lab.ai.provider === 'local' && lab.localLoaded ? 360 : 600
+);
+
+const loreBudgetPreview = computed(() =>
+  formatLoreContextBlock(effectiveLoreCards.value, {
+    maxCards: 5,
+    maxTotalChars: activeLoreMaxChars.value
+  })
+);
+
+const loreBudgetRatio = computed(() => {
+  const max = activeLoreMaxChars.value;
+  if (max <= 0) return 0;
+  return Math.min(1, Math.max(0, loreBudgetPreview.value.totalChars / max));
+});
+
+const unmatchedKeywords = computed<string[]>(() => {
+  const out: string[] = [];
+  for (const raw of [form.protagonist, form.worldview]) {
+    const kw = String(raw ?? '').trim();
+    if (kw.length < 2) continue;
+    if (findLoreCardByKeyword(effectiveLoreCards.value, kw)) continue;
+    if (findLoreCardByKeyword(exam.loreCards, kw)) continue;
+    if (!out.includes(kw)) out.push(kw);
+  }
+  return out;
+});
 
 const webSearchReady = computed(() =>
   settings.aiFeatures.webSearchLore === true
@@ -474,12 +582,27 @@ const webSearchReady = computed(() =>
   })
 );
 
+const unmatchedWebHint = computed(() => {
+  if (unmatchedKeywords.value.length === 0) return '';
+  const joined = unmatchedKeywords.value.map((k) => `「${k}」`).join('、');
+  if (webSearchReady.value) {
+    return `输入框中的 ${joined} 未命中本地卡，生成时将自动联网补全并缓存。`;
+  }
+  if (settings.aiFeatures.webSearchLore !== true) {
+    return `输入框中的 ${joined} 未命中本地卡（联网查设已关闭，可手动新建设定卡）。`;
+  }
+  return `输入框中的 ${joined} 未命中本地卡（开启联网总开关与搜索 API 后可自动查设）。`;
+});
+
 const loreStatus = computed<{ kind: 'hit' | 'ready' | 'warn'; tag: string; text: string }>(() => {
-  if (matchedLore.value) {
+  if (effectiveLoreCards.value.length > 0) {
+    const hasUnmatched = unmatchedKeywords.value.length > 0;
     return {
       kind: 'hit',
-      tag: '缓存已命中',
-      text: `已匹配本地设定卡「${matchedLore.value.keyword}」，本次出题零联网消耗。`
+      tag: hasUnmatched ? '已选多卡 · 混合' : '多卡缓存已就绪',
+      text: hasUnmatched
+        ? `已备妥 ${effectiveLoreCards.value.length} 张本地设定卡，其余关键词按联网配置补全。`
+        : `已备妥 ${effectiveLoreCards.value.length} 张本地设定卡，本次出题零联网消耗。`
     };
   }
   if (!form.protagonist.trim() && !form.worldview.trim()) {
@@ -487,12 +610,12 @@ const loreStatus = computed<{ kind: 'hit' | 'ready' | 'warn'; tag: string; text:
       ? {
         kind: 'ready',
         tag: '联网查设就绪',
-        text: '填写主角或世界观后，生成时将自动联网补全背景设定并缓存。'
+        text: '可多选下方本地设定卡，或在主角/世界观填入关键词自动联网查设。'
       }
       : {
         kind: 'warn',
-        tag: '可选联网',
-        text: '填写特定角色/作品时，可先在设置开启联网总开关与搜索 API，或手动新增设定卡。'
+        tag: '可选多卡设定',
+        text: '可勾选下方本地设定卡，或开启联网总开关与搜索 API 自动补全角色背景。'
       };
   }
   if (webSearchReady.value) {
@@ -516,6 +639,29 @@ const loreStatus = computed<{ kind: 'hit' | 'ready' | 'warn'; tag: string; text:
   };
 });
 
+function isCardSelected(cardId: string): boolean {
+  return selectedLoreIdSet.value.has(cardId);
+}
+
+function isCardAutoMatched(cardId: string): boolean {
+  return autoMatchedLoreIds.value.has(cardId);
+}
+
+function filterValidLoreIds(ids?: string[]): string[] {
+  if (!Array.isArray(ids) || ids.length === 0) return [];
+  const valid = validLoreIdSet.value;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of ids) {
+    const id = String(raw ?? '').trim();
+    if (!id || !valid.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
 function applyConfigToForm(cfg?: ExamCustomConfig | null) {
   const source = cfg || DEFAULT_EXAM_CUSTOM_CONFIG;
   form.style = source.style || DEFAULT_EXAM_CUSTOM_CONFIG.style;
@@ -524,6 +670,7 @@ function applyConfigToForm(cfg?: ExamCustomConfig | null) {
   form.protagonist = source.protagonist || '';
   form.plot = source.plot || '';
   form.embedMistakes = typeof source.embedMistakes === 'boolean' ? source.embedMistakes : true;
+  form.selectedLoreCardIds = filterValidLoreIds(source.selectedLoreCardIds);
   form.clozeBlankCount = source.clozeBlankCount === 20 ? 20 : 10;
   form.newTypeSubtype = source.newTypeSubtype === 'matching' ? 'matching' : 'headings';
   form.writingPart = source.writingPart === 'small' ? 'small' : 'big';
@@ -532,6 +679,7 @@ function applyConfigToForm(cfg?: ExamCustomConfig | null) {
 }
 
 function snapshotForm(): ExamCustomConfig {
+  const cleanedLoreIds = filterValidLoreIds(form.selectedLoreCardIds);
   return {
     style: form.style.trim() || DEFAULT_EXAM_CUSTOM_CONFIG.style,
     topic: form.topic.trim() || DEFAULT_EXAM_CUSTOM_CONFIG.topic,
@@ -539,6 +687,7 @@ function snapshotForm(): ExamCustomConfig {
     protagonist: form.protagonist.trim(),
     plot: form.plot.trim(),
     embedMistakes: form.embedMistakes,
+    ...(cleanedLoreIds.length > 0 ? { selectedLoreCardIds: cleanedLoreIds } : {}),
     ...(form.clozeBlankCount ? { clozeBlankCount: form.clozeBlankCount } : {}),
     ...(form.newTypeSubtype ? { newTypeSubtype: form.newTypeSubtype } : {}),
     ...(form.writingPart ? { writingPart: form.writingPart } : {}),
@@ -551,6 +700,19 @@ function close() {
   emit('close');
 }
 
+useBackOverlay(
+  () => props.visible,
+  () => {
+    if (loreFormOpen.value) {
+      closeLoreForm();
+      return;
+    }
+    close();
+  },
+  { id: 'exam-customizer-modal', priority: 380, scope: 'page' }
+);
+useScrollLock(() => props.visible, 'exam-customizer-modal');
+
 function onRandomScenario() {
   const { config, key, cycleReset } = pickNextRandomScenario(recentScenarioKeys);
   if (cycleReset) {
@@ -558,7 +720,9 @@ function onRandomScenario() {
   }
   recentScenarioKeys.push(key);
   config.embedMistakes = form.embedMistakes;
+  config.selectedLoreCardIds = [];
   applyConfigToForm(config);
+  form.selectedLoreCardIds = [];
   uni.showToast({
     title: `已摇出新梗（${recentScenarioKeys.length}/${RANDOM_SCENARIO_SEEDS.length}）`,
     icon: 'none'
@@ -568,8 +732,16 @@ function onRandomScenario() {
 function onQuickLast() {
   const last = exam.lastCustomConfig;
   if (!last) return;
-  applyConfigToForm(last);
-  emit('generate', { ...last });
+  const cleanedIds = filterValidLoreIds(last.selectedLoreCardIds);
+  const sanitized: ExamCustomConfig = {
+    ...last,
+    ...(cleanedIds.length > 0 ? { selectedLoreCardIds: cleanedIds } : {})
+  };
+  if (cleanedIds.length === 0) {
+    delete sanitized.selectedLoreCardIds;
+  }
+  applyConfigToForm(sanitized);
+  emit('generate', sanitized);
 }
 
 function applyPreset(preset: ExamPreset) {
@@ -615,9 +787,35 @@ function onToggleCreateLore() {
   loreExpanded.value = true;
 }
 
-function useLoreCard(card: LoreCard) {
-  form.protagonist = card.keyword;
-  uni.showToast({ title: `已选用设定卡「${card.keyword}」`, icon: 'none' });
+function toggleLoreCard(card: LoreCard) {
+  const current = filterValidLoreIds(form.selectedLoreCardIds);
+  const idx = current.indexOf(card.id);
+  if (idx >= 0) {
+    current.splice(idx, 1);
+    form.selectedLoreCardIds = current;
+    return;
+  }
+  if (current.length >= 12) {
+    uni.showToast({ title: '最多同时勾选 12 张设定卡（单次生效上限 5 张）', icon: 'none' });
+    return;
+  }
+  form.selectedLoreCardIds = [...current, card.id];
+}
+
+function removeSelectedLoreCard(cardId: string) {
+  form.selectedLoreCardIds = (form.selectedLoreCardIds ?? []).filter((id) => id !== cardId);
+}
+
+function selectAllLoreCards() {
+  const ids = exam.loreCards.slice(0, 12).map((c) => c.id);
+  form.selectedLoreCardIds = ids;
+  if (exam.loreCards.length > 5) {
+    uni.showToast({ title: `已全选 ${ids.length} 张（按 5 张 / ${activeLoreMaxChars.value} 字预算注入）`, icon: 'none' });
+  }
+}
+
+function clearSelectedLoreCards() {
+  form.selectedLoreCardIds = [];
 }
 
 function editLoreCard(card: LoreCard) {
@@ -635,19 +833,26 @@ function saveLoreCard() {
   const existing = editingLoreId.value
     ? exam.loreCards.find((c) => c.id === editingLoreId.value)
     : undefined;
-  exam.upsertLoreCard({
+  const wasEdit = Boolean(editingLoreId.value);
+  const prevId = editingLoreId.value;
+  const saved = exam.upsertLoreCard({
     id: editingLoreId.value || `lore_manual_${Date.now()}`,
     keyword,
     summary,
     source: existing?.source ?? 'manual'
   });
-  const wasEdit = Boolean(editingLoreId.value);
+  if (saved && prevId && prevId !== saved.id && form.selectedLoreCardIds.includes(prevId)) {
+    form.selectedLoreCardIds = filterValidLoreIds(
+      form.selectedLoreCardIds.map((id) => (id === prevId ? saved.id : id))
+    );
+  }
   closeLoreForm();
   uni.showToast({ title: wasEdit ? '设定卡已更新' : '设定卡已添加', icon: 'success' });
 }
 
 function deleteLoreCard(card: LoreCard) {
   exam.deleteLoreCard(card.id);
+  form.selectedLoreCardIds = (form.selectedLoreCardIds ?? []).filter((id) => id !== card.id);
   if (editingLoreId.value === card.id) closeLoreForm();
   uni.showToast({ title: `已删除「${card.keyword}」`, icon: 'none' });
 }
@@ -658,6 +863,17 @@ function onSubmitGenerate() {
   exam.setLastCustomConfig(payload);
   emit('generate', payload);
 }
+
+watch(
+  () => exam.loreCards.map((c) => c.id),
+  (ids) => {
+    const valid = new Set(ids);
+    const next = (form.selectedLoreCardIds ?? []).filter((id) => valid.has(id));
+    if (next.length !== form.selectedLoreCardIds.length) {
+      form.selectedLoreCardIds = next;
+    }
+  }
+);
 
 watch(
   () => props.visible,
@@ -1125,13 +1341,123 @@ watch(
 
 .ecm-lore-status {
   display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 8rpx;
-  padding: 10rpx 14rpx;
+  padding: 12rpx 14rpx;
   border-radius: 14rpx;
   border: 1rpx solid var(--line);
   background: var(--surface);
+}
+.ecm-lore-status-top {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+.ecm-lore-budget-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+  padding-top: 4rpx;
+  border-top: 1rpx dashed var(--line);
+}
+.ecm-lore-budget-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+.ecm-lore-budget-stat {
+  color: var(--text);
+  font-size: 20rpx;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.ecm-lore-budget-omit {
+  color: var(--warning);
+  font-size: 19rpx;
+  font-weight: 680;
+}
+.ecm-lore-budget-track {
+  width: 100%;
+  height: 7rpx;
+  border-radius: 999rpx;
+  background: var(--line);
+  overflow: hidden;
+}
+.ecm-lore-budget-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 999rpx;
+  background: var(--accent-track);
+  transform-origin: left center;
+  transition: transform 180ms ease;
+}
+.ecm-lore-budget-fill.is-full {
+  background: var(--warning);
+}
+.ecm-lore-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+.ecm-lore-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  padding: 4rpx 10rpx 4rpx 12rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(22, 136, 95, 0.34);
+  background: rgba(22, 136, 95, 0.12);
+  color: var(--success);
+}
+.ecm-lore-chip.is-auto {
+  padding-right: 12rpx;
+  border-color: rgba(var(--accent-rgb), 0.32);
+  background: rgba(var(--accent-rgb), 0.10);
+  color: var(--accent-ink);
+}
+.ecm-lore-chip-text {
+  font-size: 19rpx;
+  font-weight: 700;
+}
+.ecm-lore-chip-auto {
+  padding: 0 6rpx;
+  border-radius: 6rpx;
+  background: rgba(var(--accent-rgb), 0.16);
+  font-size: 16rpx;
+  font-weight: 720;
+}
+.ecm-lore-chip-del {
+  width: 28rpx;
+  height: 28rpx;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(22, 136, 95, 0.18);
+  color: var(--success);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ecm-lore-chip-del::after { border: 0; }
+.ecm-lore-web-hint {
+  color: var(--text-secondary);
+  font-size: 19rpx;
+  line-height: 1.4;
+}
+.ecm-lore-auto-tag {
+  padding: 2rpx 8rpx;
+  border-radius: 6rpx;
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-ink);
+  font-size: 17rpx;
+  font-weight: 700;
+}
+.ecm-lore-expand-btn[disabled] {
+  opacity: 0.42;
 }
 .ecm-lore-status.is-hit {
   border-color: rgba(22, 136, 95, 0.32);

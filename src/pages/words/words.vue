@@ -76,7 +76,7 @@
           class="search-input"
           type="text"
           confirm-type="search"
-          :placeholder="`搜索英文或中文释义（全库 ${totalWordCount} 词）`"
+          :placeholder="`搜索英文或中文释义（全库 ${allSearchableWords.length} 词）`"
           aria-label="跨单元全局搜索单词"
         />
         <button
@@ -95,7 +95,7 @@
           <view class="search-status-copy">
             <text class="search-status-title">全库匹配 {{ searchResults.length }} 词</text>
             <text class="search-status-sub">
-              {{ maskMode !== 'none' ? '轻点词行临时揭晓，再点恢复遮挡' : `跨全部 ${totalWordCount} 词实时匹配 · 按相关度排序` }}
+              {{ maskMode !== 'none' ? '轻点词行临时揭晓，再点恢复遮挡' : `跨全部 ${allSearchableWords.length} 词实时匹配 · 按相关度排序` }}
             </text>
           </view>
           <button class="search-exit-btn" @click="clearSearch">返回词表</button>
@@ -150,7 +150,10 @@
                     <text class="mask-cover-text">轻点揭晓</text>
                   </view>
                 </view>
-                <text class="row-loc-badge">{{ formatWordLoc(row.word) }}</text>
+                <text
+                  class="row-loc-badge"
+                  :class="wordTierClass(row.word)"
+                >{{ formatWordLoc(row.word) }}</text>
                 <text
                   v-if="row.temp.level !== 'unlearned'"
                   class="row-temp-badge"
@@ -265,6 +268,14 @@
                   <text>↺ 移回</text>
                 </button>
                 <button
+                  v-if="isCustomWord(row.word)"
+                  class="row-tier-switch-btn"
+                  :aria-label="`将 ${row.word.word} 切换为${row.word.tier === 'beyond' ? '扩展词' : '超纲词'}`"
+                  @click.stop="toggleCustomTier(row.word)"
+                >
+                  <text>{{ row.word.tier === 'beyond' ? '→ 扩展词' : '→ 超纲词' }}</text>
+                </button>
+                <button
                   class="row-ai-btn"
                   :class="{ 'has-note': row.hasAiNote }"
                   :aria-label="`AI 助记 ${row.word.word}`"
@@ -332,6 +343,14 @@
                 全部 {{ knownCount }}
               </button>
               <button
+                v-if="knownCustomCount > 0"
+                class="unit-chip known-unit-chip"
+                :class="{ active: knownUnitFilter === 'custom' }"
+                @click="knownUnitFilter = 'custom'"
+              >
+                扩展 {{ knownCustomCount }}
+              </button>
+              <button
                 v-for="unit in units"
                 :key="`known-u-${unit}`"
                 class="unit-chip known-unit-chip"
@@ -367,7 +386,10 @@
               <view class="row-head">
                 <text class="row-word serif">{{ row.word.word }}</text>
                 <text v-if="row.word.phonetic" class="row-phonetic serif">{{ row.word.phonetic }}</text>
-                <text class="row-loc-badge">{{ formatWordLoc(row.word) }}</text>
+                <text
+                  class="row-loc-badge"
+                  :class="wordTierClass(row.word)"
+                >{{ formatWordLoc(row.word) }}</text>
                 <text
                   v-if="row.temp.level !== 'unlearned'"
                   class="row-temp-badge"
@@ -491,6 +513,31 @@
           <view class="hint">每次从首页进入都会先选范围；看单词不记录成绩，也不改动掌握状态。</view>
         </view>
 
+        <!-- 扩展生词库独立入口卡（2192 核心库零污染） -->
+        <view class="custom-lexicon-banner glass-card fade-up" role="button" @click="openCustomView">
+          <view class="custom-banner-icon"><AppIcon name="book" :size="24" /></view>
+          <view class="custom-banner-copy">
+            <view class="custom-banner-title">
+              <text>扩展生词库</text>
+              <text class="custom-banner-total serif">{{ store.customWordsCount }} 词</text>
+            </view>
+            <view class="custom-banner-sub">
+              <text class="custom-tier-chip is-tier-extended">扩展词 {{ store.extendedWordsCount }}</text>
+              <text class="custom-tier-chip is-tier-beyond">超纲词 {{ store.beyondWordsCount }}</text>
+              <text class="custom-banner-note">独立存放 · 不计入 2192 核心库</text>
+            </view>
+          </view>
+          <view class="custom-banner-actions">
+            <button
+              v-if="store.customWordsCount > 0"
+              class="custom-banner-study"
+              aria-label="刷扩展生词"
+              @click.stop="startCustomPractice()"
+            >刷词</button>
+            <text class="custom-banner-cta">查看 ›</text>
+          </view>
+        </view>
+
         <!-- 熟词僻义攻坚直达入口 -->
         <button class="rare-banner glass-card fade-up" @click="startRarePractice">
           <view class="rare-banner-icon"><AppIcon name="sparkles" :size="24" /></view>
@@ -504,6 +551,257 @@
           <text class="rare-banner-cta">去攻坚</text>
         </button>
       </template>
+
+      <!-- 扩展生词库专属视图（支持全部/扩展词/超纲词筛选与一键手动切换分类） -->
+      <view v-else-if="view === 'custom'" class="word-browser custom-browser">
+        <view class="custom-summary glass-card fade-up">
+          <view class="summary-copy-wrap">
+            <view class="summary-title">扩展生词库 · {{ store.customWordsCount }} 词</view>
+            <view class="summary-copy">
+              扩展词 {{ store.extendedWordsCount }} · 超纲词 {{ store.beyondWordsCount }} · 独立于 2192 核心词库，可随时切换分类或专练。
+            </view>
+          </view>
+          <view v-if="store.customWordsCount > 0" class="custom-summary-acts">
+            <button class="custom-action-btn is-primary" @click="startCustomPractice(customTierFilter)">
+              <AppIcon name="book" :size="14" />
+              <text>刷{{ customTierFilter === 'extended' ? '扩展词' : customTierFilter === 'beyond' ? '超纲词' : '扩展生词' }}</text>
+            </button>
+            <button class="custom-action-btn is-radio" @click="openCustomRadio">
+              <AppIcon name="music" :size="14" />
+              <text>电台磨耳朵</text>
+            </button>
+          </view>
+        </view>
+
+        <view class="words-controls custom-controls">
+          <view class="custom-tier-pills" role="group" aria-label="扩展词分类筛选">
+            <button
+              class="control-pill custom-filter-pill"
+              :class="{ on: customTierFilter === 'all' }"
+              :aria-pressed="customTierFilter === 'all'"
+              @click="customTierFilter = 'all'"
+            >
+              <text>全部</text>
+              <text class="fav-pill-count serif">{{ store.customWordsCount }}</text>
+            </button>
+            <button
+              class="control-pill custom-filter-pill is-tier-extended"
+              :class="{ on: customTierFilter === 'extended' }"
+              :aria-pressed="customTierFilter === 'extended'"
+              @click="customTierFilter = 'extended'"
+            >
+              <text>扩展词</text>
+              <text class="fav-pill-count serif">{{ store.extendedWordsCount }}</text>
+            </button>
+            <button
+              class="control-pill custom-filter-pill is-tier-beyond"
+              :class="{ on: customTierFilter === 'beyond' }"
+              :aria-pressed="customTierFilter === 'beyond'"
+              @click="customTierFilter = 'beyond'"
+            >
+              <text>超纲词</text>
+              <text class="fav-pill-count serif">{{ store.beyondWordsCount }}</text>
+            </button>
+          </view>
+          <view class="mask-pills" role="group" aria-label="遮挡自测模式">
+            <button
+              v-for="opt in MASK_MODE_OPTIONS"
+              :key="opt.value"
+              class="control-pill mask-pill"
+              :class="{ on: maskMode === opt.value }"
+              :aria-pressed="maskMode === opt.value"
+              @click="setMaskMode(opt.value)"
+            >
+              {{ opt.label }}
+            </button>
+          </view>
+        </view>
+
+        <view v-if="customRows.length" class="word-sheet fade-up">
+          <view
+            v-for="(row, index) in customRows"
+            :id="`word-row-${row.word.id}`"
+            :key="`custom-${row.word.id}`"
+            class="word-row"
+            :class="[
+              `is-temp-${row.temp.level}`,
+              {
+                'has-temp': row.temp.level !== 'unlearned',
+                'is-maskable': maskMode !== 'none',
+                'is-revealed': isRowRevealed(row.word.id),
+                'is-highlighted': highlightedWordId === row.word.id,
+                'is-known-row': row.isKnown
+              }
+            ]"
+            :style="rowTempStyle(row.temp)"
+            @click="onRowTap(row)"
+          >
+            <text class="row-no serif">{{ index + 1 }}</text>
+            <view class="row-copy">
+              <view class="row-head">
+                <view
+                  class="row-mask-wrap row-en-wrap"
+                  :class="{ 'is-masked': isEnMasked(row.word.id) }"
+                >
+                  <view class="row-mask-content row-en-content">
+                    <text class="row-word serif">{{ row.word.word }}</text>
+                    <text v-if="row.word.phonetic" class="row-phonetic serif">{{ row.word.phonetic }}</text>
+                  </view>
+                  <view v-if="maskMode === 'en'" class="mask-cover" aria-hidden="true">
+                    <text class="mask-cover-text">轻点揭晓</text>
+                  </view>
+                </view>
+                <text
+                  class="row-loc-badge"
+                  :class="wordTierClass(row.word)"
+                >{{ formatWordLoc(row.word) }}</text>
+                <text
+                  v-if="row.temp.level !== 'unlearned'"
+                  class="row-temp-badge"
+                  :class="`is-${row.temp.level}`"
+                  :style="{
+                    color: row.temp.color,
+                    background: row.temp.bgColor,
+                    borderColor: row.temp.borderColor
+                  }"
+                >
+                  {{ row.temp.icon }} {{ row.temp.score }}° {{ row.temp.label }}
+                </text>
+                <text
+                  v-if="row.badge.level !== 'none'"
+                  class="row-wrong-badge"
+                  :class="`is-${row.badge.level}`"
+                >
+                  {{ row.badge.label }}
+                </text>
+                <text v-if="row.isKnown" class="row-known-tag">已学会</text>
+              </view>
+              <view
+                class="row-mask-wrap row-meaning-wrap"
+                :class="{ 'is-masked': isZhMasked(row.word.id) }"
+              >
+                <view class="row-mask-content">
+                  <view class="row-meaning">
+                    <text v-if="row.word.pos" class="row-pos">{{ row.word.pos }}</text>{{ row.word.meaning }}
+                  </view>
+                  <view v-if="row.word.example" class="row-custom-example">
+                    <text class="row-custom-label">例句</text>
+                    <text class="row-custom-text">{{ row.word.example }}</text>
+                  </view>
+                  <view v-if="row.word.note" class="row-custom-note">
+                    <text class="row-custom-label is-note">备注</text>
+                    <text class="row-custom-text">{{ row.word.note }}</text>
+                  </view>
+                </view>
+                <view v-if="maskMode === 'zh'" class="mask-cover" aria-hidden="true">
+                  <text class="mask-cover-text">轻点揭晓</text>
+                </view>
+              </view>
+              <view v-if="editingNoteWordId === row.word.id" class="row-note-editor" @click.stop>
+                <input
+                  v-model="noteDraft"
+                  class="row-note-input"
+                  type="text"
+                  maxlength="200"
+                  confirm-type="done"
+                  placeholder="写一句助记笔记（最多 200 字）"
+                  :aria-label="`${row.word.word} 助记笔记`"
+                  @confirm="saveNote(row.word)"
+                />
+                <button class="row-note-act is-save" @click.stop="saveNote(row.word)">保存</button>
+                <button class="row-note-act is-cancel" @click.stop="cancelNoteEditor">取消</button>
+              </view>
+              <view
+                v-else-if="favoriteNoteOf(row.word.id)"
+                class="row-note-preview"
+                @click.stop="openNoteEditor(row.word)"
+              >
+                <text class="row-note-tag">笔记</text>
+                <text class="row-note-text">{{ favoriteNoteOf(row.word.id) }}</text>
+              </view>
+            </view>
+            <view class="row-actions">
+              <view class="row-actions-top">
+                <button
+                  class="row-fav"
+                  :class="{ on: store.isWordFavorite(row.word.id) }"
+                  :aria-label="store.isWordFavorite(row.word.id) ? `取消收藏 ${row.word.word}` : `收藏 ${row.word.word}`"
+                  :aria-pressed="store.isWordFavorite(row.word.id)"
+                  @click.stop="toggleFavorite(row.word)"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" :fill="store.isWordFavorite(row.word.id) ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                  </svg>
+                </button>
+                <button
+                  class="row-sound"
+                  :aria-label="`播放 ${row.word.word} 发音`"
+                  @click.stop="playWord(row.word.word)"
+                >
+                  <AppIcon name="volume" :size="19" />
+                </button>
+                <button
+                  class="row-del-btn"
+                  :aria-label="`删除扩展词 ${row.word.word}`"
+                  @click.stop="confirmDeleteCustomWord(row.word)"
+                >
+                  <AppIcon name="trash" :size="15" />
+                </button>
+              </view>
+              <view class="row-actions-bottom">
+                <button
+                  class="row-tier-switch-btn"
+                  :aria-label="`将 ${row.word.word} 切换为${row.word.tier === 'beyond' ? '扩展词' : '超纲词'}`"
+                  @click.stop="toggleCustomTier(row.word)"
+                >
+                  <text>{{ row.word.tier === 'beyond' ? '切为扩展词' : '切为超纲词' }}</text>
+                </button>
+                <button
+                  v-if="!row.isKnown"
+                  class="row-known-btn is-mark"
+                  :aria-label="`将 ${row.word.word} 标为已学会`"
+                  @click.stop="markKnown(row.word)"
+                >
+                  <text>✓ 已会</text>
+                </button>
+                <button
+                  v-else
+                  class="row-known-btn is-unmark"
+                  :aria-label="`将 ${row.word.word} 移回未学会`"
+                  @click.stop="unmarkKnown(row.word)"
+                >
+                  <text>↺ 移回</text>
+                </button>
+                <button
+                  class="row-ai-btn"
+                  :class="{ 'has-note': row.hasAiNote }"
+                  :aria-label="`AI 助记 ${row.word.word}`"
+                  @click.stop="openAiHelper(row.word)"
+                >
+                  <AppIcon name="sparkles" :size="13" />
+                  <text class="row-ai-text">{{ row.hasAiNote ? '有助记' : 'AI 助记' }}</text>
+                </button>
+              </view>
+            </view>
+          </view>
+        </view>
+        <view v-else class="known-empty glass-card fade-up">
+          <view class="known-empty-title">
+            {{ store.customWordsCount > 0 ? `暂无「${customTierFilter === 'beyond' ? '超纲词' : '扩展词'}」` : '还没有扩展生词' }}
+          </view>
+          <view class="known-empty-copy">
+            {{ store.customWordsCount > 0
+              ? '可切换上方筛选胶囊查看全部扩展生词，或点击任意词条上的切换按钮调整分类。'
+              : '在 AI 助教查词或拍照扫词时，遇到不在 2192 核心词库中的生词可一键收录于此，独立巩固且零污染核心进度。' }}
+          </view>
+          <button
+            v-if="store.customWordsCount > 0 && customTierFilter !== 'all'"
+            class="primary-button known-empty-btn"
+            @click="customTierFilter = 'all'"
+          >查看全部扩展生词</button>
+          <button v-else class="primary-button known-empty-btn" @click="backToScope">返回选课视图</button>
+        </view>
+      </view>
 
       <view v-else class="word-browser">
         <scroll-view scroll-x class="unit-scroll" :show-scrollbar="false">
@@ -647,7 +945,11 @@
                     <text class="mask-cover-text">轻点揭晓</text>
                   </view>
                 </view>
-                <text v-if="onlyFavorite" class="row-loc-badge">{{ formatWordLoc(row.word) }}</text>
+                <text
+                  v-if="onlyFavorite || isCustomWord(row.word)"
+                  class="row-loc-badge"
+                  :class="wordTierClass(row.word)"
+                >{{ formatWordLoc(row.word) }}</text>
                 <text
                   v-if="row.temp.level !== 'unlearned'"
                   class="row-temp-badge"
@@ -790,7 +1092,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
-import { onBackPress, onLoad, onShow, onUnload } from '@dcloudio/uni-app';
+import { onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
 import WordAiHelperModal from '@/components/WordAiHelperModal.vue';
 import { getRareMeaning, getRareMeaningWords, hasRareMeaning, type RareMeaningInfo } from '@/data/rareMeanings';
@@ -807,10 +1109,20 @@ import {
   type MemoryTempInfo,
   type MemoryTempLevel
 } from '@/utils/memoryTemp';
-import { shuffle, type WordItem } from '@/utils/quiz';
+import { shuffle, type CustomWordTier, type WordItem } from '@/utils/quiz';
 import { LESSONS_PER_UNIT, UNIT_COUNT } from '@/utils/scopes';
+import {
+  customWordTierLabel,
+  findAnyWordByText,
+  formatWordLocation,
+  getAllCoreWords,
+  getAllWords,
+  getWordById,
+  isCustomWord
+} from '@/utils/wordLookup';
 import { MASK_MODE_OPTIONS, searchWords, type MaskMode } from '@/utils/wordSearch';
 import { getStubbornBadge, sortByWrongCount, type StubbornBadge } from '@/utils/wrongStats';
+import { useBackOverlay } from '@/utils/backNav';
 
 const store = useProgressStore();
 const settings = useSettingsStore();
@@ -865,9 +1177,10 @@ const units = Array.from({ length: UNIT_COUNT }, (_, index) => index + 1);
 const totalWordCount = wordsData.length;
 const rareCount = getRareMeaningWords().length;
 const learnTab = ref<LearnTab>('unlearned');
-const knownUnitFilter = ref<'all' | number>('all');
+const knownUnitFilter = ref<'all' | 'custom' | number>('all');
 const knownQuery = ref('');
-const view = ref<'scope' | 'list'>('scope');
+const view = ref<'scope' | 'list' | 'custom'>('scope');
+const customTierFilter = ref<'all' | CustomWordTier>('all');
 const lesson = ref(1);
 const sortMode = ref<SortMode>('order');
 const onlyWrong = ref(false);
@@ -888,7 +1201,12 @@ const shuffled = computed(() => sortMode.value === 'shuffle');
 const shuffledPool = ref<WordItem[]>([]);
 const favoriteCount = computed(() => store.favoriteWordIds.length);
 const knownCount = computed(() => store.knownWordIds.length);
-const unlearnedCount = computed(() => Math.max(0, totalWordCount - knownCount.value));
+const unlearnedCount = computed(() => Math.max(0, totalWordCount - store.coreKnownCount));
+const allSearchableWords = computed<WordItem[]>(() => {
+  void store.customWords;
+  const dynamic = getAllWords();
+  return dynamic.length > 0 ? dynamic : [...getAllCoreWords(), ...store.customWords];
+});
 
 function rowTempStyle(temp: MemoryTempInfo): Record<string, string> | undefined {
   if (temp.level === 'unlearned') return undefined;
@@ -919,16 +1237,32 @@ function buildWordRow(word: WordItem, now: number): WordRowView {
 const trimmedQuery = computed(() => searchQuery.value.trim());
 const isSearching = computed(() => trimmedQuery.value.length > 0);
 const searchResults = computed<WordItem[]>(() => (
-  isSearching.value ? searchWords(wordsData, trimmedQuery.value) : []
+  isSearching.value ? searchWords(allSearchableWords.value, trimmedQuery.value) : []
 ));
 const searchRows = computed<WordRowView[]>(() => {
   const now = Date.now();
   return searchResults.value.map((word) => buildWordRow(word, now));
 });
 
+const customFilteredWords = computed<WordItem[]>(() => {
+  if (customTierFilter.value === 'extended') return store.extendedWords;
+  if (customTierFilter.value === 'beyond') return store.beyondWords;
+  return store.customWords;
+});
+
+const customRows = computed<WordRowView[]>(() => {
+  const now = Date.now();
+  return customFilteredWords.value.map((word) => buildWordRow(word, now));
+});
+
+const knownCustomCount = computed(() =>
+  store.knownWordsList.filter((word) => isCustomWord(word)).length
+);
+
 const knownUnitCounts = computed(() => {
   const counts: Record<number, number> = {};
   for (const word of store.knownWordsList) {
+    if (isCustomWord(word)) continue;
     const unit = word.unit || Math.ceil((word.lesson || 1) / LESSONS_PER_UNIT);
     counts[unit] = (counts[unit] || 0) + 1;
   }
@@ -941,10 +1275,13 @@ function knownCountByUnit(unit: number): number {
 const knownFilteredWords = computed<WordItem[]>(() => {
   const base = knownUnitFilter.value === 'all'
     ? store.knownWordsList
-    : store.knownWordsList.filter((word) => {
-      const unit = word.unit || Math.ceil((word.lesson || 1) / LESSONS_PER_UNIT);
-      return unit === knownUnitFilter.value;
-    });
+    : knownUnitFilter.value === 'custom'
+      ? store.knownWordsList.filter((word) => isCustomWord(word))
+      : store.knownWordsList.filter((word) => {
+        if (isCustomWord(word)) return false;
+        const unit = word.unit || Math.ceil((word.lesson || 1) / LESSONS_PER_UNIT);
+        return unit === knownUnitFilter.value;
+      });
   const q = knownQuery.value.trim();
   if (!q) return base;
   return searchWords(base, q, 200);
@@ -963,6 +1300,7 @@ const lessonKnownCount = computed(() => pool.value.length - unlearnedPool.value.
 const headerSubtitle = computed(() => {
   if (isSearching.value) return `全库搜索 · 匹配 ${searchResults.value.length} 词`;
   if (learnTab.value === 'known') return `已学会 · ${knownCount.value} 词`;
+  if (view.value === 'custom') return `扩展生词库 · ${store.customWordsCount} 词`;
   if (onlyFavorite.value && view.value === 'list') return `收藏单词 · ${favoriteCount.value} 词`;
   return view.value === 'scope'
     ? `未学会 ${unlearnedCount.value} · 已学会 ${knownCount.value}`
@@ -1034,7 +1372,7 @@ watch(searchQuery, () => {
 
 function syncAiContext() {
   const hlWord = highlightedWordId.value
-    ? (wordsData.find((w) => w.id === highlightedWordId.value) ?? null)
+    ? (getWordById(highlightedWordId.value) ?? null)
     : null;
   if (isSearching.value) {
     aiContext.setContext({
@@ -1055,6 +1393,17 @@ function syncAiContext() {
         ? { id: hlWord.id, word: hlWord.word, phonetic: hlWord.phonetic, meaning: hlWord.meaning, unit: hlWord.unit, lesson: hlWord.lesson }
         : null,
       extraHint: `已学会 ${knownCount.value} 词 · 未学会 ${unlearnedCount.value} 词`
+    });
+    return;
+  }
+  if (view.value === 'custom') {
+    aiContext.setContext({
+      page: 'words',
+      label: hlWord ? `扩展生词库 · ${hlWord.word}` : `看单词 · 扩展生词库（${store.customWordsCount} 词）`,
+      word: hlWord
+        ? { id: hlWord.id, word: hlWord.word, phonetic: hlWord.phonetic, meaning: hlWord.meaning, unit: 0, lesson: 0 }
+        : null,
+      extraHint: `扩展词 ${store.extendedWordsCount} · 超纲词 ${store.beyondWordsCount}`
     });
     return;
   }
@@ -1162,7 +1511,52 @@ function toggleReveal(wordId: number) {
 }
 
 function formatWordLoc(word: WordItem) {
-  return word.lesson ? `U${word.unit}·L${word.lesson}` : `U${word.unit}`;
+  return formatWordLocation(word);
+}
+
+function wordTierClass(word: WordItem): string {
+  if (!isCustomWord(word)) return '';
+  return word.tier === 'beyond' ? 'is-tier-beyond' : 'is-tier-extended';
+}
+
+function toggleCustomTier(word: WordItem) {
+  if (!isCustomWord(word)) return;
+  const nextTier: CustomWordTier = word.tier === 'beyond' ? 'extended' : 'beyond';
+  if (store.setCustomWordTier(word.id, nextTier)) {
+    uni.showToast({
+      title: `已切换为「${customWordTierLabel(nextTier)}」`,
+      icon: 'none',
+      duration: 1200
+    });
+  }
+}
+
+function confirmDeleteCustomWord(word: WordItem) {
+  if (!isCustomWord(word)) return;
+  uni.showModal({
+    title: `删除扩展词「${word.word}」？`,
+    content: '将从扩展生词库移除该词条（2192 核心词库不受任何影响）。',
+    success: (res) => {
+      if (res.confirm && store.removeCustomWord(word.id)) {
+        uni.showToast({ title: '已删除扩展词', icon: 'none', duration: 1200 });
+      }
+    }
+  });
+}
+
+function openCustomView() {
+  resetBrowseState();
+  customTierFilter.value = 'all';
+  view.value = 'custom';
+}
+
+function startCustomPractice(tier: 'all' | CustomWordTier = 'all') {
+  const suffix = tier === 'extended' || tier === 'beyond' ? `&tier=${tier}` : '';
+  uni.navigateTo({ url: `/pages/study/study?mode=custom${suffix}` });
+}
+
+function openCustomRadio() {
+  uni.navigateTo({ url: '/pages/radio/radio?source=custom' });
 }
 
 function onRowTap(row: WordRowView) {
@@ -1324,6 +1718,10 @@ function startRarePractice() {
 }
 
 function openRadio() {
+  if (view.value === 'custom' && store.customWordsCount > 0) {
+    uni.navigateTo({ url: '/pages/radio/radio?source=custom' });
+    return;
+  }
   if (onlyRare.value) {
     uni.navigateTo({ url: '/pages/radio/radio?source=rare' });
     return;
@@ -1340,12 +1738,34 @@ function goBack() {
     setLearnTab('unlearned');
     return;
   }
-  if (view.value === 'list') {
+  if (view.value === 'list' || view.value === 'custom') {
     backToScope();
     return;
   }
   uni.navigateBack();
 }
+
+const hasSubView = computed(() =>
+  isSearching.value || learnTab.value === 'known' || view.value === 'list' || view.value === 'custom'
+);
+
+useBackOverlay(
+  hasSubView,
+  () => {
+    if (isSearching.value) {
+      clearSearch();
+      return;
+    }
+    if (learnTab.value === 'known') {
+      setLearnTab('unlearned');
+      return;
+    }
+    if (view.value === 'list' || view.value === 'custom') {
+      backToScope();
+    }
+  },
+  { id: 'words-page-subview', priority: 120, scope: 'page' }
+);
 
 function decodeQueryParam(raw: unknown): string {
   if (raw === undefined || raw === null) return '';
@@ -1422,50 +1842,45 @@ function triggerHighlightAndScroll(wordId: number) {
 }
 
 onLoad((query) => {
+  const rawTab = decodeQueryParam(query?.tab);
   const rawUnit = decodeQueryParam(query?.unit);
   const rawLesson = decodeQueryParam(query?.lesson);
   const rawWord = decodeQueryParam(query?.word);
-  const lowerWord = rawWord.toLowerCase();
-  const matchedWord = lowerWord
-    ? (wordsData.find((item) => item.word.toLowerCase() === lowerWord) ?? null)
-    : null;
+  const matchedWord = rawWord ? (findAnyWordByText(rawWord) ?? null) : null;
 
-  const target = resolveTargetLesson(rawUnit, rawLesson, matchedWord);
-  lesson.value = target.lesson;
   searchQuery.value = '';
   knownQuery.value = '';
   knownUnitFilter.value = 'all';
+  customTierFilter.value = 'all';
   resetBrowseState();
-  // 若目标定位词已在「已学会」中，自动切到「已学会」视图定位高亮，避免找不到词
-  if (matchedWord && store.isWordKnown(matchedWord.id)) {
-    learnTab.value = 'known';
-    view.value = 'list';
-    triggerHighlightAndScroll(matchedWord.id);
-  } else {
+
+  if (rawTab === 'custom' || (matchedWord && isCustomWord(matchedWord))) {
+    lesson.value = store.nextLessonToStudy() || 1;
     learnTab.value = 'unlearned';
-    // 首页不带 unit/lesson/word 参数，因此一定先出现范围卡；显式深链直接打开对应一课
-    view.value = target.hasExplicitScope ? 'list' : 'scope';
+    view.value = 'custom';
     if (matchedWord) {
       triggerHighlightAndScroll(matchedWord.id);
+    }
+  } else {
+    const target = resolveTargetLesson(rawUnit, rawLesson, matchedWord);
+    lesson.value = target.lesson;
+    // 若目标定位词已在「已学会」中，自动切到「已学会」视图定位高亮，避免找不到词
+    if (matchedWord && store.isWordKnown(matchedWord.id)) {
+      learnTab.value = 'known';
+      view.value = 'list';
+      triggerHighlightAndScroll(matchedWord.id);
+    } else {
+      learnTab.value = 'unlearned';
+      // 首页不带 unit/lesson/word 参数，因此一定先出现范围卡；显式深链直接打开对应一课
+      view.value = target.hasExplicitScope ? 'list' : 'scope';
+      if (matchedWord) {
+        triggerHighlightAndScroll(matchedWord.id);
+      }
     }
   }
   syncAiContext();
   skipNextShowBgm = true;
   triggerWordsBgm();
-});
-
-onBackPress(() => {
-  if (isSearching.value) {
-    clearSearch();
-    return true;
-  }
-  if (learnTab.value === 'known') {
-    setLearnTab('unlearned');
-    return true;
-  }
-  if (view.value !== 'list') return false;
-  backToScope();
-  return true;
 });
 
 onUnload(() => {
@@ -2329,6 +2744,233 @@ onUnload(() => {
 .row-empty { padding: 40rpx; color: var(--text-secondary); font-size: 23rpx; text-align: center; }
 
 .footer-note { margin-top: 24rpx; color: var(--text-secondary); font-size: 20rpx; text-align: center; }
+
+/* ── 扩展生词库入口卡 & 视图样式（2192 核心库零污染） ── */
+.custom-lexicon-banner {
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+  width: 100%;
+  margin: 18rpx 0 0;
+  padding: 22rpx 24rpx;
+  border-color: rgba(99, 102, 241, .34);
+  background-image: linear-gradient(135deg, rgba(99, 102, 241, .14), rgba(217, 119, 6, .06) 72%, transparent);
+  transition: transform 120ms ease;
+}
+.custom-lexicon-banner:active { transform: scale(.985); }
+.custom-banner-icon {
+  flex: 0 0 auto;
+  width: 68rpx;
+  height: 68rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 20rpx;
+  background: rgba(99, 102, 241, .18);
+  color: #4f46e5;
+}
+.custom-banner-copy { flex: 1; min-width: 0; }
+.custom-banner-title {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  font-size: 27rpx;
+  font-weight: 760;
+  color: var(--text);
+}
+.custom-banner-total {
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  background: rgba(99, 102, 241, .16);
+  color: #4f46e5;
+  font-size: 19rpx;
+  font-weight: 760;
+}
+.custom-banner-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
+  margin-top: 8rpx;
+}
+.custom-tier-chip {
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid transparent;
+  font-size: 18rpx;
+  font-weight: 720;
+  font-variant-numeric: tabular-nums;
+}
+.custom-tier-chip.is-tier-extended,
+.row-loc-badge.is-tier-extended {
+  background: rgba(99, 102, 241, .14);
+  border-color: rgba(99, 102, 241, .34);
+  color: #4f46e5;
+}
+.custom-tier-chip.is-tier-beyond,
+.row-loc-badge.is-tier-beyond {
+  background: rgba(217, 119, 6, .14);
+  border-color: rgba(217, 119, 6, .36);
+  color: #b45309;
+}
+.custom-banner-note {
+  color: var(--text-secondary);
+  font-size: 18rpx;
+}
+.custom-banner-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+.custom-banner-study {
+  margin: 0;
+  padding: 8rpx 16rpx;
+  border-radius: 999rpx;
+  border: 0;
+  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  color: #ffffff;
+  font-size: 19rpx;
+  font-weight: 740;
+  line-height: 1.3;
+}
+.custom-banner-study::after { border: 0; }
+.custom-banner-cta {
+  color: #4f46e5;
+  font-size: 21rpx;
+  font-weight: 740;
+  white-space: nowrap;
+}
+
+.custom-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+  margin-bottom: 16rpx;
+  padding: 22rpx 24rpx;
+  border-color: rgba(99, 102, 241, .28);
+  background-image: linear-gradient(135deg, rgba(99, 102, 241, .12), transparent 68%);
+}
+.custom-summary-acts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+.custom-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  height: 56rpx;
+  margin: 0;
+  padding: 0 20rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid transparent;
+  font-size: 20rpx;
+  font-weight: 720;
+  line-height: 1;
+  transition: transform 120ms ease;
+}
+.custom-action-btn::after { border: 0; }
+.custom-action-btn:active { transform: scale(.95); }
+.custom-action-btn.is-primary {
+  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  color: #ffffff;
+  box-shadow: 0 8rpx 18rpx -8rpx rgba(99, 102, 241, .52);
+}
+.custom-action-btn.is-radio {
+  border-color: rgba(var(--accent-rgb), .32);
+  background: rgba(var(--accent-rgb), .12);
+  color: var(--accent-ink);
+}
+.custom-tier-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+.custom-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+}
+.custom-filter-pill.is-tier-extended.on {
+  background: linear-gradient(135deg, #6366f1, #818cf8);
+  border-color: transparent;
+  color: #ffffff;
+}
+.custom-filter-pill.is-tier-beyond.on {
+  background: linear-gradient(135deg, #d97706, #f59e0b);
+  border-color: transparent;
+  color: #ffffff;
+}
+.row-custom-example,
+.row-custom-note {
+  display: flex;
+  align-items: baseline;
+  gap: 8rpx;
+  margin-top: 8rpx;
+  padding: 6rpx 12rpx;
+  border-radius: 12rpx;
+  background: var(--surface-soft);
+  border: 1rpx solid var(--line);
+  font-size: 19rpx;
+  line-height: 1.45;
+}
+.row-custom-label {
+  flex: 0 0 auto;
+  padding: 1rpx 8rpx;
+  border-radius: 6rpx;
+  background: rgba(99, 102, 241, .14);
+  color: #4f46e5;
+  font-size: 17rpx;
+  font-weight: 720;
+}
+.row-custom-label.is-note {
+  background: rgba(217, 119, 6, .14);
+  color: #b45309;
+}
+.row-custom-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+.row-tier-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 44rpx;
+  margin: 0;
+  padding: 0 12rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(99, 102, 241, .32);
+  background: rgba(99, 102, 241, .10);
+  color: #4f46e5;
+  font-size: 18rpx;
+  font-weight: 700;
+  line-height: 44rpx;
+  white-space: nowrap;
+  transition: transform 120ms ease;
+}
+.row-tier-switch-btn::after { border: 0; }
+.row-tier-switch-btn:active { transform: scale(.94); }
+.row-del-btn {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56rpx;
+  height: 56rpx;
+  margin: 0;
+  padding: 0;
+  border-radius: 16rpx;
+  border: 1rpx solid rgba(215, 76, 100, .28);
+  background: rgba(215, 76, 100, .08);
+  color: var(--danger);
+  transition: transform 120ms ease;
+}
+.row-del-btn::after { border: 0; }
+.row-del-btn:active { transform: scale(.92); }
 </style>
 
 <style>
@@ -2405,6 +3047,52 @@ html.has-photo.photo-dark .words-page .row-ai-btn {
   background: rgba(var(--accent-rgb), .18);
   color: var(--accent-ink);
 }
+html[data-theme="dark"] .words-page .row-loc-badge.is-tier-extended,
+html.has-photo.photo-dark .words-page .row-loc-badge.is-tier-extended,
+html[data-theme="dark"] .words-page .custom-tier-chip.is-tier-extended,
+html.has-photo.photo-dark .words-page .custom-tier-chip.is-tier-extended,
+html[data-theme="dark"] .words-page .row-custom-label,
+html.has-photo.photo-dark .words-page .row-custom-label,
+html[data-theme="dark"] .words-page .row-tier-switch-btn,
+html.has-photo.photo-dark .words-page .row-tier-switch-btn {
+  background: rgba(99, 102, 241, .24);
+  border-color: rgba(129, 140, 248, .46);
+  color: #a5b4fc;
+}
+html[data-theme="dark"] .words-page .row-loc-badge.is-tier-beyond,
+html.has-photo.photo-dark .words-page .row-loc-badge.is-tier-beyond,
+html[data-theme="dark"] .words-page .custom-tier-chip.is-tier-beyond,
+html.has-photo.photo-dark .words-page .custom-tier-chip.is-tier-beyond,
+html[data-theme="dark"] .words-page .row-custom-label.is-note,
+html.has-photo.photo-dark .words-page .row-custom-label.is-note {
+  background: rgba(217, 119, 6, .24);
+  border-color: rgba(251, 191, 36, .46);
+  color: #fcd34d;
+}
+html[data-theme="dark"] .words-page .custom-lexicon-banner,
+html.has-photo.photo-dark .words-page .custom-lexicon-banner,
+html[data-theme="dark"] .words-page .custom-summary,
+html.has-photo.photo-dark .words-page .custom-summary {
+  border-color: rgba(129, 140, 248, .36);
+  background-image: linear-gradient(135deg, rgba(99, 102, 241, .20), rgba(217, 119, 6, .08) 72%, transparent);
+}
+html[data-theme="dark"] .words-page .custom-banner-icon,
+html.has-photo.photo-dark .words-page .custom-banner-icon,
+html[data-theme="dark"] .words-page .custom-banner-total,
+html.has-photo.photo-dark .words-page .custom-banner-total {
+  background: rgba(99, 102, 241, .26);
+  color: #c7d2fe;
+}
+html[data-theme="dark"] .words-page .custom-banner-cta,
+html.has-photo.photo-dark .words-page .custom-banner-cta {
+  color: #a5b4fc;
+}
+html[data-theme="dark"] .words-page .row-del-btn,
+html.has-photo.photo-dark .words-page .row-del-btn {
+  border-color: rgba(255, 130, 149, .36);
+  background: rgba(255, 130, 149, .16);
+  color: #ff8ea1;
+}
 html[data-theme="dark"] .words-page .row-ai-btn.has-note,
 html.has-photo.photo-dark .words-page .row-ai-btn.has-note {
   border-color: rgba(167, 139, 250, .52);
@@ -2480,6 +3168,8 @@ html.has-photo.photo-dark .words-page .row-rare-label {
 
 html.glass-off .words-page .word-sheet,
 html.glass-off .words-page .rare-banner,
+html.glass-off .words-page .custom-lexicon-banner,
+html.glass-off .words-page .custom-summary,
 html.glass-off .words-page .search-bar,
 html.glass-off .words-page .search-status,
 html.glass-off .words-page .known-summary,
@@ -2493,6 +3183,8 @@ html.is-wide .words-page .words-heading .top-title { font-size: 38rpx; }
 html.is-wide .words-page .learn-tabs,
 html.is-wide .words-page .known-summary,
 html.is-wide .words-page .known-search-bar,
+html.is-wide .words-page .custom-summary,
+html.is-wide .words-page .custom-lexicon-banner,
 html.is-wide .words-page .search-bar,
 html.is-wide .words-page .search-status,
 html.is-wide .words-page .scope-card,

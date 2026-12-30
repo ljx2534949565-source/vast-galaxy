@@ -683,18 +683,18 @@ describe('AI 复杂度预设、工具联动与联网查设密钥保护', () => {
 
     store.setAiComplexityPreset('pro');
     expect(store.aiComplexityPreset).toBe('pro');
-    expect(store.activeAiToolCount).toBe(9);
+    expect(store.activeAiToolCount).toBe(10);
     expect(store.aiFeatures.webSearchLore).toBe(true);
 
     // 关闭单个工具 -> 自动识别为 custom
     store.setAiToolEnabled('favorite_passage', false);
     expect(store.aiComplexityPreset).toBe('custom');
-    expect(store.activeAiToolCount).toBe(8);
+    expect(store.activeAiToolCount).toBe(9);
 
     // 重新打开 -> 自动恢复为 pro
     store.setAiToolEnabled('favorite_passage', true);
     expect(store.aiComplexityPreset).toBe('pro');
-    expect(store.activeAiToolCount).toBe(9);
+    expect(store.activeAiToolCount).toBe(10);
 
     // 关闭写入分组总开关 -> custom，且运行时只剩 5 个只读工具，子项勾选记忆保留
     store.setAiFeature('aiWriteToolsEnabled', false);

@@ -78,7 +78,10 @@
             <view class="gws-word-line">
               <text class="gws-word serif">{{ row.word.word }}</text>
               <text v-if="row.word.phonetic" class="gws-phonetic serif">{{ row.word.phonetic }}</text>
-              <text class="gws-loc-badge">{{ formatLoc(row.word) }}</text>
+              <text
+                class="gws-loc-badge"
+                :class="wordTierClass(row.word)"
+              >{{ formatLoc(row.word) }}</text>
               <text
                 class="gws-temp-badge"
                 :class="`is-${row.temp.level}`"
@@ -158,7 +161,7 @@
 
             <button
               class="gws-act-btn is-jump"
-              :aria-label="`跳到 ${row.word.word} 所在课`"
+              :aria-label="isCustomWord(row.word) ? `查看扩展词 ${row.word.word}` : `跳到 ${row.word.word} 所在课`"
               @click.stop="jumpToLesson(row.word)"
             >
               <svg
@@ -175,7 +178,7 @@
                 <path d="M7 17 17 7" />
                 <path d="M8 7h9v9" />
               </svg>
-              <text class="gws-jump-text">跳到该课</text>
+              <text class="gws-jump-text">{{ isCustomWord(row.word) ? '查看扩展词' : '跳到该课' }}</text>
             </button>
           </view>
         </view>
@@ -210,8 +213,9 @@ import {
   type MemoryTempLevel
 } from '@/utils/memoryTemp';
 import type { WordItem } from '@/utils/quiz';
-import { wordById } from '@/utils/wordLookup';
+import { formatWordLocation, getAllCoreWords, isCustomWord } from '@/utils/wordLookup';
 import { searchWords } from '@/utils/wordSearch';
+import { useBackOverlay } from '@/utils/backNav';
 
 interface SearchRowView {
   word: WordItem;
@@ -245,7 +249,7 @@ const progress = useProgressStore();
 if (!progress.loaded) progress.init();
 const tts = useTTS();
 
-const allWords: WordItem[] = [...wordById.values()];
+const allWords = computed<WordItem[]>(() => [...getAllCoreWords(), ...progress.customWords]);
 
 const query = ref('');
 const isFocused = ref(false);
@@ -258,9 +262,16 @@ const trimmedQuery = computed(() => query.value.trim());
 const hasQuery = computed(() => trimmedQuery.value.length > 0);
 const showPanel = computed(() => hasQuery.value && !panelCollapsed.value);
 
+const overlayId = `global-word-search-${Math.random().toString(36).slice(2, 8)}`;
+useBackOverlay(showPanel, () => collapse(), {
+  id: overlayId,
+  priority: 210,
+  scope: 'page'
+});
+
 const results = computed<WordItem[]>(() => {
   if (!hasQuery.value) return [];
-  return searchWords(allWords, trimmedQuery.value, props.maxResults);
+  return searchWords(allWords.value, trimmedQuery.value, props.maxResults);
 });
 
 const resultRows = computed<SearchRowView[]>(() => {
@@ -290,9 +301,12 @@ watch(trimmedQuery, (val) => {
 });
 
 function formatLoc(word: WordItem): string {
-  const unit = word.unit || Math.ceil((word.lesson || 1) / 4);
-  const lesson = word.lesson || 1;
-  return `U${unit} · L${lesson}`;
+  return formatWordLocation(word);
+}
+
+function wordTierClass(word: WordItem): string {
+  if (!isCustomWord(word)) return '';
+  return word.tier === 'beyond' ? 'is-tier-beyond' : 'is-tier-extended';
 }
 
 function onFocus() {
@@ -362,9 +376,15 @@ function closeAiHelper() {
 }
 
 function jumpToLesson(word: WordItem) {
+  emit('jump', word);
+  if (isCustomWord(word)) {
+    uni.navigateTo({
+      url: `/pages/words/words?tab=custom&word=${encodeURIComponent(word.word)}`
+    });
+    return;
+  }
   const unit = word.unit || Math.ceil((word.lesson || 1) / 4);
   const lesson = word.lesson || 1;
-  emit('jump', word);
   uni.navigateTo({
     url: `/pages/words/words?unit=${unit}&lesson=${lesson}&word=${encodeURIComponent(word.word)}`
   });
@@ -595,11 +615,22 @@ defineExpose({ clear, collapse, expand });
 .gws-loc-badge {
   padding: 1rpx 10rpx;
   border-radius: 999rpx;
+  border: 1rpx solid transparent;
   background: rgba(var(--accent-rgb), 0.12);
   color: var(--accent-ink);
   font-size: 18rpx;
   font-weight: 720;
   font-variant-numeric: tabular-nums;
+}
+.gws-loc-badge.is-tier-extended {
+  background: rgba(99, 102, 241, 0.14);
+  border-color: rgba(99, 102, 241, 0.34);
+  color: #4f46e5;
+}
+.gws-loc-badge.is-tier-beyond {
+  background: rgba(217, 119, 6, 0.14);
+  border-color: rgba(217, 119, 6, 0.36);
+  color: #b45309;
 }
 .gws-temp-badge {
   padding: 1rpx 10rpx;
@@ -802,6 +833,18 @@ html.has-photo.photo-dark .gws-root .gws-act-btn.is-known.on {
   color: #5ce0a8;
   border-color: rgba(92, 224, 168, 0.42);
   background: rgba(92, 224, 168, 0.15);
+}
+html[data-theme="dark"] .gws-root .gws-loc-badge.is-tier-extended,
+html.has-photo.photo-dark .gws-root .gws-loc-badge.is-tier-extended {
+  background: rgba(99, 102, 241, 0.24);
+  border-color: rgba(129, 140, 248, 0.46);
+  color: #a5b4fc;
+}
+html[data-theme="dark"] .gws-root .gws-loc-badge.is-tier-beyond,
+html.has-photo.photo-dark .gws-root .gws-loc-badge.is-tier-beyond {
+  background: rgba(217, 119, 6, 0.24);
+  border-color: rgba(251, 191, 36, 0.46);
+  color: #fcd34d;
 }
 html.glass-liquid .gws-root .gws-bar,
 html.glass-liquid .gws-root .gws-panel {

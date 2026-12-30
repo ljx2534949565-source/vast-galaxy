@@ -7,34 +7,47 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 /**
- * 把「安卓系统返回键」接进网页内部的二级界面。
+ * 把「安卓系统返回键」接进网页内部的四级拦截栈与二级界面。
  *
- * 背景：AI 的一级/二级（模型页 → 对话页）只是 Vue 里的一个状态切换，不是路由，
- * 所以 WebView.canGoBack() 认不出它，MainActivity.onBackPressed 会直接 super →
- * 退出到手机桌面。这个插件让网页把「当前是否停在二级对话页」告诉原生：
- *   - 在二级：onBackPressed 发一个 nativeBack 事件，让网页自己退回一级，不退出 App；
- *   - 不在二级：走原来的 canGoBack / 退出逻辑。
+ * 背景：应用内的弹窗、抽屉、AI 二级对话等都是 Vue 状态切换而非路由，
+ * WebView.canGoBack() 认不出来。前端通过 setStackDepth 同步当前拦截栈深度
+ * （并兼容旧版 setChat 标记），MainActivity 在 OnBackPressedCallback 中优先
+ * 查询 hasActiveInterceptor()，有活跃拦截项时派发 nativeBack 由网页逐层消化。
  *
- * 用 volatile 是因为 onBackPressed 在 Activity 主线程、setChat 在插件桥线程，跨线程读。
+ * 用 volatile 是因为返回键回调在 Activity 主线程、插件方法在桥线程，跨线程可见。
  */
 @CapacitorPlugin(name = "BackNav")
 public class BackNavPlugin extends Plugin {
 
+    private volatile int overlayDepth = 0;
     private volatile boolean chatActive = false;
 
-    /** 网页进入/离开二级对话页时更新标记 */
+    /** 网页同步当前返回键拦截栈深度（夹紧 >= 0） */
+    @PluginMethod
+    public void setStackDepth(PluginCall call) {
+        Integer raw = call.getInt("depth", 0);
+        overlayDepth = raw != null ? Math.max(0, raw) : 0;
+        call.resolve();
+    }
+
+    /** 兼容旧版：网页进入/离开二级对话页时更新标记 */
     @PluginMethod
     public void setChat(PluginCall call) {
         chatActive = Boolean.TRUE.equals(call.getBoolean("active", false));
         call.resolve();
     }
 
-    /** 原生 onBackPressed 查询：当前是否停在二级对话页 */
+    /** 原生返回键回调查询：前端是否存在活跃的返回拦截项 */
+    public boolean hasActiveInterceptor() {
+        return overlayDepth > 0 || chatActive;
+    }
+
+    /** 兼容旧版查询：当前是否停在二级对话页 */
     public boolean isChatActive() {
         return chatActive;
     }
 
-    /** 通知网页：用户按了系统返回键，请退回一级（网页监听 nativeBack 事件） */
+    /** 通知网页：用户按了系统返回键（网页监听 nativeBack 事件） */
     public void notifyNativeBack() {
         JSObject ev = new JSObject();
         ev.put("source", "systemBack");

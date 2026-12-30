@@ -327,18 +327,21 @@ function finish(commit: boolean) {
 }
 
 /** 底栏点击：能动画就动画，跨格也走同一套坐标，只是跨度大一点 */
-function go(next: number) {
+function go(next: number, options?: { skipScrollRestore?: boolean }) {
   const target = Math.min(Math.max(next, 0), experimental.value ? LAST_TAB : 0);
   if (target === tab.value) return;
   // 转场还没落地就再点一下：直接丢掉，别在半路改 tab（会把两层摆位搅乱）
   if (turn || turning.value) return;
+  const skipScroll = Boolean(options?.skipScrollRestore || (target === 1 && aiRuntime.pendingOpenChatView));
   const instant = !experimental.value || reduceMotion() || keyboardLocked();
   if (instant) {
     // 这条路径不经过 beginTurn，离开页的位置要在这里自己记下（主页不记）
     if (typeof window !== 'undefined' && tab.value !== HOME_TAB) scrollMemo[tab.value] = Math.max(0, window.scrollY || 0);
     tab.value = target;
     persist(target);
-    if (typeof window !== 'undefined') window.scrollTo({ top: restorePos(target), behavior: 'auto' });
+    if (typeof window !== 'undefined' && !skipScroll) {
+      window.scrollTo({ top: restorePos(target), behavior: 'auto' });
+    }
     return;
   }
   const fromPos = visual(tab.value);
@@ -368,7 +371,11 @@ function go(next: number) {
         persist(target);
         previewTab.value = null;
         clearPanels();
-        land(() => window.scrollTo({ top: restorePos(target), behavior: 'auto' }));
+        land(() => {
+          if (!skipScroll && typeof window !== 'undefined') {
+            window.scrollTo({ top: restorePos(target), behavior: 'auto' });
+          }
+        });
       });
     });
   });
@@ -400,7 +407,8 @@ watch(tab, (now) => {
 
 function syncFullScreenAiActive() {
   const active = pageVisible.value && experimental.value && tab.value === 1;
-  aiRuntime.setFullScreenAiActive(active);
+  // 细化 fullScreenChatVisible：进入 Tab 1 仅隐藏悬浮球，是否真正看见 chat 视图由 AiPanel 同步，防 models 页误吞未读
+  aiRuntime.setFullScreenAiActive(active, { chatVisible: false });
 }
 
 watch([tab, experimental, pageVisible], () => {
@@ -420,7 +428,8 @@ function flushRequestedTab() {
     liveTabs.value = [];
     previewTab.value = null;
   }
-  go(requested);
+  const skipScrollRestore = requested === 1 && aiRuntime.pendingOpenChatView;
+  go(requested, { skipScrollRestore });
 }
 
 watch(() => aiRuntime.requestedTab, (val) => {
@@ -428,7 +437,7 @@ watch(() => aiRuntime.requestedTab, (val) => {
 });
 
 function syncIndexContext() {
-  exam.init();
+  if (!exam.loaded) exam.init();
   const label = tab.value === 3 ? '首页 · 收藏夹' : '首页学情总览';
   aiContext.setContext({ page: 'index', label });
 }

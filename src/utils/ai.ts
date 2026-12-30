@@ -220,11 +220,19 @@ export interface VisionStatus {
   override?: boolean;
 }
 
+export interface VisionStatusOptions {
+  /** 调用方明确选择云端引擎时置 true：即使 config.provider === 'local'，只要联网总开关已开且 API Key 有效，仍允许按云端模型能力判定识图，不误拦双引擎用户 */
+  preferCloud?: boolean;
+}
+
 /** 结合当前 provider、联网开关、Key 及 supportsVision 开关返回完整识图可用状态与原因提示 */
-export function getVisionStatus(config: AiConfig): VisionStatus {
+export function getVisionStatus(config: AiConfig, options?: VisionStatusOptions): VisionStatus {
   const autoDetected = inferModelSupportsVision(config.model);
   const override = normalizeSupportsVision(config.supportsVision);
-  if (config.provider === null) {
+  const hasUsableCloudCreds = Boolean(config.network) && isValidApiKey(config.apiKey).ok;
+  const allowCloudBypass = options?.preferCloud === true && hasUsableCloudCreds;
+
+  if (config.provider === null && !allowCloudBypass) {
     return {
       supported: false,
       reason: '尚未接入 AI 模型，请先配置支持识图的云端模型（如 Gemini / GPT-4o / Claude / Qwen-VL）。',
@@ -232,7 +240,7 @@ export function getVisionStatus(config: AiConfig): VisionStatus {
       override
     };
   }
-  if (config.provider === 'local') {
+  if (config.provider === 'local' && !allowCloudBypass) {
     return {
       supported: false,
       reason: '当前处于离线本地纯文本模型模式，不支持识图；请切换为支持识图的云端模型配置。',
@@ -276,8 +284,8 @@ export function getVisionStatus(config: AiConfig): VisionStatus {
 }
 
 /** 当前激活配置是否可直接发送图片进行多模态识图 */
-export function isVisionCapable(config: AiConfig): boolean {
-  return getVisionStatus(config).supported;
+export function isVisionCapable(config: AiConfig, options?: VisionStatusOptions): boolean {
+  return getVisionStatus(config, options).supported;
 }
 
 export function defaultAiConfig(): AiConfig {

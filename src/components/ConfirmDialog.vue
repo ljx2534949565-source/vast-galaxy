@@ -12,7 +12,10 @@
 </template>
 
 <script setup lang="ts">
-withDefaults(
+import { useBackOverlay } from '@/utils/backNav';
+import { useScrollLock } from '@/utils/scrollLock';
+
+const props = withDefaults(
   defineProps<{
     modelValue: boolean;
     title: string;
@@ -27,6 +30,8 @@ withDefaults(
 
 const emit = defineEmits<{ 'update:modelValue': [boolean]; confirm: []; cancel: [] }>();
 
+const overlayId = `confirm-dialog-${Math.random().toString(36).slice(2, 8)}`;
+
 function cancel() {
   emit('update:modelValue', false);
   emit('cancel');
@@ -35,6 +40,13 @@ function confirm() {
   emit('update:modelValue', false);
   emit('confirm');
 }
+
+useBackOverlay(() => props.modelValue, () => cancel(), {
+  id: overlayId,
+  priority: 999,
+  scope: 'global'
+});
+useScrollLock(() => props.modelValue, overlayId);
 </script>
 
 <style scoped>

@@ -349,6 +349,8 @@ import {
 import { fetchCloudModels } from '@/utils/cloudStream';
 import { playTapFeedback } from '@/utils/feedback';
 import { readClipboard } from '@/utils/clipboard';
+import { useBackOverlay } from '@/utils/backNav';
+import { useScrollLock } from '@/utils/scrollLock';
 
 type Step = 'plan' | 'warn' | 'key';
 
@@ -627,6 +629,14 @@ function close() {
   emit('update:modelValue', false);
   void playTapFeedback();
 }
+
+const overlayId = `ai-setup-dialog-${Math.random().toString(36).slice(2, 8)}`;
+useBackOverlay(() => props.modelValue, () => close(), {
+  id: overlayId,
+  priority: 1000,
+  scope: 'global'
+});
+useScrollLock(() => props.modelValue, overlayId);
 
 function toCloud() {
   if (!lab.cloudProfiles.length && !lab.ai.apiKey) {

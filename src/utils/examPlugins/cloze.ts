@@ -4,12 +4,15 @@
  * - 零 v-html：tokenizeClozeParagraph 将 `[1]`..`[N]` 拆为独立空位 token，其余单词复用核心词定位。
  */
 
-import type {
-  ArgumentStructure,
-  ExamCustomConfig,
-  ReadingPassageRecord,
-  ReadingQuestion,
-  ReadingQuestionType
+import {
+  formatLoreContextBlock,
+  type ArgumentStructure,
+  type ExamCustomConfig,
+  type FormatLoreContextOptions,
+  type LoreCard,
+  type ReadingPassageRecord,
+  type ReadingQuestion,
+  type ReadingQuestionType
 } from '@/utils/examStudio';
 import {
   tokenizeReadingParagraph,
@@ -26,6 +29,8 @@ export interface ClozePromptInput {
   recentTitles: string[];
   targetWords: string[];
   loreSummary?: string;
+  loreCards?: LoreCard[];
+  loreBudget?: FormatLoreContextOptions;
 }
 
 export interface ClozeToken extends ReadingToken {
@@ -109,9 +114,18 @@ export function buildClozePrompt(input: ClozePromptInput): string {
   const wordsBlock = input.targetWords.length > 0
     ? `\n- 候选重点词（语义优先，仅择优自然融入 2–4 个与题材契合的词；不契合的词直接跳过，绝不强行硬塞）：${input.targetWords.join(', ')}`
     : '';
-  const loreBlock = input.loreSummary?.trim()
-    ? `\n- 背景设定参考：${input.loreSummary.trim()}`
-    : '';
+  const formattedLore = input.loreCards && input.loreCards.length > 0
+    ? formatLoreContextBlock(input.loreCards, {
+      maxCards: input.loreBudget?.maxCards ?? 5,
+      maxTotalChars: input.loreBudget?.maxTotalChars ?? 600,
+      ...(input.loreBudget?.maxItemChars !== undefined
+        ? { maxItemChars: input.loreBudget.maxItemChars }
+        : {})
+    })
+    : null;
+  const loreBlock = formattedLore?.text
+    ? `\n【角色与世界观设定卡（请保持事实与气质一致，勿照搬整段中文）】\n${formattedLore.text}`
+    : (input.loreSummary?.trim() ? `\n- 背景设定参考：${input.loreSummary.trim()}` : '');
 
   return [
     `你是一位资深考研英语二命题专家，请命制一篇高质量「英语知识运用（完形填空）」试题（共 ${blankCount} 个空位）。`,

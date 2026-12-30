@@ -6,12 +6,15 @@
  * - 每题 2 分，满分 10 分。
  */
 
-import type {
-  ArgumentStructure,
-  ExamCustomConfig,
-  OptionBankItem,
-  ReadingPassageRecord,
-  ReadingQuestion
+import {
+  formatLoreContextBlock,
+  type ArgumentStructure,
+  type ExamCustomConfig,
+  type FormatLoreContextOptions,
+  type LoreCard,
+  type OptionBankItem,
+  type ReadingPassageRecord,
+  type ReadingQuestion
 } from '@/utils/examStudio';
 import type { PassageGradeResult, QuestionGradeResult } from '@/utils/examPlugins/readingPartA';
 
@@ -24,6 +27,8 @@ export interface NewTypePromptInput {
   recentTitles: string[];
   targetWords: string[];
   loreSummary?: string;
+  loreCards?: LoreCard[];
+  loreBudget?: FormatLoreContextOptions;
 }
 
 const OPTION_KEYS = ['A', 'B', 'C', 'D', 'E', 'F', 'G'] as const;
@@ -91,9 +96,18 @@ export function buildNewTypePrompt(input: NewTypePromptInput): string {
   const wordsBlock = input.targetWords.length > 0
     ? `\n- 候选重点词（语义优先，择优自然融入 2–4 个，不契合直接跳过）：${input.targetWords.join(', ')}`
     : '';
-  const loreBlock = input.loreSummary?.trim()
-    ? `\n- 背景设定参考：${input.loreSummary.trim()}`
-    : '';
+  const formattedLore = input.loreCards && input.loreCards.length > 0
+    ? formatLoreContextBlock(input.loreCards, {
+      maxCards: input.loreBudget?.maxCards ?? 5,
+      maxTotalChars: input.loreBudget?.maxTotalChars ?? 600,
+      ...(input.loreBudget?.maxItemChars !== undefined
+        ? { maxItemChars: input.loreBudget.maxItemChars }
+        : {})
+    })
+    : null;
+  const loreBlock = formattedLore?.text
+    ? `\n【角色与世界观设定卡（请保持事实与气质一致，勿照搬整段中文）】\n${formattedLore.text}`
+    : (input.loreSummary?.trim() ? `\n- 背景设定参考：${input.loreSummary.trim()}` : '');
 
   return [
     `你是一位资深考研英语二命题专家，请命制一篇「阅读新题型 Part B · ${subtypeLabel}」试题。`,

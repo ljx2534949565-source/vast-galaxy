@@ -14,16 +14,16 @@
       aria-label="AI 助教悬浮球：轻点打开半屏抽屉，按住可拖动贴边"
       @click="onClickOrb"
     >
-      <view class="aao-orb-body" :class="{ 'is-busy': aiRuntime.hasBackgroundActivity }">
+      <view class="aao-orb-body" :class="{ 'is-busy': orbBusy }">
         <view class="aao-orb-ring" aria-hidden="true" />
         <AppIcon class="aao-orb-icon" name="sparkles" :size="22" />
-        <!-- 运行态或未读完成态：汇总 totalUnreadCount > 0 || runningSessionCount > 0（含小剧场） -->
+        <!-- 聚合 AI 对话、小剧场与真题工坊后台任务：有未读亮醒目红点，否则运行中亮琥珀呼吸点 -->
         <view
-          v-if="aiRuntime.totalUnreadCount > 0 || aiRuntime.runningSessionCount > 0 || aiRuntime.unreadStoryCount > 0 || aiRuntime.storyRunning"
+          v-if="orbUnreadCount > 0 || orbBusy"
           class="aao-orb-dot"
           :class="{
-            'is-unread': aiRuntime.totalUnreadCount > 0 || aiRuntime.unreadStoryCount > 0,
-            'is-running': aiRuntime.totalUnreadCount === 0 && aiRuntime.unreadStoryCount === 0 && (aiRuntime.runningSessionCount > 0 || aiRuntime.storyRunning)
+            'is-unread': orbUnreadCount > 0,
+            'is-running': orbUnreadCount === 0 && orbBusy
           }"
           aria-hidden="true"
         />
@@ -33,11 +33,13 @@
     <!-- 半屏透视玻璃抽屉：z-index 420，低于 ConfirmDialog(999) 且高于 380 系列弹窗 -->
     <view
       v-if="drawerMounted"
+      ref="drawerMaskEl"
       class="aao-drawer-mask"
       :class="{ 'is-open': drawerOpen }"
       @click="closeDrawer"
     >
       <view
+        ref="drawerEl"
         class="aao-drawer glass-card"
         :class="{ 'is-open': drawerOpen, 'is-handle-dragging': drawerDragging }"
         :style="drawerDynamicStyle"
@@ -165,6 +167,18 @@
           </view>
         </view>
 
+        <!-- 真题工坊后台状态条（后台出题/精批中或结果就绪时出现，点击直达真题工坊） -->
+        <button
+          v-if="examHasBgActivity || examUnreadCount > 0"
+          class="aao-exam-banner"
+          :class="{ 'is-ready': examUnreadCount > 0 && !examHasBgActivity }"
+          @click="goExamStudio"
+        >
+          <view class="aao-exam-dot" :class="{ 'is-unread': examUnreadCount > 0, 'is-running': examHasBgActivity && examUnreadCount === 0 }" aria-hidden="true" />
+          <text class="aao-exam-banner-text">真题工坊 · {{ examBgSummary }}</text>
+          <text class="aao-exam-banner-go">查看 ›</text>
+        </button>
+
         <!-- ═══ 模式 1：AI 对话 ═══ -->
         <template v-if="aiRuntime.orbMode === 'chat'">
           <!-- 轻巧多会话切换条 + 新话题按钮（与全屏 AiPanel 严格同脑） -->
@@ -242,166 +256,176 @@
             >{{ q }}</button>
           </view>
 
-          <!-- 消息列表（零 v-html / innerHTML；启用 content-visibility: auto） -->
-          <view ref="msgListEl" class="aao-msg-list">
-            <view v-if="messages.length === 0" class="aao-empty">
-              <view class="aao-empty-icon">
-                <AppIcon name="sparkles" :size="20" />
-              </view>
-              <text class="aao-empty-title">
-                {{ hasAnyEngine ? '随时问我，与全屏对话实时同步' : '还未连接可用 AI 引擎' }}
-              </text>
-              <text class="aao-empty-sub">
-                {{
-                  hasAnyEngine
-                    ? (contextEnabled ? '已自动挂载上方页面视野，收起抽屉后台仍继续回复。' : '当前为纯净对话模式，不会读取当前页面或题干。')
-                    : '请先在「AI」页开启联网总开关并配置云端 API，或加载离线 GGUF 本地模型。'
-                }}
-              </text>
-            </view>
-
-            <view
-              v-for="msg in messages"
-              :key="msg.id"
-              class="aao-msg-item"
-              :class="`is-${msg.role}`"
-            >
-              <text
-                v-if="msg.role === 'user' && msg.contextLabel"
-                class="aao-msg-ctx-tag"
-              >{{ msg.contextLabel }}</text>
-
-              <view class="aao-bubble" :class="{ 'is-error': msg.failed }">
-                <ChatImageThumbnails
-                  v-if="msg.images && msg.images.length"
-                  :images="msg.images"
-                  :compact="true"
-                />
-                <view v-if="msg.role === 'assistant' && msg.pending && !msg.content" class="aao-thinking">
-                  <text class="aao-thinking-text">{{ aiRuntime.chatStatusText || '思考中…' }}</text>
-                  <view class="aao-dot" />
-                  <view class="aao-dot aao-dot-2" />
-                  <view class="aao-dot aao-dot-3" />
+          <!-- 消息列表（零 v-html / innerHTML；最新 15 条禁用 content-visibility 确保滚底精准） -->
+          <view class="aao-msg-stage">
+            <view ref="msgListEl" class="aao-msg-list" @scroll="onMsgListScroll">
+              <view ref="msgContentEl" class="aao-msg-content">
+                <view v-if="messages.length === 0" class="aao-empty">
+                  <view class="aao-empty-icon">
+                    <AppIcon name="sparkles" :size="20" />
+                  </view>
+                  <text class="aao-empty-title">
+                    {{ hasAnyEngine ? '随时问我，与全屏对话实时同步' : '还未连接可用 AI 引擎' }}
+                  </text>
+                  <text class="aao-empty-sub">
+                    {{
+                      hasAnyEngine
+                        ? (contextEnabled ? '已自动挂载上方页面视野，收起抽屉后台仍继续回复。' : '当前为纯净对话模式，不会读取当前页面或题干。')
+                        : '请先在「AI」页开启联网总开关并配置云端 API，或加载离线 GGUF 本地模型。'
+                    }}
+                  </text>
                 </view>
 
-                <view v-else-if="msg.content || msg.pending" class="aao-rich-body">
-                  <SafeMarkdownView :content="msg.content" />
+                <view
+                  v-for="(msg, msgIdx) in messages"
+                  :key="msg.id"
+                  class="aao-msg-item"
+                  :class="[`is-${msg.role}`, { 'is-older-msg': messages.length > 30 && msgIdx < messages.length - 15 }]"
+                >
                   <text
-                    v-if="msg.pending"
-                    class="aao-cursor"
-                    aria-hidden="true"
-                  >▍</text>
-                </view>
-              </view>
+                    v-if="msg.role === 'user' && msg.contextLabel"
+                    class="aao-msg-ctx-tag"
+                  >{{ msg.contextLabel }}</text>
 
-              <!-- AI 工具执行回执卡（零重复动词前缀；写操作带一键撤销按钮） -->
-              <view
-                v-for="rc in msg.receipts || []"
-                :key="rc.id"
-                class="aao-receipt-card"
-                :class="{
-                  'is-write': rc.group === 'write' && rc.ok,
-                  'is-fail': !rc.ok,
-                  'is-undone': rc.undone
-                }"
-              >
-                <view class="aao-receipt-main">
-                  <AppIcon
-                    v-if="receiptDisplay(rc).showReadIcon"
-                    class="aao-receipt-icon"
-                    name="check"
-                    :size="12"
-                  />
-                  <text
-                    v-if="receiptDisplay(rc).tag"
-                    class="aao-receipt-tag"
-                  >{{ receiptDisplay(rc).tag }}</text>
-                  <text class="aao-receipt-text">{{ receiptDisplay(rc).text }}</text>
-                </view>
-                <button
-                  v-if="rc.group === 'write' && rc.ok && rc.undoPayload"
-                  class="aao-undo-btn"
-                  :disabled="rc.undone"
-                  @click="onUndoReceipt(msg.id, rc.id)"
-                >{{ rc.undone ? '已撤销' : '撤销' }}</button>
-              </view>
+                  <view class="aao-bubble" :class="{ 'is-error': msg.failed }">
+                    <ChatImageThumbnails
+                      v-if="msg.images && msg.images.length"
+                      :images="msg.images"
+                      :compact="true"
+                    />
+                    <view v-if="msg.role === 'assistant' && msg.pending && !msg.content" class="aao-thinking">
+                      <text class="aao-thinking-text">{{ aiRuntime.chatStatusText || '思考中…' }}</text>
+                      <view class="aao-dot" />
+                      <view class="aao-dot aao-dot-2" />
+                      <view class="aao-dot aao-dot-3" />
+                    </view>
 
-              <!-- 联网搜索参考来源（零 v-html） -->
-              <view
-                v-if="msg.role === 'assistant' && msg.sources && msg.sources.length"
-                class="aao-sources-box"
-              >
-                <text class="aao-sources-head">参考来源（{{ msg.sources.length }}）</text>
-                <view class="aao-sources-list">
-                  <button
-                    v-for="(src, sIdx) in msg.sources"
-                    :key="`${msg.id}_src_${sIdx}`"
-                    class="aao-source-chip"
-                    @click="openOrCopySource(src)"
+                    <view v-else-if="msg.content || msg.pending" class="aao-rich-body">
+                      <SafeMarkdownView :content="msg.role === 'assistant' ? formatDisplayContent(msg.content) : msg.content" />
+                      <text
+                        v-if="msg.pending"
+                        class="aao-cursor"
+                        aria-hidden="true"
+                      >▍</text>
+                    </view>
+                  </view>
+
+                  <!-- AI 工具执行回执卡（零重复动词前缀；写操作带一键撤销按钮） -->
+                  <view
+                    v-for="rc in msg.receipts || []"
+                    :key="rc.id"
+                    class="aao-receipt-card"
+                    :class="{
+                      'is-write': rc.group === 'write' && rc.ok,
+                      'is-fail': !rc.ok,
+                      'is-undone': rc.undone
+                    }"
                   >
-                    <text class="aao-source-title">{{ src.title || src.url || '参考链接' }}</text>
-                    <text v-if="src.url" class="aao-source-host">{{ formatSourceHost(src.url) }}</text>
-                  </button>
+                    <view class="aao-receipt-main">
+                      <AppIcon
+                        v-if="receiptDisplay(rc).showReadIcon"
+                        class="aao-receipt-icon"
+                        name="check"
+                        :size="12"
+                      />
+                      <text
+                        v-if="receiptDisplay(rc).tag"
+                        class="aao-receipt-tag"
+                      >{{ receiptDisplay(rc).tag }}</text>
+                      <text class="aao-receipt-text">{{ receiptDisplay(rc).text }}</text>
+                    </view>
+                    <button
+                      v-if="rc.group === 'write' && rc.ok && rc.undoPayload"
+                      class="aao-undo-btn"
+                      :disabled="rc.undone"
+                      @click="onUndoReceipt(msg.id, rc.id)"
+                    >{{ rc.undone ? '已撤销' : '撤销' }}</button>
+                  </view>
+
+                  <!-- 联网搜索参考来源（零 v-html） -->
+                  <view
+                    v-if="msg.role === 'assistant' && msg.sources && msg.sources.length"
+                    class="aao-sources-box"
+                  >
+                    <text class="aao-sources-head">参考来源（{{ msg.sources.length }}）</text>
+                    <view class="aao-sources-list">
+                      <button
+                        v-for="(src, sIdx) in msg.sources"
+                        :key="`${msg.id}_src_${sIdx}`"
+                        class="aao-source-chip"
+                        @click="openOrCopySource(src)"
+                      >
+                        <text class="aao-source-title">{{ src.title || src.url || '参考链接' }}</text>
+                        <text v-if="src.url" class="aao-source-host">{{ formatSourceHost(src.url) }}</text>
+                      </button>
+                    </view>
+                  </view>
+
+                  <!-- 失败气泡重试按钮 -->
+                  <view
+                    v-if="msg.role === 'assistant' && msg.failed && !msg.pending"
+                    class="aao-msg-actions"
+                  >
+                    <button
+                      class="aao-retry-btn"
+                      :disabled="generating"
+                      @click="retryLastFailed"
+                    >重试</button>
+                  </view>
+
+                  <!-- 助手回复操作栏：收藏 / 朗读 / 复制 -->
+                  <view
+                    v-if="msg.role === 'assistant' && !msg.pending && !msg.failed && msg.content.trim()"
+                    class="aao-msg-actions"
+                  >
+                    <button
+                      class="aao-msg-act-btn"
+                      :class="{ 'is-fav': isReplyFavorited(msg) }"
+                      :aria-label="isReplyFavorited(msg) ? '取消收藏这条回复' : '收藏这条回复'"
+                      @click="toggleFavoriteReply(msg)"
+                    >
+                      <text>{{ isReplyFavorited(msg) ? '★ 已收藏' : '☆ 收藏' }}</text>
+                    </button>
+                    <button
+                      class="aao-msg-act-btn"
+                      :class="{ 'is-active': speakingId === msg.id }"
+                      :aria-label="speakingId === msg.id ? '停止朗读' : '朗读这条回复'"
+                      @click="toggleSpeakReply(msg)"
+                    >
+                      <AppIcon name="volume" :size="12" />
+                      <text>{{ speakingId === msg.id ? '停止' : '朗读' }}</text>
+                    </button>
+                    <button
+                      class="aao-msg-act-btn"
+                      @click="copyPlainText(msg.content, '已复制回复')"
+                    >复制</button>
+                    <button
+                      v-if="hasTranscribedReading(msg.content)"
+                      class="aao-msg-act-btn is-import"
+                      @click="importReadingToExam(msg.content)"
+                    >📄 一键导入真题工坊</button>
+                  </view>
+
+                  <!-- 截断一键续写提示条 -->
+                  <view
+                    v-if="msg.role === 'assistant' && msg.truncated && !msg.pending && !generating && msg.content"
+                    class="aao-continue-row"
+                  >
+                    <text class="aao-continue-hint">回复因长度上限截断</text>
+                    <button
+                      class="aao-continue-btn"
+                      @click="continueMessage(msg.id)"
+                    >继续生成 / 续写</button>
+                  </view>
                 </view>
               </view>
-
-              <!-- 失败气泡重试按钮 -->
-              <view
-                v-if="msg.role === 'assistant' && msg.failed && !msg.pending"
-                class="aao-msg-actions"
-              >
-                <button
-                  class="aao-retry-btn"
-                  :disabled="generating"
-                  @click="retryLastFailed"
-                >重试</button>
-              </view>
-
-              <!-- 助手回复操作栏：收藏 / 朗读 / 复制 -->
-              <view
-                v-if="msg.role === 'assistant' && !msg.pending && !msg.failed && msg.content.trim()"
-                class="aao-msg-actions"
-              >
-                <button
-                  class="aao-msg-act-btn"
-                  :class="{ 'is-fav': isReplyFavorited(msg) }"
-                  :aria-label="isReplyFavorited(msg) ? '取消收藏这条回复' : '收藏这条回复'"
-                  @click="toggleFavoriteReply(msg)"
-                >
-                  <text>{{ isReplyFavorited(msg) ? '★ 已收藏' : '☆ 收藏' }}</text>
-                </button>
-                <button
-                  class="aao-msg-act-btn"
-                  :class="{ 'is-active': speakingId === msg.id }"
-                  :aria-label="speakingId === msg.id ? '停止朗读' : '朗读这条回复'"
-                  @click="toggleSpeakReply(msg)"
-                >
-                  <AppIcon name="volume" :size="12" />
-                  <text>{{ speakingId === msg.id ? '停止' : '朗读' }}</text>
-                </button>
-                <button
-                  class="aao-msg-act-btn"
-                  @click="copyPlainText(msg.content, '已复制回复')"
-                >复制</button>
-                <button
-                  v-if="hasTranscribedReading(msg.content)"
-                  class="aao-msg-act-btn is-import"
-                  @click="importReadingToExam(msg.content)"
-                >📄 一键导入真题工坊</button>
-              </view>
-
-              <!-- 截断一键续写提示条 -->
-              <view
-                v-if="msg.role === 'assistant' && msg.truncated && !msg.pending && !generating && msg.content"
-                class="aao-continue-row"
-              >
-                <text class="aao-continue-hint">回复因长度上限截断</text>
-                <button
-                  class="aao-continue-btn"
-                  @click="continueMessage(msg.id)"
-                >继续生成 / 续写</button>
-              </view>
             </view>
+            <button
+              v-if="!autoFollow && messages.length > 0"
+              class="aao-scroll-bottom-pill"
+              aria-label="回到底部"
+              @click="scrollToBottom(true)"
+            >回到底部 ↓</button>
           </view>
 
           <!-- 输入区上方轻量联网搜索 + 思考强度快捷开关 + 运行态提示 -->
@@ -453,7 +477,7 @@
           <view class="aao-input-bar">
             <button
               class="aao-img-btn"
-              :class="{ 'is-has': pendingImages.length > 0, 'is-off': !lab.visionSupported }"
+              :class="{ 'is-has': pendingImages.length > 0, 'is-off': !orbVisionSupported }"
               :disabled="generating || uploadingImage"
               aria-label="添加图片"
               @click="onClickImageBtn"
@@ -686,7 +710,7 @@ import ChatImageBar from '@/components/ChatImageBar.vue';
 import ChatImageThumbnails from '@/components/ChatImageThumbnails.vue';
 import SafeMarkdownView from '@/components/SafeMarkdownView.vue';
 import StoryTheaterModal from '@/components/StoryTheaterModal.vue';
-import { REASONING_EFFORT_OPTIONS, normalizeReasoningEffort } from '@/utils/ai';
+import { REASONING_EFFORT_OPTIONS, getVisionStatus, isValidApiKey, normalizeReasoningEffort } from '@/utils/ai';
 import { useTTS } from '@/composables/useTTS';
 import { getRareMeaning } from '@/data/rareMeanings';
 import { useAiContextStore } from '@/stores/aiContext';
@@ -703,14 +727,17 @@ import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
 import { formatToolReceiptDisplay } from '@/utils/aiAgentTools';
 import { AI_TOOL_META, getActiveAiToolIds } from '@/utils/aiComplexity';
+import { useBackOverlay } from '@/utils/backNav';
 import {
   MAX_CHAT_ATTACHMENTS,
   extractTranscribedReading,
   savePendingExamImport,
+  stripExamImportBlock,
   type ChatImageRef
 } from '@/utils/chatContracts';
-import { deleteImage, saveImage } from '@/utils/imageStore';
+import { deleteImage, deleteImages, saveImage } from '@/utils/imageStore';
 import { compressChatImageFile, extractClipboardImageFiles, pickChatImageFiles } from '@/utils/photo';
+import { useScrollLock } from '@/utils/scrollLock';
 import { resolveWebSearchEndpoint } from '@/utils/webSearch';
 import type { WordItem } from '@/utils/quiz';
 import {
@@ -763,13 +790,17 @@ const aiRuntime = useAiRuntimeStore();
 const { speak, stop: stopTTS } = useTTS();
 
 const orbEl = ref<HTMLElement | null>(null);
+const drawerMaskEl = ref<HTMLElement | null>(null);
+const drawerEl = ref<HTMLElement | null>(null);
 const handleBarEl = ref<HTMLElement | null>(null);
 const msgListEl = ref<HTMLElement | null>(null);
+const msgContentEl = ref<HTMLElement | null>(null);
 
 const isDragging = ref(false);
 const isSnapping = ref(false);
 const drawerMounted = ref(false);
 const drawerOpen = ref(false);
+const autoFollow = ref(true);
 
 /* ── 抽屉顶部拖动杠：三档吸附（56vh / 82vh / 92vh）+ 下滑最小化 ── */
 type DrawerHeightTier = 'half' | 'tall' | 'full';
@@ -829,6 +860,58 @@ const hasAnyEngine = computed(() => hasCloud.value || hasLocal.value);
 const canSwitchEngine = computed(() => hasCloud.value && hasLocal.value);
 const activeEngine = computed(() => aiRuntime.activeChatEngine);
 const activeStoryEngine = computed(() => aiRuntime.activeStoryEngine);
+
+const orbVisionStatus = computed(() =>
+  getVisionStatus(lab.ai, {
+    preferCloud: activeEngine.value === 'cloud' || (lab.ai.network === true && isValidApiKey(lab.ai.apiKey).ok)
+  })
+);
+const orbVisionSupported = computed(() => orbVisionStatus.value.supported);
+
+/* ── 悬浮球聚合真题工坊后台运行态与未读红点（Bug #7） ── */
+const examHasBgActivity = computed(() =>
+  Boolean((exam as { hasBackgroundActivity?: boolean }).hasBackgroundActivity ?? (exam.generating || exam.grading))
+);
+const examUnreadCount = computed(() => {
+  const total = (exam as { totalUnreadCount?: number }).totalUnreadCount;
+  if (typeof total === 'number') return total;
+  return (exam.unreadReadyCount || 0) + ((exam as { unreadGradedCount?: number }).unreadGradedCount || 0);
+});
+const examBgSummary = computed(() => {
+  const text = (exam as { backgroundSummaryText?: string }).backgroundSummaryText;
+  if (typeof text === 'string' && text.trim()) return text.trim();
+  if (exam.generating) return '后台出题中…';
+  if (exam.grading) return '后台精批中…';
+  if (examUnreadCount.value > 0) return '新真题/精批已就绪 · 点击查看';
+  return '';
+});
+const orbBusy = computed(() => aiRuntime.hasBackgroundActivity || examHasBgActivity.value);
+const orbUnreadCount = computed(() =>
+  aiRuntime.totalUnreadCount + aiRuntime.unreadStoryCount + examUnreadCount.value
+);
+
+function isCurrentPageExam(): boolean {
+  try {
+    if (typeof getCurrentPages === 'function') {
+      const pages = getCurrentPages();
+      const top = pages[pages.length - 1] as { route?: string } | undefined;
+      return String(top?.route || '').includes('pages/exam/exam');
+    }
+  } catch {
+    // 忽略非 uni 环境异常
+  }
+  return false;
+}
+
+function goExamStudio() {
+  closeDrawer();
+  if (isCurrentPageExam()) return;
+  uni.navigateTo({ url: '/pages/exam/exam' });
+}
+
+function formatDisplayContent(raw: string): string {
+  return stripExamImportBlock(raw);
+}
 
 const engineStatusText = computed(() => {
   if (hasCloud.value) return '云端通道就绪';
@@ -1090,7 +1173,10 @@ function switchMode(mode: 'chat' | 'story') {
   if (mode === 'story' && aiRuntime.storyWordPool.length === 0) {
     aiRuntime.refreshStoryWords();
   }
-  if (mode === 'chat') scrollToBottom();
+  if (mode === 'chat') {
+    scrollToBottom(true);
+    void nextTick(() => bindMsgResizeObserver());
+  }
 }
 
 function expandActiveMode() {
@@ -1167,7 +1253,7 @@ async function onDeleteSession(sessionId: string) {
 
 /* ── 悬浮球多模态图片输入与纸质转录导入 ── */
 function promptVisionUnsupported() {
-  const reason = lab.visionReason || '当前配置不支持识图，请切换支持识图的云端模型或在配置中开启识图。';
+  const reason = orbVisionStatus.value.reason || lab.visionReason || '当前配置不支持识图，请切换支持识图的云端模型或在配置中开启识图。';
   uni.showModal({
     title: '当前配置暂不支持识图',
     content: reason,
@@ -1177,7 +1263,7 @@ function promptVisionUnsupported() {
 }
 
 function onClickImageBtn() {
-  if (!lab.visionSupported) {
+  if (!orbVisionSupported.value) {
     imageMenuOpen.value = false;
     promptVisionUnsupported();
     return;
@@ -1191,7 +1277,7 @@ function onClickImageBtn() {
 
 async function appendCompressedImageFiles(files: File[]) {
   if (!files.length) return;
-  if (!lab.visionSupported) {
+  if (!orbVisionSupported.value) {
     promptVisionUnsupported();
     return;
   }
@@ -1224,7 +1310,7 @@ async function appendCompressedImageFiles(files: File[]) {
 
 async function pickImages(mode: 'camera' | 'album') {
   imageMenuOpen.value = false;
-  if (!lab.visionSupported) {
+  if (!orbVisionSupported.value) {
     promptVisionUnsupported();
     return;
   }
@@ -1250,14 +1336,19 @@ async function onQuickImageSend(promptText: string) {
   if (generating.value || uploadingImage.value || pendingImages.value.length === 0) return;
   imageMenuOpen.value = false;
   const imgs = [...pendingImages.value];
-  pendingImages.value = [];
-  inputText.value = '';
+  const prevCount = aiRuntime.messages.length;
   scrollToBottom(true);
-  await aiRuntime.sendMessage(promptText, {
+  const sendTask = aiRuntime.sendMessage(promptText, {
     engine: activeEngine.value,
     source: 'orb',
     images: imgs
   });
+  // sendMessage 同步启动并写入用户消息后再清空待发图，避免被拒发时丢图
+  if (aiRuntime.sending || aiRuntime.messages.length > prevCount) {
+    pendingImages.value = [];
+    inputText.value = '';
+  }
+  await sendTask;
   scrollToBottom(false);
 }
 
@@ -1290,6 +1381,12 @@ function importReadingToExam(content: string) {
     return;
   }
   closeDrawer();
+  if (isCurrentPageExam()) {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('ky-exam-pending-import'));
+    }
+    return;
+  }
   uni.navigateTo({ url: '/pages/exam/exam?autoImport=1' });
 }
 
@@ -1316,26 +1413,30 @@ async function onSend(arg?: unknown) {
   if (!prompt && imgs.length === 0) return;
   if ((generating.value && !forceInterrupt) || uploadingImage.value) return;
   imageMenuOpen.value = false;
-  inputText.value = '';
-  pendingImages.value = [];
+  const prevCount = aiRuntime.messages.length;
   scrollToBottom(true);
-  await aiRuntime.sendMessage(prompt, {
+  const sendTask = aiRuntime.sendMessage(prompt, {
     engine: activeEngine.value,
     source: 'orb',
     forceInterrupt,
     ...(imgs.length > 0 ? { images: imgs } : {})
   });
+  if (aiRuntime.sending || aiRuntime.messages.length > prevCount) {
+    inputText.value = '';
+    pendingImages.value = [];
+  }
+  await sendTask;
   scrollToBottom(false);
 }
 
 async function retryLastFailed() {
   if (generating.value) return;
-  scrollToBottom();
+  scrollToBottom(true);
   await aiRuntime.retryLastFailed({
     engine: activeEngine.value,
     source: 'orb'
   });
-  scrollToBottom();
+  scrollToBottom(false);
 }
 
 async function continueMessage(msgId: string) {
@@ -1344,7 +1445,7 @@ async function continueMessage(msgId: string) {
     engine: activeEngine.value,
     source: 'orb'
   });
-  scrollToBottom();
+  scrollToBottom(false);
 }
 
 /* ── 纯 GPU 拖动与边缘吸附 ── */
@@ -1785,6 +1886,118 @@ function unbindHandleListeners() {
   }
 }
 
+/* ── 抽屉遮罩防滚动穿透守卫（Bug #5） + 消息区 ResizeObserver 粘性贴底（Bug #4） ── */
+let boundMaskEl: HTMLElement | null = null;
+let boundDrawerEl: HTMLElement | null = null;
+let msgResizeObserver: ResizeObserver | null = null;
+let maskTouchStartX = 0;
+let maskTouchStartY = 0;
+
+function resolveDomEl(elRef: { value: unknown }, fallbackSelector: string): HTMLElement | null {
+  const raw = elRef.value as { $el?: unknown } | null;
+  if (raw instanceof HTMLElement) return raw;
+  if (raw?.$el instanceof HTMLElement) return raw.$el;
+  return typeof document !== 'undefined'
+    ? (document.querySelector(fallbackSelector) as HTMLElement | null)
+    : null;
+}
+
+function onMaskTouchStart(ev: TouchEvent) {
+  const t = ev.touches?.[0];
+  if (!t) return;
+  maskTouchStartX = t.clientX;
+  maskTouchStartY = t.clientY;
+}
+
+function onMaskTouchMove(ev: TouchEvent) {
+  const t = ev.touches?.[0];
+  if (!t) return;
+  const dx = t.clientX - maskTouchStartX;
+  const dy = t.clientY - maskTouchStartY;
+  const target = ev.target instanceof HTMLElement ? ev.target : null;
+
+  // 允许图片预览条 / 快捷胶囊 / 宽表格 / 代码块横向滑动
+  if (target && Math.abs(dx) > Math.abs(dy)) {
+    const hScroller = target.closest('.cib-strip, .aao-quick-row, .md-table, .md-pre, .aao-code-block');
+    if (hScroller) return;
+  }
+
+  const vScroller = target?.closest('.aao-msg-list, .aao-story-scroll, .aao-ss-list') as HTMLElement | null;
+  if (!vScroller) {
+    if (ev.cancelable) ev.preventDefault();
+    return;
+  }
+
+  const scrollable = vScroller.scrollHeight > vScroller.clientHeight + 1;
+  if (!scrollable) {
+    if (ev.cancelable) ev.preventDefault();
+    return;
+  }
+  const atTop = vScroller.scrollTop <= 0;
+  const atBottom = vScroller.scrollTop + vScroller.clientHeight >= vScroller.scrollHeight - 1;
+  if ((atTop && dy > 0) || (atBottom && dy < 0)) {
+    if (ev.cancelable) ev.preventDefault();
+  }
+}
+
+function onDrawerTransitionEnd(ev: TransitionEvent) {
+  if (ev.target !== boundDrawerEl) return;
+  if (ev.propertyName !== 'transform' && ev.propertyName !== 'height') return;
+  if (drawerOpen.value && aiRuntime.orbMode === 'chat' && autoFollow.value) {
+    applyScrollToBottom();
+  }
+}
+
+function bindMaskAndDrawerGuards() {
+  const mask = resolveDomEl(drawerMaskEl, '.aao-drawer-mask');
+  if (mask && mask !== boundMaskEl) {
+    unbindMaskAndDrawerGuards();
+    boundMaskEl = mask;
+    mask.addEventListener('touchstart', onMaskTouchStart, { passive: true });
+    mask.addEventListener('touchmove', onMaskTouchMove, { passive: false });
+  }
+  const drawer = resolveDomEl(drawerEl, '.aao-drawer');
+  if (drawer && drawer !== boundDrawerEl) {
+    if (boundDrawerEl) boundDrawerEl.removeEventListener('transitionend', onDrawerTransitionEnd);
+    boundDrawerEl = drawer;
+    drawer.addEventListener('transitionend', onDrawerTransitionEnd);
+  }
+}
+
+function unbindMaskAndDrawerGuards() {
+  if (boundMaskEl) {
+    boundMaskEl.removeEventListener('touchstart', onMaskTouchStart);
+    boundMaskEl.removeEventListener('touchmove', onMaskTouchMove);
+    boundMaskEl = null;
+  }
+  if (boundDrawerEl) {
+    boundDrawerEl.removeEventListener('transitionend', onDrawerTransitionEnd);
+    boundDrawerEl = null;
+  }
+}
+
+function bindMsgResizeObserver() {
+  disconnectMsgResizeObserver();
+  if (typeof ResizeObserver === 'undefined') return;
+  const content = resolveDomEl(msgContentEl, '.aao-msg-content');
+  const list = resolveMsgListEl();
+  if (!content && !list) return;
+  msgResizeObserver = new ResizeObserver(() => {
+    if (!autoFollow.value) return;
+    if (!drawerOpen.value || aiRuntime.orbMode !== 'chat') return;
+    applyScrollToBottom();
+  });
+  if (content) msgResizeObserver.observe(content);
+  if (list) msgResizeObserver.observe(list);
+}
+
+function disconnectMsgResizeObserver() {
+  if (msgResizeObserver) {
+    msgResizeObserver.disconnect();
+    msgResizeObserver = null;
+  }
+}
+
 function mountDrawerAnim() {
   if (drawerUnmountTimer !== null) {
     clearTimeout(drawerUnmountTimer);
@@ -1793,9 +2006,12 @@ function mountDrawerAnim() {
   drawerDragging.value = false;
   drawerDragHeightPx.value = null;
   drawerDragTranslateY.value = 0;
+  autoFollow.value = true;
   drawerMounted.value = true;
   void nextTick(() => {
     bindHandleListeners();
+    bindMaskAndDrawerGuards();
+    bindMsgResizeObserver();
   });
   if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
     if (rafOpenId) window.cancelAnimationFrame(rafOpenId);
@@ -1803,11 +2019,12 @@ function mountDrawerAnim() {
       rafOpenId = window.requestAnimationFrame(() => {
         rafOpenId = 0;
         drawerOpen.value = true;
-        scrollToBottom();
+        scrollToBottom(true);
       });
     });
   } else {
     drawerOpen.value = true;
+    scrollToBottom(true);
   }
 }
 
@@ -1817,6 +2034,8 @@ function unmountDrawerAnim() {
     rafOpenId = 0;
   }
   unbindHandleListeners();
+  unbindMaskAndDrawerGuards();
+  disconnectMsgResizeObserver();
   drawerDragging.value = false;
   drawerDragHeightPx.value = null;
   drawerDragTranslateY.value = 0;
@@ -1843,35 +2062,32 @@ function applyScrollToBottom() {
   if (el) el.scrollTop = el.scrollHeight;
 }
 
-let scrollBottomTimers: Array<ReturnType<typeof setTimeout>> = [];
-function clearScrollBottomTimers() {
-  while (scrollBottomTimers.length) {
-    const t = scrollBottomTimers.pop();
-    if (t !== undefined) clearTimeout(t);
+function onMsgListScroll() {
+  const el = resolveMsgListEl();
+  if (!el) return;
+  const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+  if (dist > 72) {
+    autoFollow.value = false;
+  } else if (dist <= 48) {
+    autoFollow.value = true;
   }
 }
 
-function isMsgListNearBottom(): boolean {
-  const el = resolveMsgListEl();
-  if (!el) return true;
-  return el.scrollHeight - el.scrollTop - el.clientHeight <= 108;
-}
-
 function scrollToBottom(force = false) {
+  if (force) {
+    autoFollow.value = true;
+  }
   if (!force && (!aiRuntime.orbOpen || aiRuntime.orbMode !== 'chat')) return;
-  if (!force && !isMsgListNearBottom()) return;
-  clearScrollBottomTimers();
+  if (!autoFollow.value) return;
   nextTick(() => {
+    if (!autoFollow.value) return;
     applyScrollToBottom();
     if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
       window.requestAnimationFrame(() => {
+        if (!autoFollow.value) return;
         applyScrollToBottom();
-        window.requestAnimationFrame(() => applyScrollToBottom());
       });
     }
-    // 兼容抽屉高度/表格/数学公式在开窗动画完成后才定高
-    scrollBottomTimers.push(setTimeout(() => applyScrollToBottom(), 90));
-    scrollBottomTimers.push(setTimeout(() => applyScrollToBottom(), 240));
   });
 }
 
@@ -2004,7 +2220,6 @@ watch(
         triggerPendingDraft();
       }
     } else {
-      clearScrollBottomTimers();
       unmountDrawerAnim();
     }
   },
@@ -2016,22 +2231,39 @@ watch(
   (mode) => {
     if (aiRuntime.orbOpen && mode === 'chat') {
       scrollToBottom(true);
+      void nextTick(() => bindMsgResizeObserver());
     }
   }
 );
 
-/* ── 实时自动滚底（防抢滑） ── */
+/* ── 实时自动滚底（严格受 autoFollow 门控，含回执/来源/追问高度变化） ── */
 watch(
   () => {
     const last = aiRuntime.messages[aiRuntime.messages.length - 1];
-    return `${aiRuntime.activeSessionId}:${aiRuntime.messages.length}:${last?.content?.length ?? 0}`;
+    return `${aiRuntime.activeSessionId}:${aiRuntime.messages.length}:${last?.content?.length ?? 0}:${last?.receipts?.length ?? 0}:${last?.sources?.length ?? 0}:${last?.followUps?.length ?? 0}:${last?.truncated ? 1 : 0}:${last?.pending ? 1 : 0}`;
   },
   () => {
-    if (aiRuntime.orbOpen && aiRuntime.orbMode === 'chat') {
+    if (aiRuntime.orbOpen && aiRuntime.orbMode === 'chat' && autoFollow.value) {
       scrollToBottom(false);
     }
   }
 );
+
+/* ── 返回键拦截栈（内嵌菜单/会话浮层 430 优先于半屏抽屉 420）+ 底层滚动锁 ── */
+useBackOverlay(
+  () => drawerOpen.value && (sessionSheetOpen.value || imageMenuOpen.value),
+  () => {
+    if (sessionSheetOpen.value) closeSessionSheet();
+    else if (imageMenuOpen.value) imageMenuOpen.value = false;
+  },
+  { id: 'aao-inner-sheet', priority: 430, scope: 'global' }
+);
+useBackOverlay(
+  () => drawerOpen.value,
+  closeDrawer,
+  { id: 'aao-drawer', priority: 420, scope: 'global' }
+);
+useScrollLock(() => drawerOpen.value, 'aao-drawer');
 
 /* ── 隐身/显身切换时重绑拖动手势 ── */
 watch(
@@ -2064,10 +2296,17 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
-  // 绝不中断后台对话或小剧场任务，仅停止本地 TTS 与事件绑定
+  // 绝不中断后台对话或小剧场任务，仅停止本地 TTS、释放事件绑定并清理未发出的孤立图片
   stopSpeaking();
   unbindPointerListeners();
   unbindHandleListeners();
+  unbindMaskAndDrawerGuards();
+  disconnectMsgResizeObserver();
+  if (pendingImages.value.length > 0) {
+    const orphanIds = pendingImages.value.map((item) => item.imageId);
+    pendingImages.value = [];
+    void deleteImages(orphanIds);
+  }
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', onViewportResize);
     window.removeEventListener('paste', onPasteEvent);
@@ -2166,14 +2405,14 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 .aao-orb-dot.is-unread {
-  background: #22c55e;
+  background: #ef4444;
 }
 .aao-orb-dot.is-running {
   background: #f59e0b;
   animation: aao-dot-blink 1.1s ease-in-out infinite;
 }
 
-/* ── 半屏透视玻璃抽屉：z-index 420 ── */
+/* ── 半屏透视玻璃抽屉：z-index 420；外层 mask 用 padding-bottom 直接锚定软键盘顶边 ── */
 .aao-drawer-mask {
   position: fixed;
   inset: 0;
@@ -2181,6 +2420,9 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: flex-end;
   justify-content: center;
+  padding-bottom: var(--keyboard-height, 0px);
+  box-sizing: border-box;
+  overscroll-behavior: contain;
   background: rgba(10, 17, 27, 0.24);
   opacity: 0;
   transition: opacity 190ms ease;
@@ -2194,10 +2436,12 @@ onBeforeUnmount(() => {
   width: 100%;
   max-width: 740rpx;
   height: 56vh;
-  max-height: 94vh;
+  max-height: calc(100vh - var(--keyboard-height, 0px) - max(var(--inset-top, 0px), env(safe-area-inset-top, 0px)) - 24rpx);
+  overflow: hidden;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  padding: 0 22rpx calc(18rpx + max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)) + var(--keyboard-height, 0px));
+  padding: 0 22rpx calc(18rpx + max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
   border-radius: 34rpx 34rpx 0 0;
   border: 1rpx solid var(--line);
   border-bottom: 0;
@@ -2429,6 +2673,64 @@ onBeforeUnmount(() => {
 .aao-quick-chip:active { transform: scale(0.95); }
 .aao-quick-chip[disabled] { opacity: 0.45; }
 
+.aao-exam-banner {
+  flex: 0 0 auto;
+  width: 100%;
+  margin: 10rpx 0 2rpx;
+  padding: 10rpx 14rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid rgba(245, 158, 11, 0.36);
+  background: rgba(245, 158, 11, 0.12);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  line-height: 1.3;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.aao-exam-banner::after { border: 0; }
+.aao-exam-banner:active { transform: scale(0.985); opacity: 0.86; }
+.aao-exam-banner.is-ready {
+  border-color: rgba(239, 68, 68, 0.38);
+  background: rgba(239, 68, 68, 0.10);
+}
+.aao-exam-dot {
+  flex: 0 0 auto;
+  width: 11rpx;
+  height: 11rpx;
+  border-radius: 50%;
+}
+.aao-exam-dot.is-unread {
+  background: #ef4444;
+}
+.aao-exam-dot.is-running {
+  background: #f59e0b;
+  animation: aao-dot-blink 1.1s ease-in-out infinite;
+}
+.aao-exam-banner-text {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  font-size: 19rpx;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aao-exam-banner-go {
+  flex: 0 0 auto;
+  color: var(--accent-ink);
+  font-size: 18rpx;
+  font-weight: 740;
+}
+
+.aao-msg-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .aao-msg-list {
   flex: 1;
   min-height: 0;
@@ -2436,10 +2738,32 @@ onBeforeUnmount(() => {
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
   padding: 8rpx 2rpx 12rpx;
+}
+.aao-msg-content {
+  min-height: 100%;
   display: flex;
   flex-direction: column;
   gap: 12rpx;
 }
+.aao-scroll-bottom-pill {
+  position: absolute;
+  right: 10rpx;
+  bottom: 10rpx;
+  z-index: 6;
+  margin: 0;
+  padding: 7rpx 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.42);
+  background: var(--surface-strong);
+  color: var(--accent-ink);
+  font-size: 18rpx;
+  font-weight: 720;
+  line-height: 1.25;
+  box-shadow: 0 8rpx 20rpx -8rpx var(--shadow-dark);
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.aao-scroll-bottom-pill::after { border: 0; }
+.aao-scroll-bottom-pill:active { transform: scale(0.94); }
 
 .aao-empty {
   margin: auto 0;
@@ -2476,6 +2800,8 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 7rpx;
+}
+.aao-msg-item.is-older-msg {
   content-visibility: auto;
   contain-intrinsic-size: auto 96px;
 }
@@ -3133,6 +3459,8 @@ onBeforeUnmount(() => {
   opacity: 0.88;
 }
 .aao-input-bar {
+  width: 100%;
+  overflow: visible;
   display: flex;
   align-items: flex-end;
   gap: 10rpx;
@@ -3141,8 +3469,9 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
 }
 .aao-input {
-  flex: 1;
+  width: 0;
   min-width: 0;
+  flex: 1 1 0%;
   min-height: 70rpx;
   max-height: 180rpx;
   padding: 14rpx 18rpx;
@@ -3417,6 +3746,7 @@ onBeforeUnmount(() => {
 .aao-img-menu-btn::after { border: 0; }
 .aao-img-btn {
   position: relative;
+  overflow: visible;
   flex: 0 0 auto;
   width: 64rpx;
   height: 64rpx;
@@ -3479,6 +3809,12 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
+html.keyboard-open .ai-agent-orb-root .aao-drawer {
+  padding-bottom: 14rpx;
+}
+html.keyboard-open .ai-agent-orb-root .aao-quick-row {
+  display: none;
+}
 html.is-wide .ai-agent-orb-root .aao-drawer {
   max-width: 820rpx;
   border-radius: 30rpx 30rpx 0 0;

@@ -21,6 +21,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -65,6 +66,14 @@ public class CloudStreamPlugin extends Plugin {
             this.requestId = requestId;
             this.seq = seq;
         }
+    }
+
+    /** 流式 delta.tool_calls 按 index 增量拼装槽位 */
+    private static final class ToolCallAcc {
+        String id = "";
+        String type = "function";
+        final StringBuilder name = new StringBuilder();
+        final StringBuilder arguments = new StringBuilder();
     }
 
     /**
@@ -121,6 +130,8 @@ public class CloudStreamPlugin extends Plugin {
         worker.execute(() -> {
             HttpURLConnection conn = null;
             StringBuilder full = new StringBuilder();
+            TreeMap<Integer, ToolCallAcc> toolCallsMap = new TreeMap<>();
+            boolean emittedToolCallStart = false;
             String finishReason = null;
             try {
                 if (!isSlotActive(slot)) {
@@ -200,6 +211,10 @@ public class CloudStreamPlugin extends Plugin {
                         full.append(content);
                         emitToken(slot, hasExplicitReqId, content);
                     }
+                    if (mergeToolCallsFromJson(trimmedJson, toolCallsMap) && !emittedToolCallStart) {
+                        emittedToolCallStart = true;
+                        emitToolCallStart(slot, hasExplicitReqId);
+                    }
                 } else {
                     boolean sawSseData = false;
                     StringBuilder rawFallback = new StringBuilder();
@@ -223,6 +238,10 @@ public class CloudStreamPlugin extends Plugin {
                                     full.append(piece);
                                     emitToken(slot, hasExplicitReqId, piece);
                                 }
+                                if (mergeToolCallsFromJson(data, toolCallsMap) && !emittedToolCallStart) {
+                                    emittedToolCallStart = true;
+                                    emitToolCallStart(slot, hasExplicitReqId);
+                                }
                             } else if (!sawSseData && rawFallback.length() < MAX_NON_SSE_BODY_BYTES) {
                                 rawFallback.append(line).append('\n');
                             }
@@ -230,7 +249,7 @@ public class CloudStreamPlugin extends Plugin {
                     }
 
                     // 兜底：响应头未标 application/json 但实际吐出整段普通 JSON（无 data: 行）
-                    if (isSlotActive(slot) && !sawSseData && full.length() == 0 && rawFallback.length() > 0) {
+                    if (isSlotActive(slot) && !sawSseData && full.length() == 0 && toolCallsMap.isEmpty() && rawFallback.length() > 0) {
                         String rawText = rawFallback.toString().trim();
                         String fr = extractFinishReason(rawText);
                         if (fr != null) finishReason = fr;
@@ -238,6 +257,10 @@ public class CloudStreamPlugin extends Plugin {
                         if (content != null && !content.isEmpty()) {
                             full.append(content);
                             emitToken(slot, hasExplicitReqId, content);
+                        }
+                        if (mergeToolCallsFromJson(rawText, toolCallsMap) && !emittedToolCallStart) {
+                            emittedToolCallStart = true;
+                            emitToolCallStart(slot, hasExplicitReqId);
                         }
                     }
                 }
@@ -247,11 +270,13 @@ public class CloudStreamPlugin extends Plugin {
                     return;
                 }
 
+                JSONArray assembledToolCalls = buildAssembledToolCalls(toolCallsMap);
                 boolean truncated = "length".equalsIgnoreCase(finishReason);
                 JSObject done = new JSObject();
                 if (hasExplicitReqId) done.put("requestId", slotId);
                 done.put("text", "");
                 done.put("done", true);
+                if (assembledToolCalls.length() > 0) done.put("hasToolCalls", true);
                 if (finishReason != null) done.put("finishReason", finishReason);
                 done.put("truncated", truncated);
                 if (isSlotActive(slot)) {
@@ -260,6 +285,7 @@ public class CloudStreamPlugin extends Plugin {
 
                 JSObject ret = new JSObject();
                 ret.put("text", full.toString().trim());
+                if (assembledToolCalls.length() > 0) ret.put("toolCalls", assembledToolCalls);
                 if (finishReason != null) ret.put("finishReason", finishReason);
                 ret.put("truncated", truncated);
                 call.resolve(ret);
@@ -388,6 +414,119 @@ public class CloudStreamPlugin extends Plugin {
         ev.put("text", piece);
         ev.put("done", false);
         notifyListeners("cloudToken", ev);
+    }
+
+    /** 首次检测到 delta.tool_calls 时发一次轻量事件，便于前端即时切入工具执行态 */
+    private void emitToolCallStart(StreamSlot slot, boolean includeRequestId) {
+        if (!isSlotActive(slot)) return;
+        JSObject ev = new JSObject();
+        if (includeRequestId) ev.put("requestId", slot.requestId);
+        ev.put("text", "");
+        ev.put("done", false);
+        ev.put("hasToolCalls", true);
+        notifyListeners("cloudToken", ev);
+    }
+
+    /**
+     * 按 index 增量拼装 SSE delta.tool_calls 或非 SSE message.tool_calls。
+     * 返回本帧是否收集到有效工具调用片段。
+     */
+    private static boolean mergeToolCallsFromJson(String data, TreeMap<Integer, ToolCallAcc> toolCallsMap) {
+        if (data == null || data.isEmpty() || toolCallsMap == null) return false;
+        boolean updated = false;
+        try {
+            JSONObject obj = new JSONObject(data);
+            JSONArray choices = obj.optJSONArray("choices");
+            if (choices == null || choices.length() == 0) return false;
+            JSONObject first = choices.optJSONObject(0);
+            if (first == null) return false;
+
+            JSONObject delta = first.optJSONObject("delta");
+            JSONArray rawCalls = delta != null ? delta.optJSONArray("tool_calls") : null;
+            if (rawCalls == null) {
+                JSONObject message = first.optJSONObject("message");
+                if (message != null) {
+                    rawCalls = message.optJSONArray("tool_calls");
+                }
+            }
+            if (rawCalls == null || rawCalls.length() == 0) return false;
+
+            for (int i = 0; i < rawCalls.length(); i++) {
+                JSONObject tc = rawCalls.optJSONObject(i);
+                if (tc == null) continue;
+                int idx = tc.has("index") ? tc.optInt("index", i) : i;
+                if (idx < 0) idx = i;
+                ToolCallAcc acc = toolCallsMap.get(idx);
+                if (acc == null) {
+                    acc = new ToolCallAcc();
+                    toolCallsMap.put(idx, acc);
+                }
+                String id = optText(tc, "id");
+                if (id != null && !id.isEmpty()) {
+                    acc.id = id;
+                    updated = true;
+                }
+                String type = optText(tc, "type");
+                if (type != null && !type.isEmpty()) {
+                    acc.type = type;
+                    updated = true;
+                }
+                JSONObject fn = tc.optJSONObject("function");
+                if (fn != null) {
+                    String fnName = optText(fn, "name");
+                    if (fnName != null && !fnName.isEmpty()) {
+                        acc.name.append(fnName);
+                        updated = true;
+                    }
+                    Object rawArgs = fn.opt("arguments");
+                    if (rawArgs instanceof String) {
+                        String fnArgs = (String) rawArgs;
+                        if (!fnArgs.isEmpty()) {
+                            acc.arguments.append(fnArgs);
+                            updated = true;
+                        }
+                    } else if (rawArgs instanceof JSONObject || rawArgs instanceof JSONArray) {
+                        acc.arguments.append(rawArgs.toString());
+                        updated = true;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // 非 JSON 的一行（如注释/心跳），忽略
+        }
+        return updated;
+    }
+
+    /** 将按 index 累加的槽位组装为标准 OpenAI tool_calls JSONArray */
+    private static JSONArray buildAssembledToolCalls(TreeMap<Integer, ToolCallAcc> toolCallsMap) {
+        JSONArray arr = new JSONArray();
+        if (toolCallsMap == null || toolCallsMap.isEmpty()) return arr;
+        int seq = 0;
+        for (Map.Entry<Integer, ToolCallAcc> entry : toolCallsMap.entrySet()) {
+            ToolCallAcc acc = entry.getValue();
+            if (acc == null) continue;
+            String fnName = acc.name.toString().trim();
+            if (fnName.isEmpty()) continue;
+            try {
+                JSONObject fnObj = new JSONObject();
+                fnObj.put("name", fnName);
+                fnObj.put("arguments", acc.arguments.toString());
+
+                JSONObject tcObj = new JSONObject();
+                String tcId = (acc.id != null && !acc.id.trim().isEmpty())
+                        ? acc.id.trim()
+                        : ("call_" + seq);
+                String tcType = (acc.type != null && !acc.type.trim().isEmpty())
+                        ? acc.type.trim()
+                        : "function";
+                tcObj.put("id", tcId);
+                tcObj.put("type", tcType);
+                tcObj.put("function", fnObj);
+                arr.put(tcObj);
+                seq += 1;
+            } catch (Exception ignored) { }
+        }
+        return arr;
     }
 
     /**

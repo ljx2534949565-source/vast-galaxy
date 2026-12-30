@@ -151,16 +151,23 @@ interface TrendBadge {
 
 const trendBadge = computed<TrendBadge | null>(() => {
   const trend = summary.value.recentAccuracyTrend;
+  const absDelta = Math.abs(trend.delta);
+  const hasRecent = typeof trend.recentAvg === 'number' && Number.isFinite(trend.recentAvg);
   if (trend.direction === 'up') {
-    const sign = trend.delta > 0 ? '+' : '';
-    return { tone: 'up', text: `正确率 ${sign}${trend.delta}%` };
+    const text = hasRecent
+      ? `近期 ${trend.recentAvg}% · 较前期 ↑${absDelta}%`
+      : `较前期 ↑${absDelta}%`;
+    return { tone: 'up', text };
   }
   if (trend.direction === 'down') {
-    const formatted = trend.delta <= 0 ? `${trend.delta}%` : `-${trend.delta}%`;
-    return { tone: 'down', text: `正确率 ${formatted} · 待巩固` };
+    const text = hasRecent
+      ? `近期 ${trend.recentAvg}% · 较前期 ↓${absDelta}% · 待巩固`
+      : `较前期 ↓${absDelta}% · 待巩固`;
+    return { tone: 'down', text };
   }
   if (trend.direction === 'flat') {
-    return { tone: 'flat', text: '正确率稳定' };
+    const text = hasRecent ? `近期 ${trend.recentAvg}% · 保持稳定` : '近期保持稳定';
+    return { tone: 'flat', text };
   }
   if (summary.value.todayStudied > 0) {
     return { tone: 'neutral', text: `今日 ${summary.value.todayStudied} 题` };

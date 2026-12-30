@@ -160,37 +160,234 @@ export function consumePendingExamImport(): PendingExamImportPayload | null {
   return data;
 }
 
+const EXAM_IMPORT_BLOCK_RE = /<<<EXAM_IMPORT>>>([\s\S]*?)<<<END_EXAM_IMPORT>>>/i;
+const EXAM_IMPORT_OPEN_RE = /<<<EXAM_IMPORT>>>([\s\S]*)$/i;
+const EXAM_IMPORT_STRIP_COMPLETE_RE = /<<<EXAM_IMPORT>>>[\s\S]*?<<<END_EXAM_IMPORT>>>/gi;
+const EXAM_IMPORT_STRIP_TRUNCATED_RE = /<<<EXAM_IMPORT>>>[\s\S]*$/gi;
+const DEFAULT_EXAM_IMPORT_BADGE = '📄 已生成可导入真题工坊的规范阅读稿';
+
+function stripCodeFencesAndPartialTag(input: string): string {
+  let s = input.trim();
+  // 去掉开头围栏 ```json / ```JSON / ```
+  s = s.replace(/^```(?:json|text|txt|markdown|md)?\s*\r?\n?/i, '');
+  // 去掉结尾围栏 ```
+  s = s.replace(/\r?\n?\s*```\s*$/i, '');
+  // 去掉被截断残留的闭合标记前缀（如 <<<END_EXAM）
+  s = s.replace(/<<<END_EXAM[\s\S]*$/i, '');
+  // 再清理一次可能位于残留闭合标记前的 ```
+  s = s.replace(/\r?\n?\s*```\s*$/i, '');
+  return s.trim();
+}
+
+/** 字符级安全去除 JSON 尾逗号（仅处理引号外部的 , } 与 , ]） */
+function stripJsonTrailingCommas(input: string): string {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (inString) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === ',') {
+      let j = i + 1;
+      while (j < input.length && /\s/.test(input[j])) j += 1;
+      if (j < input.length && (input[j] === '}' || input[j] === ']')) {
+        continue;
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function unescapeJsonStringLiteral(raw: string): string {
+  try {
+    return JSON.parse(`"${raw}"`) as string;
+  } catch {
+    return raw
+      .replace(/\\n/g, '\n')
+      .replace(/\\r/g, '')
+      .replace(/\\t/g, ' ')
+      .replace(/\\"/g, '"')
+      .replace(/\\\\/g, '\\');
+  }
+}
+
+function isLikelyJsonSyntaxText(value: string): boolean {
+  const s = value.trim();
+  if (!s) return true;
+  if (/^[\[{]/.test(s) && /"(?:title|paragraphs)"\s*:/i.test(s)) return true;
+  if (/"paragraphs"\s*:\s*[\["]/i.test(s)) return true;
+  if (/^\s*"(?:title|paragraphs)"\s*:/i.test(s)) return true;
+  if (/^[\[\]{},:\s"]+$/.test(s)) return true;
+  return false;
+}
+
+function normalizeParagraphItems(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw
+      .flatMap((entry) => {
+        if (typeof entry !== 'string') return [];
+        return entry
+          .split(/\r?\n\s*\r?\n/)
+          .map((p) => p.replace(/\s+/g, ' ').trim());
+      })
+      .filter((p) => Boolean(p) && !isLikelyJsonSyntaxText(p));
+  }
+  if (typeof raw === 'string') {
+    return raw
+      .split(/\r?\n+/)
+      .map((p) => p.replace(/\s+/g, ' ').trim())
+      .filter((p) => Boolean(p) && !isLikelyJsonSyntaxText(p));
+  }
+  return [];
+}
+
+/** 从残缺 JSON 中用正则抢救 title 与 paragraphs 字符串项，绝不把 JSON 语法当段落导入 */
+function rescueBrokenExamImportJson(cleaned: string): TranscribedReadingDraft | null {
+  let title = '';
+  const titleMatch = /"title"\s*:\s*"((?:\\.|[^"\\])*)"/i.exec(cleaned);
+  if (titleMatch) {
+    title = unescapeJsonStringLiteral(titleMatch[1]).replace(/\s+/g, ' ').trim().slice(0, 160);
+  }
+
+  const keyMatch = /"paragraphs"\s*:\s*/i.exec(cleaned);
+  if (!keyMatch) return null;
+
+  const afterKey = cleaned.slice(keyMatch.index + keyMatch[0].length);
+  const paragraphs: string[] = [];
+
+  if (afterKey.startsWith('[')) {
+    // 扫描数组内完整的双引号字符串字面量，遇到引号外 ']' 结束
+    let i = 1;
+    while (i < afterKey.length) {
+      const ch = afterKey[i];
+      if (ch === ']') break;
+      if (ch === '"') {
+        let j = i + 1;
+        let escaped = false;
+        let closed = false;
+        while (j < afterKey.length) {
+          const c = afterKey[j];
+          if (escaped) {
+            escaped = false;
+          } else if (c === '\\') {
+            escaped = true;
+          } else if (c === '"') {
+            closed = true;
+            break;
+          }
+          j += 1;
+        }
+        if (!closed) break;
+        const decoded = unescapeJsonStringLiteral(afterKey.slice(i + 1, j))
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (decoded && !isLikelyJsonSyntaxText(decoded)) {
+          paragraphs.push(decoded);
+        }
+        i = j + 1;
+        continue;
+      }
+      i += 1;
+    }
+  } else if (afterKey.startsWith('"')) {
+    const strMatch = /^"((?:\\.|[^"\\])*)"/.exec(afterKey);
+    if (strMatch) {
+      const decoded = unescapeJsonStringLiteral(strMatch[1]);
+      paragraphs.push(...normalizeParagraphItems(decoded));
+    }
+  }
+
+  if (paragraphs.length === 0) return null;
+  const wordCount = paragraphs.join(' ').split(/\s+/).filter(Boolean).length;
+  return {
+    title: title || '纸质转录阅读文章',
+    paragraphs: paragraphs.slice(0, 20),
+    wordCount
+  };
+}
+
+/**
+ * 将 AI 回复中的 <<<EXAM_IMPORT>>> 协议块（含截断未闭合块）替换为清爽提示，
+ * 避免聊天气泡满屏裸露原始 JSON。
+ */
+export function stripExamImportBlock(
+  rawText: string,
+  replacement = DEFAULT_EXAM_IMPORT_BADGE
+): string {
+  const text = String(rawText ?? '');
+  if (!/<<<EXAM_IMPORT>>>/i.test(text)) return text;
+  const replaced = text
+    .replace(EXAM_IMPORT_STRIP_COMPLETE_RE, replacement)
+    .replace(EXAM_IMPORT_STRIP_TRUNCATED_RE, replacement);
+  return replaced.replace(/\n{3,}/g, '\n\n').trim();
+}
+
 /**
  * 从 AI 转录回复中提取规整英文阅读段落：
- * 1. 优先解析标准协议块 <<<EXAM_IMPORT>>> ... <<<END_EXAM_IMPORT>>>（支持 JSON 或 Title + 段落文本）。
- * 2. 兜底识别连续英文长段落（总词数 >= 45 词且英文占比 >= 70%）。
+ * 1. 优先解析标准协议块 <<<EXAM_IMPORT>>> ... <<<END_EXAM_IMPORT>>>（兼容未闭合截断块、
+ *    内部 ```json 围栏、尾逗号、paragraphs 字符串/数组，以及残缺 JSON 的正则安全抢救）；
+ * 2. 兜底识别连续英文长段落（总词数 >= 45 词且英文占比 >= 70%，绝不把 JSON 语法当段落导入）。
  */
 export function extractTranscribedReading(rawText: string): TranscribedReadingDraft | null {
   const text = String(rawText ?? '').trim();
   if (!text) return null;
 
-  const markerMatch = /<<<EXAM_IMPORT>>>([\s\S]*?)<<<END_EXAM_IMPORT>>>/i.exec(text);
+  const markerMatch = EXAM_IMPORT_BLOCK_RE.exec(text) ?? EXAM_IMPORT_OPEN_RE.exec(text);
   if (markerMatch) {
-    const inner = markerMatch[1].trim();
-    if (inner.startsWith('{')) {
+    const cleaned = stripCodeFencesAndPartialTag(markerMatch[1]);
+    const looksLikeJson = cleaned.startsWith('{')
+      || /"paragraphs"\s*:/i.test(cleaned)
+      || /"title"\s*:/i.test(cleaned);
+
+    if (looksLikeJson) {
+      const jsonCandidate = (() => {
+        const firstBrace = cleaned.indexOf('{');
+        const lastBrace = cleaned.lastIndexOf('}');
+        if (firstBrace >= 0 && lastBrace > firstBrace) {
+          return cleaned.slice(firstBrace, lastBrace + 1);
+        }
+        return cleaned;
+      })();
+
       try {
-        const parsed = JSON.parse(inner) as Record<string, unknown>;
-        const paragraphs = Array.isArray(parsed.paragraphs)
-          ? parsed.paragraphs.map((p) => String(p ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean)
-          : [];
+        const parsed = JSON.parse(stripJsonTrailingCommas(jsonCandidate)) as Record<string, unknown>;
+        const paragraphs = normalizeParagraphItems(parsed.paragraphs);
         if (paragraphs.length > 0) {
           const title = typeof parsed.title === 'string' ? parsed.title.trim().slice(0, 160) : '';
           const wordCount = paragraphs.join(' ').split(/\s+/).filter(Boolean).length;
-          return { title: title || '纸质转录阅读文章', paragraphs, wordCount };
+          return {
+            title: title || '纸质转录阅读文章',
+            paragraphs: paragraphs.slice(0, 20),
+            wordCount
+          };
         }
       } catch {
-        // 降级按纯文本段解析
+        // JSON 解析失败：走残缺 JSON 正则抢救，绝不降级把 JSON 语法字符当英文段落导入
       }
+
+      return rescueBrokenExamImportJson(cleaned);
     }
-    const lines = inner
+
+    const lines = cleaned
       .split(/\r?\n\s*\r?\n/)
       .map((block) => block.replace(/\s+/g, ' ').trim())
-      .filter(Boolean);
+      .filter((block) => Boolean(block) && !isLikelyJsonSyntaxText(block));
     if (lines.length > 0) {
       let title = '纸质转录阅读文章';
       let paragraphs = lines;
@@ -204,18 +401,23 @@ export function extractTranscribedReading(rawText: string): TranscribedReadingDr
       }
       if (paragraphs.length > 0) {
         const wordCount = paragraphs.join(' ').split(/\s+/).filter(Boolean).length;
-        return { title, paragraphs, wordCount };
+        return { title, paragraphs: paragraphs.slice(0, 20), wordCount };
       }
     }
+    return null;
   }
 
-  // 兜底：识别规整英文段落块（至少 45 词且不含明显代码围栏）
-  const stripped = text.replace(/```[\s\S]*?```/g, '\n');
+  // 兜底：识别规整英文段落块（至少 45 词且不含明显代码围栏或 JSON 语法）
+  const stripped = text
+    .replace(/```[\s\S]*?```/g, '\n')
+    .replace(EXAM_IMPORT_STRIP_COMPLETE_RE, '\n')
+    .replace(EXAM_IMPORT_STRIP_TRUNCATED_RE, '\n');
   const candidateParagraphs = stripped
     .split(/\r?\n\s*\r?\n/)
     .map((block) => block.replace(/\s+/g, ' ').trim())
     .filter((block) => {
       if (block.length < 40) return false;
+      if (isLikelyJsonSyntaxText(block)) return false;
       const latinChars = (block.match(/[A-Za-z]/g) || []).length;
       const cjkChars = (block.match(/[\u4e00-\u9fff]/g) || []).length;
       return latinChars >= 30 && latinChars > cjkChars * 3;

@@ -638,7 +638,7 @@
             <view class="aic-item" role="switch" :aria-checked="settings.aiFeatures.examEmbedMistakes" @click="toggleAiFeature('examEmbedMistakes')">
               <view class="aic-row-copy">
                 <text class="aic-row-name">自动埋入错词 / 宿敌 / 僻义</text>
-                <text class="aic-row-sub">将薄弱词汇自然融入新生成阅读</text>
+                <text class="aic-row-sub">将薄弱词汇自然融入新生成真题</text>
               </view>
               <view class="toggle aic-toggle-sm" :class="{ on: settings.aiFeatures.examEmbedMistakes }"><view class="toggle-knob" /></view>
             </view>
@@ -670,7 +670,7 @@
             </view>
             <view class="aic-item" role="switch" :aria-checked="settings.aiFeatures.aiStudyHistory" @click="toggleAiFeature('aiStudyHistory')">
               <view class="aic-row-copy">
-                <text class="aic-row-name">注入热力图 / 宿敌 / 阅读战绩等长期学情</text>
+                <text class="aic-row-name">注入热力图 / 宿敌 / 真题战绩等长期学情</text>
                 <text class="aic-row-sub">提供更贴合薄弱点的复习建议</text>
               </view>
               <view class="toggle aic-toggle-sm" :class="{ on: settings.aiFeatures.aiStudyHistory }"><view class="toggle-knob" /></view>

@@ -256,6 +256,8 @@ import { cancelCloudStream, streamChat } from '@/utils/cloudStream';
 import { generateStream as localGenerateStream, runLocalExclusive } from '@/utils/localModel';
 import type { WordItem } from '@/utils/quiz';
 import { getStubbornBadge } from '@/utils/wrongStats';
+import { useBackOverlay } from '@/utils/backNav';
+import { useScrollLock } from '@/utils/scrollLock';
 
 interface TextSegment {
   text: string;
@@ -437,6 +439,14 @@ function close() {
   resultCopied.value = false;
   emit('close');
 }
+
+const overlayId = `word-ai-helper-${Math.random().toString(36).slice(2, 8)}`;
+useBackOverlay(() => props.open, () => close(), {
+  id: overlayId,
+  priority: 340,
+  scope: 'page'
+});
+useScrollLock(() => props.open, overlayId);
 
 function toggleFavorite() {
   if (!props.word) return;

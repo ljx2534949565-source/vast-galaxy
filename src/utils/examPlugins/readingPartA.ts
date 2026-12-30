@@ -7,14 +7,16 @@
  * 5. 自动判分器（5 题 × 2 分 = 10 分）。
  */
 
-import { wordById } from '@/utils/wordLookup';
+import { coreWordById, customWordByLower } from '@/utils/wordLookup';
 import { hasRareMeaning } from '@/data/rareMeanings';
 import type { WordItem } from '@/utils/quiz';
 import {
+  formatLoreContextBlock,
   getExamPlugin,
   type ArgumentStructure,
   type ExamCustomConfig,
   type ExamTypeId,
+  type FormatLoreContextOptions,
   type LoreCard,
   type ReadingPassageRecord,
   type ReadingQuestion,
@@ -45,7 +47,7 @@ export interface TokenizeContext {
 /* ── O(1) 词库索引与屈折还原 ── */
 
 const coreWordIndex = new Map<string, WordItem>();
-for (const item of wordById.values()) {
+for (const item of coreWordById.values()) {
   const key = String(item.word ?? '').trim().toLowerCase();
   if (key && !coreWordIndex.has(key)) {
     coreWordIndex.set(key, item);
@@ -134,6 +136,24 @@ export function lookupCoreWord(surface: string): WordItem | null {
   if (exact) return exact;
   for (const candidate of generateCandidates(cleaned)) {
     const hit = coreWordIndex.get(candidate);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/**
+ * 全词库查词（先查 2192 核心词 + 屈折还原，再查动态自定义扩展词 + 屈折还原）。
+ * 保持 lookupCoreWord 纯 2192 语义不动。
+ */
+export function lookupLexiconWord(surface: string): WordItem | null {
+  const coreHit = lookupCoreWord(surface);
+  if (coreHit) return coreHit;
+  const cleaned = String(surface ?? '').trim().toLowerCase().replace(/^['’]+|['’]+$/g, '');
+  if (!cleaned) return null;
+  const exactCustom = customWordByLower.get(cleaned);
+  if (exactCustom) return exactCustom;
+  for (const candidate of generateCandidates(cleaned)) {
+    const hit = customWordByLower.get(candidate);
     if (hit) return hit;
   }
   return null;
@@ -256,6 +276,7 @@ export interface BuildReadingPromptParams {
   blacklist?: Partial<RecentBlacklist>;
   structure?: ArgumentStructure;
   loreCards?: LoreCard[];
+  loreBudget?: FormatLoreContextOptions;
 }
 
 export function buildReadingPartAPrompt(params: BuildReadingPromptParams = {}): string {
@@ -288,9 +309,15 @@ export function buildReadingPartAPrompt(params: BuildReadingPromptParams = {}): 
   }
 
   if (params.loreCards && params.loreCards.length > 0) {
-    lines.push('', '【角色与世界观设定卡（请保持事实与气质一致，勿照搬整段中文）】');
-    for (const card of params.loreCards.slice(0, 6)) {
-      lines.push(`- ${card.keyword}：${card.summary}`);
+    const loreBlock = formatLoreContextBlock(params.loreCards, {
+      maxCards: params.loreBudget?.maxCards ?? 5,
+      maxTotalChars: params.loreBudget?.maxTotalChars ?? 600,
+      ...(params.loreBudget?.maxItemChars !== undefined
+        ? { maxItemChars: params.loreBudget.maxItemChars }
+        : {})
+    });
+    if (loreBlock.text) {
+      lines.push('', '【角色与世界观设定卡（请保持事实与气质一致，勿照搬整段中文）】', loreBlock.text);
     }
   }
 

@@ -14,6 +14,7 @@ import {
   type AiFeatureFlags,
   type AiToolId
 } from '@/utils/aiComplexity';
+import { normalizeCustomWordTier, type CustomWordTier } from '@/utils/quiz';
 
 export interface OpenAiToolDefinition {
   type: 'function';
@@ -125,6 +126,33 @@ export const AI_TOOL_DEFINITIONS: Readonly<Record<AiToolId, OpenAiToolDefinition
       }
     }
   },
+  add_custom_word: {
+    type: 'function',
+    function: {
+      name: 'add_custom_word',
+      description: '将不在 2192 核心词库中的英文生词收入扩展生词库（区分考研大纲「扩展词」与「超纲词」），并按需同步收藏或加入错词本。',
+      parameters: {
+        type: 'object',
+        properties: {
+          word: { type: 'string', description: '英文单词或短语' },
+          meaning: { type: 'string', description: '简洁准确的中文释义' },
+          tier: {
+            type: 'string',
+            enum: ['extended', 'beyond'],
+            description: '结合考研英语大纲判定层级：属于考研英语大纲或真题常考但不在 2192 核心词库中的填 "extended"（扩展词）；真正超纲生僻或低频专业词填 "beyond"（超纲词）。'
+          },
+          phonetic: { type: 'string', description: '可选音标' },
+          pos: { type: 'string', description: '可选词性，如 n. / v. / adj.' },
+          example: { type: 'string', description: '可选例句' },
+          note: { type: 'string', description: '可选助记或备注' },
+          favorite: { type: 'boolean', description: '是否同时加入生词收藏本，默认 true' },
+          mistake: { type: 'boolean', description: '是否同时加入错词本，默认 false' }
+        },
+        required: ['word', 'meaning'],
+        additionalProperties: false
+      }
+    }
+  },
   favorite_question: {
     type: 'function',
     function: {
@@ -164,6 +192,8 @@ export interface ActiveAiToolsOptions {
 
 export interface AgentPromptOptions extends ActiveAiToolsOptions {
   protocol?: 'openai' | 'text';
+  /** 当前会话/消息是否包含图片附件：为 true 时即使处于零工具 lite 模式也注入纯文本 <<<EXAM_IMPORT>>> 转录协议指引（绝不提及任何工具名） */
+  hasImages?: boolean;
 }
 
 function getEffectiveActiveToolIds(
@@ -184,10 +214,18 @@ export function getActiveAiTools(
   return getEffectiveActiveToolIds(features, options).map((id) => AI_TOOL_DEFINITIONS[id]);
 }
 
+const EXAM_IMPORT_PROTOCOL_GUIDANCE = [
+  '拍照转录阅读：当用户拍摄纸质英语阅读文章要求转录时，请提取规整的英文段落，并用如下协议块输出以便一键导入真题工坊：',
+  '<<<EXAM_IMPORT>>>',
+  '{"title":"文章标题","paragraphs":["第一段...","第二段..."]}',
+  '<<<END_EXAM_IMPORT>>>'
+].join('\n');
+
 /**
  * 构建系统提示词：
- * 1. 当激活工具数为 0 时，绝不注入任何工具调用说明、协议标签或工具名！
- * 2. 云端原生 function calling 模式（protocol: 'openai'，默认）绝不混入 ```tool_call``` 文本块模板，
+ * 1. 当激活工具数为 0 且无图片附件（!hasImages）时，原样返回基础提示词，绝不注入任何工具指令或冗余说明！
+ * 2. 当激活工具数为 0 但 hasImages === true 时，按需注入纯文本 <<<EXAM_IMPORT>>> 纸质阅读转录协议指引（绝不提及任何工具名）。
+ * 3. 云端原生 function calling 模式（protocol: 'openai'，默认）绝不混入 ```tool_call``` 文本块模板，
  *    避免诱使代理/模型在正文中吐出裸 JSON 与控制符号；仅离线本地模型模式（protocol: 'text'）注入轻量文本块协议。
  */
 export function buildAgentSystemPrompt(
@@ -206,33 +244,32 @@ export function buildAgentSystemPrompt(
     const protocol = options?.protocol ?? 'openai';
     const toolLines = activeIds.map((id) => `- ${id}：${AI_TOOL_META[id].description}`);
     const baseGuard =
-      '重要原则：普通闲聊、打招呼（如「你好」「在吗」）或可直接回答的问题，严禁调用任何工具，直接用简体中文自然回复；仅当用户明确查询学情、查词定位、收藏/加错题或需要实时联网检索时才按需调用工具。';
+      '重要原则：普通闲聊、打招呼（如「你好」「在吗」）或可直接回答的问题，严禁调用任何工具，直接用简体中文自然回复；仅当用户明确查询学情、查词定位、收藏/加错题/录入扩展生词或需要实时联网检索时才按需调用工具。';
 
     const visionGuidanceLines: string[] = [];
     const hasLookup = activeIds.includes('lookup_word_location');
+    const hasAddCustom = activeIds.includes('add_custom_word');
     const enabledWordWriteTools = (['favorite_word', 'add_word_mistake'] as const).filter((id) =>
       activeIds.includes(id)
     );
-    if (hasLookup || enabledWordWriteTools.length > 0) {
+    if (hasLookup || enabledWordWriteTools.length > 0 || hasAddCustom) {
       const steps: string[] = [];
       if (hasLookup) {
-        steps.push('调用 lookup_word_location 定位 2192 词库及 Unit·Lesson 坐标');
+        steps.push('属于 2192 核心词库的词调用 lookup_word_location 定位 Unit·Lesson 坐标');
       }
       if (enabledWordWriteTools.length > 0) {
         steps.push(`按需调用 ${enabledWordWriteTools.join(' / ')}（均走可撤销回执机制）`);
       }
+      if (hasAddCustom) {
+        steps.push(
+          '未在 2192 核心词库中的生词，结合考研英语大纲自动判定 tier（大纲/真题常考填 extended 扩展词，真正超纲生僻词填 beyond 超纲词）并调用 add_custom_word 真正入库'
+        );
+      }
       visionGuidanceLines.push(
-        `拍照扫词联动：当用户上传词表或书页照片要求扫词时，先识别图片中的考研重点英文词汇，${steps.join('，并')}，同时在一次回复中清晰列出词库坐标与核心释义。`
+        `拍照扫词联动：当用户上传词表或书页照片要求扫词时，先识别图片中的考研重点英文词汇，${steps.join('；')}，同时在一次回复中清晰列出词库坐标/层级与核心释义。`
       );
     }
-    visionGuidanceLines.push(
-      [
-        '拍照转录阅读：当用户拍摄纸质英语阅读文章要求转录时，请提取规整的英文段落，并用如下协议块输出以便一键导入真题工坊：',
-        '<<<EXAM_IMPORT>>>',
-        '{"title":"文章标题","paragraphs":["第一段...","第二段..."]}',
-        '<<<END_EXAM_IMPORT>>>'
-      ].join('\n')
-    );
+    visionGuidanceLines.push(EXAM_IMPORT_PROTOCOL_GUIDANCE);
 
     if (protocol === 'text') {
       sections.push(
@@ -258,6 +295,8 @@ export function buildAgentSystemPrompt(
         ].join('\n')
       );
     }
+  } else if (options?.hasImages === true) {
+    sections.push(EXAM_IMPORT_PROTOCOL_GUIDANCE);
   }
 
   return sections.join('\n\n');
@@ -285,6 +324,7 @@ export interface BuildAgentRequestBodyParams {
   temperature?: number;
   protocol?: 'openai' | 'text';
   webSearchReady?: boolean;
+  hasImages?: boolean;
   reasoningEffort?: ReasoningEffort;
   apiBase?: string;
 }
@@ -299,8 +339,14 @@ export function buildAgentRequestBody(params: BuildAgentRequestBodyParams): Reco
     ...(params.webSearchReady !== undefined ? { webSearchReady: params.webSearchReady } : {})
   };
   const tools = getActiveAiTools(params.features, toolOptions);
+  const hasImages = params.hasImages ?? params.messages.some(
+    (msg) => Array.isArray(msg.content) && msg.content.some(
+      (part) => part && typeof part === 'object' && part.type === 'image_url'
+    )
+  );
   const sys = buildAgentSystemPrompt(params.systemPrompt ?? '', params.features, params.contextText, {
     protocol: params.protocol ?? 'openai',
+    hasImages,
     ...toolOptions
   });
   const messages: AgentMessage[] = [];
@@ -842,6 +888,17 @@ export interface AiToolRuntime {
   webSearch?: (args: { query: string }) => unknown | Promise<unknown>;
   favoriteWord?: (args: { word: string; note?: string }) => ToolWriteCallbackResult | void | Promise<ToolWriteCallbackResult | void>;
   addWordMistake?: (args: { word: string; reason?: string }) => ToolWriteCallbackResult | void | Promise<ToolWriteCallbackResult | void>;
+  addCustomWord?: (args: {
+    word: string;
+    meaning: string;
+    tier?: CustomWordTier;
+    phonetic?: string;
+    pos?: string;
+    example?: string;
+    note?: string;
+    favorite?: boolean;
+    mistake?: boolean;
+  }) => ToolWriteCallbackResult | void | Promise<ToolWriteCallbackResult | void>;
   favoriteQuestion?: (args: { passageId?: string; questionId: string }) => ToolWriteCallbackResult | void | Promise<ToolWriteCallbackResult | void>;
   favoritePassage?: (args: { passageId: string }) => ToolWriteCallbackResult | void | Promise<ToolWriteCallbackResult | void>;
 }
@@ -859,6 +916,13 @@ function defaultUndo(toolId: AiToolId, args: Record<string, unknown>): { undoLab
     return {
       undoLabel: `撤回错词「${word || '单词'}」`,
       undoPayload: { action: 'remove_word_mistake', word }
+    };
+  }
+  if (toolId === 'add_custom_word') {
+    const word = String(args.word ?? '').trim();
+    return {
+      undoLabel: `撤回扩展生词「${word || '单词'}」`,
+      undoPayload: { action: 'remove_custom_word', word }
     };
   }
   if (toolId === 'favorite_question') {
@@ -1005,17 +1069,43 @@ export async function executeAiToolCall(
       if (!runtime.addWordMistake) throw new Error('未挂载 addWordMistake 回调');
       const reason = typeof args.reason === 'string' ? args.reason.trim() : undefined;
       writeResult = await runtime.addWordMistake({ word, reason });
+    } else if (name === 'add_custom_word') {
+      const word = String(args.word ?? '').trim();
+      if (!word) throw new Error('缺少 word 参数');
+      const meaning = String(args.meaning ?? '').trim();
+      if (!meaning) throw new Error('缺少 meaning 参数');
+      if (!runtime.addCustomWord) throw new Error('未挂载 addCustomWord 回调');
+      const tier = normalizeCustomWordTier(args.tier);
+      const phonetic = typeof args.phonetic === 'string' ? args.phonetic.trim() : undefined;
+      const pos = typeof args.pos === 'string' ? args.pos.trim() : undefined;
+      const example = typeof args.example === 'string' ? args.example.trim() : undefined;
+      const note = typeof args.note === 'string' ? args.note.trim() : undefined;
+      const favorite = args.favorite !== undefined ? Boolean(args.favorite) : true;
+      const mistake = args.mistake === true;
+      writeResult = await runtime.addCustomWord({
+        word,
+        meaning,
+        tier,
+        ...(phonetic ? { phonetic } : {}),
+        ...(pos ? { pos } : {}),
+        ...(example ? { example } : {}),
+        ...(note ? { note } : {}),
+        favorite,
+        mistake
+      });
     } else if (name === 'favorite_question') {
       const questionId = String(args.questionId ?? '').trim();
       if (!questionId) throw new Error('缺少 questionId 参数');
       if (!runtime.favoriteQuestion) throw new Error('未挂载 favoriteQuestion 回调');
       const passageId = typeof args.passageId === 'string' ? args.passageId.trim() : undefined;
       writeResult = await runtime.favoriteQuestion({ passageId, questionId });
-    } else {
+    } else if (name === 'favorite_passage') {
       const passageId = String(args.passageId ?? '').trim();
       if (!passageId) throw new Error('缺少 passageId 参数');
       if (!runtime.favoritePassage) throw new Error('未挂载 favoritePassage 回调');
       writeResult = await runtime.favoritePassage({ passageId });
+    } else {
+      throw new Error(`未实现的写入工具：${name}`);
     }
 
     const resObj = writeResult && typeof writeResult === 'object' ? writeResult : {};

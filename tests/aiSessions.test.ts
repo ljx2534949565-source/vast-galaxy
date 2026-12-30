@@ -48,20 +48,27 @@ const streamChatMock = vi.fn(
 );
 const cancelCloudStreamMock = vi.fn(async () => undefined);
 
-vi.mock('@/utils/cloudStream', () => ({
-  streamChat: (...args: Parameters<typeof streamChatMock>) => streamChatMock(...args),
-  cancelCloudStream: () => cancelCloudStreamMock()
-}));
+vi.mock('@/utils/cloudStream', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/utils/cloudStream')>();
+  return {
+    ...actual,
+    streamChat: (...args: Parameters<typeof streamChatMock>) => streamChatMock(...args),
+    cancelCloudStream: () => cancelCloudStreamMock()
+  };
+});
 
 const {
   clearAllImages,
   getImageDataUrl,
   saveImage
 } = await import('@/utils/imageStore');
+const { getVisionStatus } = await import('@/utils/ai');
 const { useLabStore } = await import('@/stores/lab');
+const { useProgressStore } = await import('@/stores/progress');
 const { useSettingsStore } = await import('@/stores/settings');
 const { useAiRuntimeStore } = await import('@/stores/aiRuntime');
 const { applyAiComplexityPreset } = await import('@/utils/aiComplexity');
+const { findCustomWordByText, syncCustomWordsToLookup } = await import('@/utils/wordLookup');
 
 const SAMPLE_DATA_URL_A = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==';
 const SAMPLE_DATA_URL_B = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -95,6 +102,7 @@ describe('aiRuntime multi-session & multimodal runtime', () => {
     pendingStreams.length = 0;
     streamChatMock.mockClear();
     cancelCloudStreamMock.mockClear();
+    syncCustomWordsToLookup([]);
     await clearAllImages();
     setActivePinia(createPinia());
   });
@@ -416,9 +424,8 @@ describe('aiRuntime multi-session & multimodal runtime', () => {
       const parsed = init?.body ? JSON.parse(init.body) as Record<string, unknown> : {};
       fetchPayloads.push(parsed);
       if (fetchPayloads.length === 1) {
-        return {
-          status: 200,
-          text: async () => JSON.stringify({
+        return new Response(
+          JSON.stringify({
             choices: [{
               finish_reason: 'tool_calls',
               message: {
@@ -434,12 +441,12 @@ describe('aiRuntime multi-session & multimodal runtime', () => {
                 }]
               }
             }]
-          })
-        };
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
       }
-      return {
-        status: 200,
-        text: async () => JSON.stringify({
+      return new Response(
+        JSON.stringify({
           choices: [{
             finish_reason: 'stop',
             message: {
@@ -447,8 +454,9 @@ describe('aiRuntime multi-session & multimodal runtime', () => {
               content: '已识别并定位核心词 abandon。'
             }
           }]
-        })
-      };
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
     });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -459,6 +467,8 @@ describe('aiRuntime multi-session & multimodal runtime', () => {
     const ok = await runtime.sendMessage('拍照扫词入库', { images: [imgRef] });
     expect(ok).toBe(true);
     expect(fetchPayloads.length).toBeGreaterThanOrEqual(2);
+    expect(fetchPayloads[0].stream).toBe(true);
+    expect(fetchPayloads[1].stream).toBe(true);
 
     const firstMsgs = fetchPayloads[0].messages as Array<{ role: string; content: unknown }>;
     const userPayload = firstMsgs.find((m) => m.role === 'user');
@@ -471,5 +481,152 @@ describe('aiRuntime multi-session & multimodal runtime', () => {
     expect(lastMsg.receipts?.some((r) => r.toolId === 'lookup_word_location' && r.ok)).toBe(true);
     expect(containsBase64Image(bucket.get(CHAT_SESSIONS_STORAGE_KEY))).toBe(false);
     expect(containsBase64Image(bucket.get(CHAT_STORAGE_KEY))).toBe(false);
+  });
+
+  it('全流式工具调用：SSE delta.tool_calls 接入 add_custom_word（新建/更新）并支持一键撤销还原，且普通回复零延迟流式直出', async () => {
+    setupCloudEnv({ model: 'gpt-4o-mini', zeroTools: false });
+    const settings = useSettingsStore();
+    settings.aiFeatures = applyAiComplexityPreset('pro');
+    const progress = useProgressStore();
+    progress.init();
+
+    const makeSseResponse = (lines: string[]) => {
+      const encoder = new TextEncoder();
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            for (const line of lines) {
+              controller.enqueue(encoder.encode(line));
+            }
+            controller.close();
+          }
+        }),
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } }
+      );
+    };
+
+    let reqIndex = 0;
+    const seenStreams: boolean[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: { body?: string }) => {
+      const body = init?.body ? JSON.parse(init.body) as Record<string, unknown> : {};
+      seenStreams.push(body.stream === true);
+      reqIndex += 1;
+      // 第 1 次：触发新增扩展词 ubiquitous
+      if (reqIndex === 1) {
+        return makeSseResponse([
+          `data: ${JSON.stringify({
+            choices: [{
+              delta: {
+                tool_calls: [{
+                  index: 0,
+                  id: 'call_add_1',
+                  type: 'function',
+                  function: { name: 'add_custom_word', arguments: '{"word":"ubiquitous","meaning":"无处不在的","tier":"extended"}' }
+                }]
+              },
+              finish_reason: 'tool_calls'
+            }]
+          })}\n\n`,
+          'data: [DONE]\n\n'
+        ]);
+      }
+      // 第 2 次：二轮继续流式总结
+      if (reqIndex === 2) {
+        return makeSseResponse([
+          `data: ${JSON.stringify({ choices: [{ delta: { content: '已为你将 ' } }] })}\n\n`,
+          `data: ${JSON.stringify({ choices: [{ delta: { content: 'ubiquitous 作为扩展词入库。' }, finish_reason: 'stop' }] })}\n\n`,
+          'data: [DONE]\n\n'
+        ]);
+      }
+      // 第 3 次：更新同一词为 beyond 超纲词
+      if (reqIndex === 3) {
+        return makeSseResponse([
+          `data: ${JSON.stringify({
+            choices: [{
+              delta: {
+                tool_calls: [{
+                  index: 0,
+                  id: 'call_upd_1',
+                  type: 'function',
+                  function: { name: 'add_custom_word', arguments: '{"word":"ubiquitous","meaning":"随处可见的","tier":"beyond"}' }
+                }]
+              },
+              finish_reason: 'tool_calls'
+            }]
+          })}\n\n`,
+          'data: [DONE]\n\n'
+        ]);
+      }
+      return makeSseResponse([
+        `data: ${JSON.stringify({ choices: [{ delta: { content: '已更新为超纲词释义。' }, finish_reason: 'stop' }] })}\n\n`,
+        'data: [DONE]\n\n'
+      ]);
+    }));
+
+    const runtime = useAiRuntimeStore();
+    runtime.init();
+    runtime.setFullScreenAiActive(true);
+
+    const ok1 = await runtime.sendMessage('帮我录入生词 ubiquitous');
+    expect(ok1).toBe(true);
+    expect(seenStreams).toEqual([true, true]);
+    const added = findCustomWordByText('ubiquitous');
+    expect(added).toBeDefined();
+    expect(added?.tier).toBe('extended');
+    expect(progress.isWordFavorite(added!.id)).toBe(true);
+
+    const msg1 = runtime.messages[runtime.messages.length - 1];
+    expect(msg1.content).toContain('ubiquitous');
+    const createRc = msg1.receipts?.find((r) => r.toolId === 'add_custom_word');
+    expect(createRc?.ok).toBe(true);
+    expect(createRc?.undoPayload?.action).toBe('delete_custom_word');
+
+    // 更新该扩展词并测试 restore_custom_word 撤销
+    const ok2 = await runtime.sendMessage('把 ubiquitous 改为超纲词');
+    expect(ok2).toBe(true);
+    expect(findCustomWordByText('ubiquitous')?.tier).toBe('beyond');
+    expect(findCustomWordByText('ubiquitous')?.meaning).toBe('随处可见的');
+
+    const msg2 = runtime.messages[runtime.messages.length - 1];
+    const updateRc = msg2.receipts?.find((r) => r.toolId === 'add_custom_word');
+    expect(updateRc?.undoPayload?.action).toBe('restore_custom_word');
+
+    expect(runtime.undoReceipt(msg2.id, updateRc!.id)).toBe(true);
+    expect(findCustomWordByText('ubiquitous')?.tier).toBe('extended');
+    expect(findCustomWordByText('ubiquitous')?.meaning).toBe('无处不在的');
+
+    // 再撤销新增 -> 彻底删除自定义词
+    expect(runtime.undoReceipt(msg1.id, createRc!.id)).toBe(true);
+    expect(findCustomWordByText('ubiquitous')).toBeUndefined();
+    expect(progress.customWordsCount).toBe(0);
+  });
+
+  it('fullScreenChatVisible 区分 AI Tab（models 页不吞未读）与 chat 视图，且 getVisionStatus 支持双引擎 preferCloud', async () => {
+    const { lab } = setupCloudEnv({ model: 'gpt-4o-mini', zeroTools: true });
+    const runtime = useAiRuntimeStore();
+    runtime.init();
+
+    // 停留在 AI Tab 的 models 视图：悬浮球隐身，但不吞未读
+    runtime.setFullScreenAiActive(true, { chatVisible: false });
+    expect(runtime.orbVisibleToUser).toBe(false);
+    expect(runtime.fullScreenChatVisible).toBe(false);
+
+    const p = runtime.sendMessage('测试 models 页不吞未读');
+    await vi.waitFor(() => expect(pendingStreams.length).toBe(1));
+    pendingStreams[0].resolve({ ok: true, text: '后台完成回复', truncated: false });
+    await p;
+
+    expect(runtime.sessions[0].unread).toBe(true);
+    expect(runtime.totalUnreadCount).toBe(1);
+
+    // 真正切入 chat 视图后自动清零未读
+    runtime.setFullScreenChatVisible(true);
+    expect(runtime.sessions[0].unread).toBe(false);
+    expect(runtime.totalUnreadCount).toBe(0);
+
+    // 双引擎用户（provider === 'local' 但仍开启联网且有有效 Key）选择云端引擎时允许识图
+    const dualConfig = { ...lab.ai, provider: 'local' as const, network: true, apiKey: 'sk-dual-key', model: 'gpt-4o-mini' };
+    expect(getVisionStatus(dualConfig).supported).toBe(false);
+    expect(getVisionStatus(dualConfig, { preferCloud: true }).supported).toBe(true);
   });
 });

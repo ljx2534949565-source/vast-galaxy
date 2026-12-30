@@ -37,6 +37,8 @@ export interface ExamTypePlugin {
   scorePerQuestion: number;
   questionCount: number;
   totalScore: number;
+  practiceScoreLabel?: string;
+  paperScoreNote?: string;
   available: boolean;
 }
 
@@ -44,12 +46,14 @@ export const EXAM_PLUGINS: readonly ExamTypePlugin[] = [
   {
     id: 'reading_part_a',
     label: '阅读理解 Part A',
-    shortLabel: '阅读 A',
+    shortLabel: '阅读',
     badge: '已开放',
     description: '对标英语二传统阅读：350–420 词、4–5 段、5 道四选一学术评述题。',
     scorePerQuestion: 2,
     questionCount: 5,
     totalScore: 10,
+    practiceScoreLabel: '10分/篇',
+    paperScoreNote: '单篇 10 分（英语二卷面 4 篇共 40 分）',
     available: true
   },
   {
@@ -61,6 +65,8 @@ export const EXAM_PLUGINS: readonly ExamTypePlugin[] = [
     scorePerQuestion: 2,
     questionCount: 5,
     totalScore: 10,
+    practiceScoreLabel: '10分',
+    paperScoreNote: '5 题 × 2 分 = 10 分',
     available: true
   },
   {
@@ -72,6 +78,8 @@ export const EXAM_PLUGINS: readonly ExamTypePlugin[] = [
     scorePerQuestion: 0.5,
     questionCount: 20,
     totalScore: 10,
+    practiceScoreLabel: '10分',
+    paperScoreNote: '20 空 × 0.5 分（速刷 10 空 × 1 分）共 10 分',
     available: true
   },
   {
@@ -83,6 +91,8 @@ export const EXAM_PLUGINS: readonly ExamTypePlugin[] = [
     scorePerQuestion: 15,
     questionCount: 1,
     totalScore: 15,
+    practiceScoreLabel: '15分',
+    paperScoreNote: '英译汉 Part C 共 15 分',
     available: true
   },
   {
@@ -94,6 +104,8 @@ export const EXAM_PLUGINS: readonly ExamTypePlugin[] = [
     scorePerQuestion: 15,
     questionCount: 1,
     totalScore: 15,
+    practiceScoreLabel: '10+15分',
+    paperScoreNote: '小作文 10 分 + 图表大作文 15 分（共 25 分）',
     available: true
   }
 ];
@@ -109,6 +121,7 @@ export interface ExamCustomConfig {
   protagonist: string;
   plot: string;
   embedMistakes: boolean;
+  selectedLoreCardIds?: string[];
   clozeBlankCount?: 10 | 20;
   newTypeSubtype?: 'headings' | 'matching';
   writingPart?: WritingPart;
@@ -576,6 +589,21 @@ export function normalizeExamCustomConfig(value: unknown): ExamCustomConfig {
     raw.chartType === 'bar' || raw.chartType === 'line' || raw.chartType === 'pie' || raw.chartType === 'table'
       ? raw.chartType
       : undefined;
+  let selectedLoreCardIds: string[] | undefined;
+  if (Array.isArray(raw.selectedLoreCardIds)) {
+    const seenIds = new Set<string>();
+    const ids: string[] = [];
+    for (const entry of raw.selectedLoreCardIds) {
+      const id = cleanText(entry, 80);
+      if (!id || seenIds.has(id)) continue;
+      seenIds.add(id);
+      ids.push(id);
+      if (ids.length >= 12) break;
+    }
+    if (ids.length > 0) {
+      selectedLoreCardIds = ids;
+    }
+  }
   return {
     style,
     topic,
@@ -583,6 +611,7 @@ export function normalizeExamCustomConfig(value: unknown): ExamCustomConfig {
     protagonist: cleanText(raw.protagonist, 60),
     plot: cleanText(raw.plot, 180),
     embedMistakes: typeof raw.embedMistakes === 'boolean' ? raw.embedMistakes : true,
+    ...(selectedLoreCardIds ? { selectedLoreCardIds } : {}),
     ...(clozeBlankCount ? { clozeBlankCount } : {}),
     ...(newTypeSubtype ? { newTypeSubtype } : {}),
     ...(writingPart ? { writingPart } : {}),
@@ -742,6 +771,189 @@ export function findLoreCardByKeyword(
     if (partial) return partial;
   }
   return null;
+}
+
+/**
+ * 解析当前出题生效的设定卡列表：
+ * 1. 先按 config.selectedLoreCardIds 顺序提取仍存活的设定卡；
+ * 2. 再按 protagonist / worldview 自动匹配本地卡并去重补齐。
+ */
+export function resolveSelectedLoreCards(
+  allCards: LoreCard[],
+  config?: ExamCustomConfig
+): LoreCard[] {
+  if (!Array.isArray(allCards) || allCards.length === 0) return [];
+  const byId = new Map<string, LoreCard>();
+  for (const card of allCards) {
+    if (!card || typeof card.id !== 'string') continue;
+    const id = card.id.trim();
+    if (!id || !card.keyword?.trim() || !card.summary?.trim()) continue;
+    if (!byId.has(id)) byId.set(id, card);
+  }
+
+  const out: LoreCard[] = [];
+  const seenIds = new Set<string>();
+  const seenKeywords = new Set<string>();
+
+  const pushCard = (card: LoreCard | null | undefined) => {
+    if (!card) return;
+    const id = card.id.trim();
+    const kwKey = card.keyword.trim().toLowerCase();
+    if (!id || !kwKey || seenIds.has(id) || seenKeywords.has(kwKey)) return;
+    seenIds.add(id);
+    seenKeywords.add(kwKey);
+    out.push(card);
+  };
+
+  if (Array.isArray(config?.selectedLoreCardIds)) {
+    for (const rawId of config.selectedLoreCardIds) {
+      const id = typeof rawId === 'string' ? rawId.trim() : '';
+      if (!id) continue;
+      pushCard(byId.get(id));
+    }
+  }
+
+  const autoQueries = [config?.protagonist, config?.worldview]
+    .map((q) => (typeof q === 'string' ? q.trim() : ''))
+    .filter((q) => q.length >= 2);
+  for (const query of autoQueries) {
+    pushCard(findLoreCardByKeyword(allCards, query));
+  }
+
+  return out;
+}
+
+export interface FormatLoreContextOptions {
+  maxCards?: number;
+  maxTotalChars?: number;
+  maxItemChars?: number;
+}
+
+export interface FormattedLoreContextBlock {
+  text: string;
+  usedCount: number;
+  omittedCount: number;
+  totalChars: number;
+}
+
+function truncateAtSentenceBoundary(text: string, maxLen: number): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (maxLen <= 0) return '';
+  if (clean.length <= maxLen) return clean;
+
+  const head = clean.slice(0, maxLen);
+  const minSentenceCut = Math.floor(maxLen * 0.4);
+  let bestSentenceCut = -1;
+  for (let i = head.length - 1; i >= minSentenceCut; i -= 1) {
+    const ch = head[i];
+    if (ch === '。' || ch === '！' || ch === '？' || ch === '；') {
+      bestSentenceCut = i;
+      break;
+    }
+    if ((ch === '.' || ch === '!' || ch === '?' || ch === ';') && (i === head.length - 1 || /\s/.test(head[i + 1]))) {
+      bestSentenceCut = i;
+      break;
+    }
+  }
+  if (bestSentenceCut >= minSentenceCut) {
+    return head.slice(0, bestSentenceCut + 1).trim();
+  }
+
+  const minClauseCut = Math.floor(maxLen * 0.55);
+  for (let i = head.length - 1; i >= minClauseCut; i -= 1) {
+    const ch = head[i];
+    if (ch === '，' || ch === '、' || ch === ',') {
+      return `${head.slice(0, i).trimEnd()}…`;
+    }
+  }
+
+  if (maxLen <= 1) return head.slice(0, maxLen);
+  return `${head.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+/**
+ * 将多张设定卡格式化为受字数预算控制的 Prompt 背景块：
+ * - 默认最多 5 张卡、总字数 <= 600 字、单条 <= 160 字；
+ * - 单条超长按句末标点优雅裁剪；
+ * - 超出数量或字数预算时附加 `（另有 N 张设定卡因长度预算略去）`。
+ */
+export function formatLoreContextBlock(
+  cards: LoreCard[],
+  options?: FormatLoreContextOptions
+): FormattedLoreContextBlock {
+  if (!Array.isArray(cards) || cards.length === 0) {
+    return { text: '', usedCount: 0, omittedCount: 0, totalChars: 0 };
+  }
+
+  const maxCards = Math.max(1, Math.floor(options?.maxCards ?? 5));
+  const maxTotalChars = Math.max(40, Math.floor(options?.maxTotalChars ?? 600));
+  const maxItemChars = Math.max(20, Math.floor(options?.maxItemChars ?? 160));
+
+  const validCards: LoreCard[] = [];
+  const seenIds = new Set<string>();
+  const seenKeywords = new Set<string>();
+  for (const card of cards) {
+    if (!card) continue;
+    const keyword = cleanText(card.keyword, 80);
+    const summary = cleanText(card.summary, 400);
+    if (!keyword || !summary) continue;
+    const id = cleanText(card.id, 80) || keyword.toLowerCase();
+    const kwKey = keyword.toLowerCase();
+    if (seenIds.has(id) || seenKeywords.has(kwKey)) continue;
+    seenIds.add(id);
+    seenKeywords.add(kwKey);
+    validCards.push({ ...card, id, keyword, summary });
+  }
+
+  if (validCards.length === 0) {
+    return { text: '', usedCount: 0, omittedCount: 0, totalChars: 0 };
+  }
+
+  const lines: string[] = [];
+  let currentLen = 0;
+  let usedCount = 0;
+
+  for (let i = 0; i < validCards.length && usedCount < maxCards; i += 1) {
+    const card = validCards[i];
+    const prefix = `- ${card.keyword}：`;
+    const maxSummaryLen = Math.max(12, maxItemChars - prefix.length);
+    const line = `${prefix}${truncateAtSentenceBoundary(card.summary, maxSummaryLen)}`;
+
+    const remainingAfterThis = validCards.length - (i + 1);
+    const footerReserve = remainingAfterThis > 0
+      ? (`\n（另有 ${remainingAfterThis} 张设定卡因长度预算略去）`).length
+      : 0;
+    const sepLen = lines.length > 0 ? 1 : 0;
+
+    if (currentLen + sepLen + line.length + footerReserve <= maxTotalChars) {
+      lines.push(line);
+      currentLen += sepLen + line.length;
+      usedCount += 1;
+      continue;
+    }
+
+    if (lines.length === 0) {
+      const availableForSummary = Math.max(8, maxTotalChars - footerReserve - prefix.length);
+      const shrunk = `${prefix}${truncateAtSentenceBoundary(card.summary, availableForSummary)}`;
+      lines.push(shrunk);
+      currentLen = shrunk.length;
+      usedCount = 1;
+    }
+    break;
+  }
+
+  const omittedCount = validCards.length - usedCount;
+  if (omittedCount > 0) {
+    lines.push(`（另有 ${omittedCount} 张设定卡因长度预算略去）`);
+  }
+
+  const text = lines.join('\n');
+  return {
+    text,
+    usedCount,
+    omittedCount,
+    totalChars: text.length
+  };
 }
 
 function isProtectedPassage(record: ReadingPassageRecord): boolean {

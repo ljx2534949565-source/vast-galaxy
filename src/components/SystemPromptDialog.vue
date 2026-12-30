@@ -40,6 +40,8 @@
 import { ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import { SYSTEM_PROMPT } from '@/utils/chat';
+import { useBackOverlay } from '@/utils/backNav';
+import { useScrollLock } from '@/utils/scrollLock';
 
 const props = defineProps<{ modelValue: boolean; current: string }>();
 const emit = defineEmits<{
@@ -63,6 +65,14 @@ watch(
 function close() {
   emit('update:modelValue', false);
 }
+
+const overlayId = `system-prompt-dialog-${Math.random().toString(36).slice(2, 8)}`;
+useBackOverlay(() => props.modelValue, () => close(), {
+  id: overlayId,
+  priority: 1000,
+  scope: 'global'
+});
+useScrollLock(() => props.modelValue, overlayId);
 
 function resetDefault() {
   draft.value = SYSTEM_PROMPT;

@@ -381,6 +381,12 @@ html[data-theme="dark"] .primary-button { color: var(--accent-contrast); }
    .page-content 这个内部容器自己滚；输入条仍 fixed 相对视口，没有 window
    滚动就没有任何东西能带着它漂。弹窗是 fixed 且不在这个容器里，不受影响。
    --keyboard-height 由原生 IME inset / H5 visualViewport 实时写入。 */
+/* ── 引用计数滚动锁（配合 src/utils/scrollLock.ts 阻断底层滚动穿透） ── */
+html.overlay-scroll-locked,
+html.overlay-scroll-locked body {
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+}
 html.keyboard-open .nav-layer {
   opacity: 0;
   pointer-events: none;
@@ -389,8 +395,8 @@ html.keyboard-open .nav-layer {
   transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 html.keyboard-open .composer {
-  /* 底栏已让位，不再需要那 152rpx 的偏移，直接贴住键盘上沿 */
-  bottom: calc(var(--keyboard-height, 0px) + 14rpx);
+  /* 随 SystemBarsPlugin 统一上报完整 ime.bottom，彻底消除三键导航栏下沉吃边 */
+  bottom: calc(max(var(--keyboard-height, 0px), var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)) + 14rpx);
 }
 /* ---- 以下「锁窗」只在 html.keyboard-chat 时生效 ----
    由 useKeyboard.ts 判断：只有 AI 聊天输入条可见才加这个类。
@@ -462,12 +468,37 @@ html.keyboard-chat .ai-page .page-content {
   /* 最后一条气泡要能滚到输入条上方，别被压住 */
   padding-bottom: 240rpx;
 }
-/* AI 配置弹窗里也有输入框：给它补底部内边距，居中卡片自然上移半个键盘 */
+html.keyboard-chat .ai-page.has-pending-images .page-content {
+  padding-bottom: 430rpx;
+}
+/* AI 配置弹窗与全站输入类弹窗统一避让软键盘 */
 html.keyboard-open .ai-mask {
   padding-bottom: calc(40rpx + var(--keyboard-height, 0px));
 }
 html.keyboard-open .ai-panel {
   max-height: calc(84vh - var(--keyboard-height, 0px));
+}
+html.keyboard-open .exam-customizer-mask,
+html.keyboard-open .reading-import-mask,
+html.keyboard-open .reading-word-sheet-mask,
+html.keyboard-open .exam-lore-mask,
+html.keyboard-open .session-drawer-mask,
+html.keyboard-open .modal-mask,
+html.keyboard-open .sheet-mask {
+  padding-bottom: calc(20rpx + var(--keyboard-height, 0px));
+}
+html.keyboard-open .exam-customizer-mask > *,
+html.keyboard-open .reading-import-mask > *,
+html.keyboard-open .reading-word-sheet-mask > *,
+html.keyboard-open .exam-lore-mask > *,
+html.keyboard-open .session-drawer-mask > *,
+html.keyboard-open .modal-mask > *,
+html.keyboard-open .sheet-mask > * {
+  max-height: calc(100vh - var(--keyboard-height, 0px) - 80rpx);
+}
+/* 普通页面（exam 写译输入、settings、words 等）弹键盘后底部留白，保证输入框可正常上滚 */
+html.keyboard-open:not(.keyboard-chat) .page {
+  padding-bottom: calc(48rpx + var(--keyboard-height, 0px));
 }
 .feedback-correct { animation: correctGlow 520ms ease; }
 .feedback-wrong { animation: wrongGlow 520ms ease; }

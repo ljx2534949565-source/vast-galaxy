@@ -63,7 +63,7 @@ const QUICK_SCENARIOS: ReadonlyArray<QuickScenario> = [
   {
     id: 'scan_words',
     label: '🔍 拍照扫词入库',
-    prompt: '请识别图片中的考研重点英文词汇，调用查词工具标出它们在 2192 核心词库中的 Unit·Lesson、音标与核心释义；并按需帮我收藏或加入错词本，方便批量入库复习。'
+    prompt: '请识别图片中的考研重点英文词汇：属于核心 2192 词库的请调用查词工具标出 Unit·Lesson、音标与核心释义，并按需帮我收藏或加入错词本；不在核心 2192 词库中的生词请结合考研英语大纲判定为扩展词（extended）或超纲词（beyond），调用新增扩展生词工具直接入库复习。'
   },
   {
     id: 'transcribe_exam',
@@ -137,6 +137,7 @@ function onQuickSend(promptText: string) {
 
 <style scoped>
 .chat-image-bar {
+  flex: 0 0 auto;
   width: 100%;
   display: flex;
   flex-direction: column;
@@ -147,6 +148,7 @@ function onQuickSend(promptText: string) {
   border-radius: 20rpx;
   border: 1rpx solid var(--line);
   background: var(--surface);
+  overscroll-behavior: contain;
 }
 .chat-image-bar.is-compact {
   gap: 8rpx;
@@ -186,7 +188,9 @@ function onQuickSend(promptText: string) {
   align-items: center;
   gap: 12rpx;
   overflow-x: auto;
-  padding: 4rpx 2rpx 2rpx;
+  touch-action: pan-x;
+  overscroll-behavior: contain;
+  padding: 12rpx 12rpx 2rpx 2rpx;
 }
 .cib-thumb-wrap {
   position: relative;

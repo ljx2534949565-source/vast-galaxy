@@ -60,10 +60,13 @@
             <text
               class="exam-channel-badge"
               :class="plugin.available ? 'is-live' : 'is-soon'"
-            >{{ plugin.available ? (plugin.id === 'writing' ? '10/15分' : `${plugin.totalScore}分`) : plugin.badge }}</text>
+            >{{ plugin.available ? (plugin.practiceScoreLabel || `${plugin.totalScore}分`) : plugin.badge }}</text>
           </button>
         </view>
       </scroll-view>
+      <text v-if="activePlugin.paperScoreNote" class="exam-channel-note">
+        {{ activePlugin.label }} · {{ activePlugin.paperScoreNote }}
+      </text>
 
       <!-- 4 个子视图切换胶囊 -->
       <view class="exam-tabs" role="tablist" aria-label="工坊视图切换">
@@ -78,6 +81,25 @@
         >
           <text class="exam-tab-label">{{ tab.label }}</text>
           <text v-if="tab.count > 0" class="exam-tab-count">{{ tab.count }}</text>
+        </button>
+      </view>
+
+      <!-- 后台新题/精批就绪轻量条（显式路由进入收藏/错题时不抢焦，由用户按需点击切换） -->
+      <view
+        v-if="!generating && !exam.grading && exam.totalUnreadCount > 0 && exam.backgroundSummaryText"
+        class="exam-ready-banner glass-card"
+        role="status"
+      >
+        <button class="exam-ready-main" @click="onOpenPendingReady">
+          <view class="exam-ready-dot" aria-hidden="true" />
+          <text class="exam-ready-text">{{ exam.backgroundSummaryText }}</text>
+        </button>
+        <button
+          class="exam-lore-toast-close"
+          aria-label="忽略后台就绪提示"
+          @click="dismissPendingReady"
+        >
+          <AppIcon name="close" :size="13" />
         </button>
       </view>
 
@@ -843,7 +865,7 @@
               <template v-else>
                 <view class="exam-score-top">
                   <view class="exam-score-copy">
-                    <text class="exam-score-title">答题卡（每题 2 分，共 {{ totalScoreOf(activePassage) }} 分）</text>
+                    <text class="exam-score-title">答题卡（每题 {{ questionScoreOf(activePassage) }} 分，共 {{ totalScoreOf(activePassage) }} 分）</text>
                     <text class="exam-score-sub">
                       已作答 {{ answeredCount }} / {{ activePassage.questions.length }} 题
                     </text>
@@ -1023,7 +1045,7 @@
               >
                 <AppIcon name="check" :size="18" />
                 <text>
-                  {{ answeredCount === activePassage.questions.length ? '交卷评分（10分制）' : `交卷评分（已答 ${answeredCount}/${activePassage.questions.length}）` }}
+                  {{ answeredCount === activePassage.questions.length ? `交卷评分（${totalScoreOf(activePassage)}分制）` : `交卷评分（已答 ${answeredCount}/${activePassage.questions.length}）` }}
                 </text>
               </button>
             </view>
@@ -1037,8 +1059,8 @@
           <view class="exam-empty-icon">
             <AppIcon name="check" :size="34" />
           </view>
-          <text class="exam-empty-title">暂无未攻克阅读错题</text>
-          <text class="exam-empty-desc">刷完阅读并交卷后，答错或漏答的题目会自动汇总到这里，随时回跳原文重做销账。</text>
+          <text class="exam-empty-title">暂无未攻克真题错题</text>
+          <text class="exam-empty-desc">刷完真题并交卷后，答错或漏答的题目会自动汇总到这里，随时回跳原文重做销账。</text>
           <button class="primary-button exam-empty-cta" @click="switchTab('practice')">
             <text>返回刷一篇</text>
           </button>
@@ -1110,7 +1132,7 @@
           <text class="exam-empty-title">还没有收藏的题目</text>
           <text class="exam-empty-desc">刷题时点任意题目右上角的星标，即可跨文章汇总在这里精读复盘。</text>
           <button class="primary-button exam-empty-cta" @click="switchTab('practice')">
-            <text>去刷阅读</text>
+            <text>去刷真题</text>
           </button>
         </view>
 
@@ -1186,11 +1208,11 @@
             {{ archiveFilter === 'fav' ? '还没有收藏的文章' : '存档列表为空' }}
           </text>
           <text class="exam-empty-desc">
-            {{ archiveFilter === 'fav' ? '点击文章标题右侧星标即可永久收藏，不随存档上限淘汰。' : '生成或导入的第一篇英语二阅读会出现在这里。' }}
+            {{ archiveFilter === 'fav' ? '点击文章标题右侧星标即可永久收藏，不随存档上限淘汰。' : '生成或导入的第一套英语二真题会出现在这里。' }}
           </text>
           <button class="primary-button exam-empty-cta" @click="onClickGenerateEntry">
             <AppIcon name="sparkles" :size="17" />
-            <text>生成新阅读</text>
+            <text>生成新{{ activePluginShortLabel }}</text>
           </button>
         </view>
 
@@ -1448,8 +1470,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
-import { onLoad, onShow, onUnload } from '@dcloudio/uni-app';
+import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import ExamCustomizerModal from '@/components/ExamCustomizerModal.vue';
@@ -1463,13 +1485,11 @@ import { useExamStore } from '@/stores/exam';
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
-import { buildContinuePrompt } from '@/utils/chat';
+import { useBackOverlay } from '@/utils/backNav';
 import { consumePendingExamImport, type ChatImageRef } from '@/utils/chatContracts';
-import { cancelCloudStream, streamChat } from '@/utils/cloudStream';
 import {
   buildReadingPartAPrompt,
-  lookupCoreWord,
-  parseReadingJson,
+  lookupLexiconWord,
   tokenizeReadingParagraph,
   type ReadingToken
 } from '@/utils/examPlugins/readingPartA';
@@ -1479,27 +1499,25 @@ import {
   type ClozeToken
 } from '@/utils/examPlugins/cloze';
 import {
-  buildNewTypePrompt,
-  parseNewTypeJson
+  buildNewTypePrompt
 } from '@/utils/examPlugins/newType';
 import {
-  buildTranslationPrompt,
-  parseTranslationJson
+  buildTranslationPrompt
 } from '@/utils/examPlugins/translation';
 import {
-  buildWritingPrompt,
-  parseWritingJson
+  buildWritingPrompt
 } from '@/utils/examPlugins/writing';
 import {
   DEFAULT_EXAM_CUSTOM_CONFIG,
   EXAM_PLUGINS,
   extractRecentBlacklist,
-  findLoreCardByKeyword,
   getExamPlugin,
   pickNextStructure,
+  resolveSelectedLoreCards,
   type ExamCustomConfig,
   type ExamTypeId,
   type ExamTypePlugin,
+  type FormatLoreContextOptions,
   type LoreCard,
   type ReadingPassageRecord,
   type ReadingQuestion,
@@ -1507,11 +1525,10 @@ import {
   type VocabUpgradeItem
 } from '@/utils/examStudio';
 import { getImageThumbUrl, saveImage } from '@/utils/imageStore';
-import { generateStream as localGenerateStream, runLocalExclusive } from '@/utils/localModel';
 import { applyBgmMood } from '@/utils/musicPlayer';
 import { compressChatImageFile, pickChatImageFiles } from '@/utils/photo';
 import type { WordItem } from '@/utils/quiz';
-import { canUseWebSearch, resolveLoreWithCache, type WebSearchConfig } from '@/utils/webSearch';
+import { useScrollLock } from '@/utils/scrollLock';
 import { getWordById } from '@/utils/wordLookup';
 
 type ExamViewTab = 'practice' | 'wrong' | 'fav_q' | 'archive';
@@ -1526,7 +1543,6 @@ interface DialogState {
 }
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G'] as const;
-const EXAM_SYSTEM_PROMPT = '你是考研英语（二）命题专家。请写出自然、地道、逻辑严密的主流外刊学术评述文章（严禁生造伪学术隐喻或硬塞无关词汇），并严格按照用户要求只输出一个合法 JSON 对象，不要包含 markdown 代码围栏、解释说明或多余寒暄。';
 
 const exam = useExamStore();
 const progress = useProgressStore();
@@ -1590,6 +1606,10 @@ const lastRawOutput = computed(() => exam.generatingRawOutput);
 const lastTruncated = computed(() => exam.generatingTruncated);
 const currentPromptText = ref('');
 let bgmSwitchedNotified = false;
+let pageMounted = true;
+let hasExplicitTarget = false;
+
+const activePlugin = computed(() => getExamPlugin(activePluginId.value));
 
 const activePluginLabel = computed(() => {
   if (activePluginId.value === 'cloze') return '完形填空';
@@ -1705,7 +1725,7 @@ const usedBankKeys = computed<Set<number>>(() => {
 
 const viewTabs = computed<Array<{ id: ExamViewTab; label: string; count: number }>>(() => [
   { id: 'practice', label: '刷一篇', count: 0 },
-  { id: 'wrong', label: '阅读错题', count: exam.wrongQuestions.length },
+  { id: 'wrong', label: '真题错题', count: exam.wrongQuestions.length },
   { id: 'fav_q', label: '收藏题目', count: exam.favoriteQuestions.length },
   { id: 'archive', label: '历史与收藏', count: exam.archive.length }
 ]);
@@ -2069,7 +2089,10 @@ async function onSubmitSubjectiveGrade(useHandwriting: boolean) {
     exam.updateSubjectiveDraft(p.id, subjectiveDraft.value);
   }
   const res = await exam.gradeSubjectivePassage(p.id, { useHandwriting });
+  // 离开页面后绝不吞掉未读精批红点，也不在后台弹 toast
+  if (!pageMounted) return;
   if (res.ok && res.report) {
+    exam.consumeLastGradedId();
     transcriptDraft.value = res.report.transcript || exam.archive.find((x) => x.id === p.id)?.handwritingTranscript || '';
     showHighlights.value = true;
     uni.showToast({
@@ -2092,7 +2115,9 @@ async function onRegradeWithTranscript() {
     useHandwriting: false,
     customTranscript: text
   });
+  if (!pageMounted) return;
   if (res.ok && res.report) {
+    exam.consumeLastGradedId();
     subjectiveDraft.value = text;
     uni.showToast({
       title: `重批完成：${res.report.score}/${res.report.maxScore} 分`,
@@ -2106,7 +2131,7 @@ async function onRegradeWithTranscript() {
 
 function onClickUpgradeWord(up: VocabUpgradeItem) {
   const byId = up.wordId ? getWordById(up.wordId) : undefined;
-  const item = byId ?? lookupCoreWord(up.upgraded);
+  const item = byId ?? lookupLexiconWord(up.upgraded);
   selectedSurfaceWord.value = up.upgraded;
   selectedWordItem.value = item ?? null;
   wordSheetOpen.value = true;
@@ -2245,30 +2270,17 @@ function collectTargetWords(config: ExamCustomConfig): string[] {
   return picked.slice(0, 10);
 }
 
-function buildWebSearchConfig(): WebSearchConfig {
-  return {
-    networkEnabled: lab.ai.network === true,
-    webSearchEnabled: settings.webSearchEnabled === true,
-    provider: settings.webSearchProvider,
-    apiKey: settings.webSearchKey,
-    endpoint: settings.webSearchEndpoint
-  };
-}
-
 function buildPromptPreview(config: ExamCustomConfig): string {
   const blacklist = settings.aiFeatures.examAntiRepeat
     ? extractRecentBlacklist(exam.archive, 10)
     : undefined;
   const structure = pickNextStructure(blacklist?.structures ?? []);
   const embeddedWords = collectTargetWords(config);
-  const loreCards: LoreCard[] = [];
-  for (const q of [config.protagonist, config.worldview]) {
-    const hit = findLoreCardByKeyword(exam.loreCards, q);
-    if (hit && !loreCards.some((c) => c.id === hit.id)) {
-      loreCards.push(hit);
-    }
-  }
-  const loreSummary = loreCards.map((c) => `${c.keyword}：${c.summary}`).join('；');
+  const loreCards = resolveSelectedLoreCards(exam.loreCards, config);
+  const loreBudget: FormatLoreContextOptions = {
+    maxCards: 5,
+    maxTotalChars: lab.ai.provider === 'local' && lab.localLoaded ? 360 : 600
+  };
   if (activePluginId.value === 'cloze') {
     return buildClozePrompt({
       config,
@@ -2276,7 +2288,8 @@ function buildPromptPreview(config: ExamCustomConfig): string {
       structure,
       recentTitles: blacklist?.titles ?? [],
       targetWords: embeddedWords,
-      loreSummary
+      loreCards,
+      loreBudget
     });
   }
   if (activePluginId.value === 'new_type') {
@@ -2286,7 +2299,8 @@ function buildPromptPreview(config: ExamCustomConfig): string {
       structure,
       recentTitles: blacklist?.titles ?? [],
       targetWords: embeddedWords,
-      loreSummary
+      loreCards,
+      loreBudget
     });
   }
   if (activePluginId.value === 'translation') {
@@ -2294,8 +2308,8 @@ function buildPromptPreview(config: ExamCustomConfig): string {
       config,
       blacklist,
       embeddedWords,
-      loreCard: loreCards[0] ?? null,
-      loreCards
+      loreCards,
+      loreBudget
     });
   }
   if (activePluginId.value === 'writing') {
@@ -2303,8 +2317,8 @@ function buildPromptPreview(config: ExamCustomConfig): string {
       config,
       blacklist,
       embeddedWords,
-      loreCard: loreCards[0] ?? null,
-      loreCards
+      loreCards,
+      loreBudget
     });
   }
   return buildReadingPartAPrompt({
@@ -2312,7 +2326,8 @@ function buildPromptPreview(config: ExamCustomConfig): string {
     embeddedWords,
     blacklist,
     structure,
-    loreCards
+    loreCards,
+    loreBudget
   });
 }
 
@@ -2373,6 +2388,19 @@ function closeLoreManager() {
   closeLoreForm();
 }
 
+useBackOverlay(
+  () => loreManagerOpen.value,
+  () => {
+    if (loreFormOpen.value) {
+      closeLoreForm();
+      return;
+    }
+    closeLoreManager();
+  },
+  { id: 'exam-lore-manager', priority: 385, scope: 'page' }
+);
+useScrollLock(() => loreManagerOpen.value, 'exam-lore-manager');
+
 function toggleLoreCreateForm() {
   if (loreFormOpen.value && !loreEditingId.value) {
     closeLoreForm();
@@ -2411,7 +2439,7 @@ function onSaveLoreCard() {
 function askDeleteLoreCard(card: LoreCard) {
   dialog.value = {
     title: '删除这张设定卡？',
-    content: `确定删除「${card.keyword}」吗？删除后不会影响已生成的历史阅读，但下次出题不再自动引用。`,
+    content: `确定删除「${card.keyword}」吗？删除后不会影响已生成的历史真题，但下次出题不再自动引用。`,
     confirmText: '确认删除',
     cancelText: '取消',
     danger: true,
@@ -2431,7 +2459,7 @@ function onUseLoreCardForExam(card: LoreCard) {
   const baseCfg = exam.lastCustomConfig || DEFAULT_EXAM_CUSTOM_CONFIG;
   const prefilled: ExamCustomConfig = {
     ...baseCfg,
-    protagonist: card.keyword
+    selectedLoreCardIds: [card.id]
   };
   if (settings.aiFeatures.examCustomEnabled) {
     customizerInitialConfig.value = prefilled;
@@ -2475,6 +2503,8 @@ async function runGenerate(rawConfig: ExamCustomConfig) {
     examType: targetType,
     config: rawConfig
   });
+  // 页面卸载或切离后绝不吞掉未读红点，也不触发僵尸闭包切页或 toast
+  if (!pageMounted) return;
   currentPromptText.value = exam.generatingPromptText || currentPromptText.value;
   if (exam.lastAutoLoreCards.length > 0) {
     recentWebLoreCards.value = [...exam.lastAutoLoreCards];
@@ -2490,6 +2520,7 @@ async function runGenerate(rawConfig: ExamCustomConfig) {
   }
   if (outcome.status === 'done' && outcome.record) {
     exam.consumeLastGeneratedId();
+    hasExplicitTarget = false;
     activePluginId.value = outcome.record.examType || 'reading_part_a';
     activeTab.value = 'practice';
     resetPassageViewState(outcome.record);
@@ -2499,112 +2530,57 @@ async function runGenerate(rawConfig: ExamCustomConfig) {
 
 async function continueGenerate() {
   if (exam.generating || !exam.generatingRawOutput.trim() || !exam.lastGenMeta) return;
-  const ctx = exam.lastGenMeta;
-  const baseRaw = exam.generatingRawOutput;
-  const cloudAvailable = lab.cloudReady && lab.ai.network === true;
-  const localAvailable = lab.localLoaded;
-
-  let selectedChannel: 'cloud' | 'local' | '' = '';
-  if (ctx.channel === 'cloud' && cloudAvailable) selectedChannel = 'cloud';
-  else if (ctx.channel === 'local' && localAvailable) selectedChannel = 'local';
-  else if (cloudAvailable) selectedChannel = 'cloud';
-  else if (localAvailable) selectedChannel = 'local';
-
-  if (!selectedChannel) {
+  const outcome = await exam.continueBackgroundGenerate();
+  if (!pageMounted) return;
+  if (outcome.status === 'need_import') {
     importModalOpen.value = true;
     uni.showToast({ title: '暂无可用 AI 引擎，已打开 Prompt 导入兜底', icon: 'none' });
     return;
   }
+  if (outcome.status === 'done' && outcome.record) {
+    exam.consumeLastGeneratedId();
+    hasExplicitTarget = false;
+    activePluginId.value = outcome.record.examType || 'reading_part_a';
+    activeTab.value = 'practice';
+    resetPassageViewState(outcome.record);
+    uni.showToast({ title: '续写补全成功，新试卷已入库', icon: 'success' });
+  }
+}
 
-  const continuePrompt = buildContinuePrompt(baseRaw);
-  exam.generating = true;
-  exam.generatingError = '';
-  exam.generatingChannel = selectedChannel;
-  exam.generatingCharCount = baseRaw.length;
-  exam.generatingStatus = selectedChannel === 'cloud' ? '云端正在续写补全…' : '本地正在续写补全…';
-
-  try {
-    let appended = '';
-    let ok = false;
-    let errMsg = '';
-    if (selectedChannel === 'cloud') {
-      const res = await streamChat(
-        lab.ai,
-        [
-          { role: 'user', content: ctx.promptText, at: Date.now() },
-          { role: 'assistant', content: baseRaw, at: Date.now() },
-          { role: 'user', content: continuePrompt, at: Date.now() }
-        ],
-        EXAM_SYSTEM_PROMPT,
-        (_piece, full) => { exam.generatingCharCount = baseRaw.length + full.length; },
-        { maxTokens: settings.resolvedCloudMaxTokens('exam') }
-      );
-      ok = res.ok;
-      appended = res.text;
-      errMsg = res.error || '';
-    } else {
-      const localPrompt = `${EXAM_SYSTEM_PROMPT}\n\n${ctx.promptText}\n\n已生成：\n${baseRaw}\n\n${continuePrompt}`;
-      const res = await runLocalExclusive(() =>
-        localGenerateStream(
-          localPrompt,
-          (_piece, full) => { exam.generatingCharCount = baseRaw.length + full.length; },
-          { maxTokens: settings.resolvedLocalPredict }
-        )
-      );
-      ok = res.ok;
-      appended = res.text;
-      errMsg = res.error || '';
-    }
-    if (!ok && !appended.trim()) {
-      exam.generatingError = errMsg || '续写失败，可重试或手动导入 JSON。';
+function onOpenPendingReady() {
+  hasExplicitTarget = false;
+  const readyId = exam.consumeLastGeneratedId();
+  if (readyId) {
+    const readyRecord = exam.archive.find((item) => item.id === readyId);
+    if (readyRecord) {
+      exam.setActivePassage(readyRecord.id);
+      activePluginId.value = readyRecord.examType || 'reading_part_a';
+      activeTab.value = 'practice';
+      resetPassageViewState(readyRecord);
+      uni.showToast({ title: '已切换至新生成真题', icon: 'success' });
       return;
     }
-    const merged = baseRaw + appended;
-    exam.generatingRawOutput = merged;
-    try {
-      const record = ctx.examType === 'cloze'
-        ? (await import('@/utils/examPlugins/cloze')).parseClozeJson(merged, { config: ctx.config, structure: ctx.structureLabel })
-        : ctx.examType === 'new_type'
-          ? parseNewTypeJson(merged, { config: ctx.config, structure: ctx.structureLabel, subtype: ctx.config.newTypeSubtype })
-          : ctx.examType === 'translation'
-            ? parseTranslationJson(merged, {
-              topic: ctx.config.topic,
-              structure: '英译汉 Part C',
-              embeddedWords: ctx.embeddedWords,
-              customConfig: ctx.config
-            })
-            : ctx.examType === 'writing'
-              ? parseWritingJson(merged, {
-                topic: ctx.config.topic,
-                structure: ctx.config.writingPart === 'small' ? '小作文 Part A' : '大作文 Part B',
-                embeddedWords: ctx.embeddedWords,
-                customConfig: ctx.config,
-                writingPart: ctx.config.writingPart
-              })
-              : parseReadingJson(merged, {
-                topic: ctx.config.topic,
-                structure: ctx.structureLabel,
-                embeddedWords: ctx.embeddedWords,
-                customConfig: ctx.config,
-                examType: 'reading_part_a'
-              });
-      exam.generatingRawOutput = '';
-      exam.generatingTruncated = false;
-      exam.lastGenMeta = null;
-      exam.addPassage(record);
-      activePluginId.value = record.examType || 'reading_part_a';
-      activeTab.value = 'practice';
-      resetPassageViewState(record);
-      uni.showToast({ title: '续写补全成功，新试卷已入库', icon: 'success' });
-    } catch (parseErr) {
-      exam.generatingTruncated = true;
-      exam.generatingError = `续写后解析仍失败：${(parseErr as Error)?.message || 'JSON 格式不合规'}。可继续续写或手动导入 JSON。`;
-    }
-  } finally {
-    exam.generating = false;
-    exam.generatingChannel = '';
-    exam.generatingStatus = '';
   }
+  const gradedId = exam.consumeLastGradedId();
+  if (gradedId) {
+    const gradedRecord = exam.archive.find((item) => item.id === gradedId);
+    if (gradedRecord) {
+      exam.setActivePassage(gradedRecord.id);
+      activePluginId.value = gradedRecord.examType || 'reading_part_a';
+      activeTab.value = 'practice';
+      resetPassageViewState(gradedRecord);
+      showHighlights.value = true;
+      uni.showToast({ title: '已切换至精批报告', icon: 'success' });
+      return;
+    }
+  }
+  exam.clearUnreadReady();
+  exam.clearUnreadGraded();
+}
+
+function dismissPendingReady() {
+  exam.clearUnreadReady();
+  exam.clearUnreadGraded();
 }
 
 /* ── 完形内联空位交互 ── */
@@ -2646,11 +2622,11 @@ function onClickClozeBlank(tok: ClozeToken) {
   }
 }
 
-/* ── 正文查词 ── */
+/* ── 正文查词（支持 2192 核心词 + 动态自定义扩展词） ── */
 function onClickToken(tok: ClozeToken) {
   if (!tok.isWord) return;
   selectedSurfaceWord.value = tok.text;
-  selectedWordItem.value = lookupCoreWord(tok.text);
+  selectedWordItem.value = lookupLexiconWord(tok.text);
   wordSheetOpen.value = true;
 }
 
@@ -2813,7 +2789,7 @@ function askDeletePassage(item: ReadingPassageRecord) {
     ? '该文章包含收藏或未攻克错题记录，删除后相关记录将一并移除。'
     : '删除后不可恢复。';
   dialog.value = {
-    title: '删除这篇阅读？',
+    title: '删除这套真题？',
     content: `《${item.title}》${protectedTip}`,
     confirmText: '确认删除',
     cancelText: '取消',
@@ -2857,7 +2833,7 @@ function syncAiContext() {
     submitted: p?.submitted,
     extraHint: q
       ? `题型：${questionTypeLabel(q.type)}；定位第 ${q.evidenceParagraph + 1} 段${q.evidenceSentence ? `；证据句：${q.evidenceSentence}` : ''}`
-      : `当前共有 ${exam.archive.length} 篇存档、${exam.wrongQuestions.length} 道阅读错题。`
+      : `当前共有 ${exam.archive.length} 篇存档、${exam.wrongQuestions.length} 道真题错题。`
   });
 }
 
@@ -2870,18 +2846,38 @@ watch(
 );
 
 /* ── 生命周期与路由参数 ── */
+function onPendingImportEvent() {
+  tryConsumePendingPhotoImport();
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('ky-exam-pending-import', onPendingImportEvent);
+  }
+});
+
+onUnmounted(() => {
+  pageMounted = false;
+  if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+    window.removeEventListener('ky-exam-pending-import', onPendingImportEvent);
+  }
+});
+
 onLoad((query) => {
+  pageMounted = true;
   if (!exam.loaded) exam.init();
   if (!progress.loaded) progress.init();
   lab.init();
 
   const rawTab = String(query?.tab || '').trim();
-  if (rawTab === 'practice' || rawTab === 'wrong' || rawTab === 'fav_q' || rawTab === 'archive') {
+  const validTab = rawTab === 'practice' || rawTab === 'wrong' || rawTab === 'fav_q' || rawTab === 'archive';
+  if (validTab) {
     activeTab.value = rawTab;
   }
 
   const rawId = String(query?.id || '').trim();
   const rawQid = String(query?.qid || '').trim();
+  hasExplicitTarget = Boolean(rawId || validTab);
 
   if (rawId && exam.archive.some((item) => item.id === rawId)) {
     exam.setActivePassage(rawId);
@@ -2909,24 +2905,45 @@ onLoad((query) => {
 });
 
 onShow(() => {
+  pageMounted = true;
   triggerChillBgm();
-  const readyId = exam.consumeLastGeneratedId();
-  if (readyId) {
-    const readyRecord = exam.archive.find((item) => item.id === readyId);
-    if (readyRecord) {
-      exam.setActivePassage(readyRecord.id);
-      activePluginId.value = readyRecord.examType || 'reading_part_a';
-      activeTab.value = 'practice';
-      resetPassageViewState(readyRecord);
-      uni.showToast({ title: '后台新题已就绪', icon: 'success' });
+  if (!hasExplicitTarget) {
+    const readyId = exam.consumeLastGeneratedId();
+    if (readyId) {
+      const readyRecord = exam.archive.find((item) => item.id === readyId);
+      if (readyRecord) {
+        exam.setActivePassage(readyRecord.id);
+        activePluginId.value = readyRecord.examType || 'reading_part_a';
+        activeTab.value = 'practice';
+        resetPassageViewState(readyRecord);
+        uni.showToast({ title: '后台新题已就绪', icon: 'success' });
+      }
+    } else {
+      const gradedId = exam.consumeLastGradedId();
+      if (gradedId) {
+        const gradedRecord = exam.archive.find((item) => item.id === gradedId);
+        if (gradedRecord) {
+          exam.setActivePassage(gradedRecord.id);
+          activePluginId.value = gradedRecord.examType || 'reading_part_a';
+          activeTab.value = 'practice';
+          resetPassageViewState(gradedRecord);
+          showHighlights.value = true;
+          uni.showToast({ title: '精批报告已就绪', icon: 'success' });
+        }
+      }
     }
   }
   tryConsumePendingPhotoImport();
   syncAiContext();
 });
 
+onHide(() => {
+  pageMounted = false;
+});
+
 onUnload(() => {
-  // 退出页面绝不中止 exam store 后台出题任务
+  pageMounted = false;
+  // 退出页面绝不中止 exam store 后台出题/精批任务
   if (speakingModel.value) {
     tts.stop();
     speakingModel.value = false;
@@ -2935,7 +2952,8 @@ onUnload(() => {
 });
 
 onBeforeUnmount(() => {
-  // 退出页面绝不中止 exam store 后台出题任务
+  pageMounted = false;
+  // 退出页面绝不中止 exam store 后台出题/精批任务
   if (speakingModel.value) {
     tts.stop();
     speakingModel.value = false;
@@ -3034,6 +3052,44 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
+/* 后台新题/精批就绪轻量条 */
+.exam-ready-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10rpx;
+  padding: 12rpx 16rpx;
+  margin-bottom: 14rpx;
+  border-color: rgba(22, 136, 95, 0.36);
+  background: rgba(22, 136, 95, 0.10);
+}
+.exam-ready-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.exam-ready-main::after { border: 0; }
+.exam-ready-dot {
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 50%;
+  background: #ef4444;
+  flex: 0 0 auto;
+}
+.exam-ready-text {
+  font-size: 22rpx;
+  font-weight: 720;
+  line-height: 1.4;
+  color: var(--success);
+}
+
 /* 联网新收录设定卡提示条 */
 .exam-lore-toast-banner {
   display: flex;
@@ -3081,7 +3137,15 @@ onBeforeUnmount(() => {
 .exam-channel-scroll {
   width: 100%;
   white-space: nowrap;
-  margin-bottom: 14rpx;
+  margin-bottom: 6rpx;
+}
+
+.exam-channel-note {
+  display: block;
+  margin: 0 4rpx 14rpx;
+  color: var(--text-secondary);
+  font-size: 21rpx;
+  line-height: 1.38;
 }
 
 .exam-channel-row {

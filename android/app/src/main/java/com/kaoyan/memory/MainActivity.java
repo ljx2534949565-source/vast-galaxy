@@ -8,10 +8,15 @@ import android.view.Display;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.WebView;
+import android.widget.Toast;
+import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.WebViewListener;
 
 public class MainActivity extends BridgeActivity {
+    private static final long EXIT_CONFIRM_WINDOW_MS = 2000L;
+    private long lastHomeBackAt = 0L;
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(OfflineTTSPlugin.class);
@@ -24,6 +29,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(MusicPlayerPlugin.class);
         registerPlugin(CloudStreamPlugin.class);
         super.onCreate(savedInstanceState);
+        installBackPressDispatcher();
         applyOrientationPolicy();
         applyHighRefreshRate();
         // 首屏加载完把系统明暗推给网页：启动阶段 matchMedia 在部分机型上还不可靠
@@ -36,6 +42,39 @@ public class MainActivity extends BridgeActivity {
                 }
             });
         }
+    }
+
+    /**
+     * 使用 AndroidX OnBackPressedDispatcher 替代已废弃的 onBackPressed 覆写：
+     * 1. 永远优先检查前端拦截栈（弹窗 / 抽屉 / 全屏弹层 / AI 二级对话）；
+     * 2. 其次检查子页 WebView 历史栈回退；
+     * 3. 首页根视图且前端栈为空时，2 秒内连按两次确认退出，防止误触直接退回桌面。
+     */
+    private void installBackPressDispatcher() {
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                BackNavPlugin backNav = getBackNavPlugin();
+                if (backNav != null && backNav.hasActiveInterceptor()) {
+                    backNav.notifyNativeBack();
+                    return;
+                }
+                WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+                if (webView != null && webView.canGoBack() && !isHome(webView.getUrl())) {
+                    webView.goBack();
+                    return;
+                }
+                long now = System.currentTimeMillis();
+                if (now - lastHomeBackAt > EXIT_CONFIRM_WINDOW_MS) {
+                    lastHomeBackAt = now;
+                    Toast.makeText(MainActivity.this, "再按一次返回退出应用", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+                setEnabled(true);
+            }
+        });
     }
 
     /**
@@ -131,31 +170,6 @@ public class MainActivity extends BridgeActivity {
         webView.evaluateJavascript(
                 "window.__nativeDark=" + dark + ";window.dispatchEvent(new Event('native-theme-change'));",
                 null);
-    }
-
-    /**
-     * 侧滑/返回键先在应用内部回退一个页面，只有已经在首页时才退出应用。
-     *
-     * v3.9.13：AI 二级对话页是网页内部状态、不是路由，canGoBack() 认不出来，
-     * 以前在这里会直接 super 退出到桌面。现在先问网页（BackNavPlugin）：
-     * 停在二级对话页就发 nativeBack 事件让网页退回一级，不退出 App。
-     */
-    @Override
-    public void onBackPressed() {
-        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
-        // 有真实的历史页面（比如从 AI 面板 navigateTo 进的设置/教程页）时，
-        // 永远先退那个页面——否则会把底层 AI 面板的 chat 标记误当成"要退回一级"。
-        if (webView != null && webView.canGoBack() && !isHome(webView.getUrl())) {
-            webView.goBack();
-            return;
-        }
-        // 没有历史页可退，且网页报告停在 AI 二级对话页：让网页退回一级，不退出 App。
-        BackNavPlugin backNav = getBackNavPlugin();
-        if (backNav != null && backNav.isChatActive()) {
-            backNav.notifyNativeBack();
-            return;
-        }
-        super.onBackPressed();
     }
 
     private BackNavPlugin getBackNavPlugin() {

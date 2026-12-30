@@ -105,7 +105,14 @@
                   </svg>
                 </button>
               </view>
-              <view class="unit-label">{{ stageMeta }}</view>
+              <view class="unit-label">
+                <text
+                  v-if="current && isCustomWord(current)"
+                  class="study-tier-pill"
+                  :class="current.tier === 'beyond' ? 'is-tier-beyond' : 'is-tier-extended'"
+                >{{ formatWordLocation(current) }}</text>
+                <text v-if="stageMeta">{{ stageMeta }}</text>
+              </view>
               <view class="word serif" :class="wordClass">{{ promptText }}</view>
               <button v-if="!isZh2En" class="sound-button" aria-label="播放单词发音" @click.stop="playWord">
                 <AppIcon name="volume" :size="22" />
@@ -314,8 +321,8 @@ import { buildConfusableChoices, isGenuineConfusable } from '@/utils/confusables
 import { buildEmergencyKit, normalizeEmergencyLimit, type EmergencyLimit } from '@/utils/emergencyKit';
 import { buildDailyReport, localDateKey } from '@/utils/heatmap';
 import { computeWordTemperature } from '@/utils/memoryTemp';
-import { distractors, shuffle, type WordItem } from '@/utils/quiz';
-import { getWordById } from '@/utils/wordLookup';
+import { distractors, shuffle, type CustomWordTier, type WordItem } from '@/utils/quiz';
+import { formatWordLocation, getWordById, isCustomWord } from '@/utils/wordLookup';
 import { playCelebrateFeedback, playCorrectFeedback, playCorrectSound, playTapFeedback, playWrongFeedback, playWrongSound } from '@/utils/feedback';
 import { RANK_MIN_ANSWERS, RANK_MIN_ACCURACY, isCelebrationRank, paceForRound } from '@/utils/pace';
 import { clearSessionMistakes, recordSessionMistake, type SessionMistakeEntry } from '@/utils/sessionMistakes';
@@ -340,7 +347,8 @@ const lab = useLabStore();
 const aiContext = useAiContextStore();
 const { speak, stop } = useTTS();
 const letters = ['A', 'B', 'C', 'D', 'E'];
-const mode = ref<'review' | 'new' | 'mistakes' | 'nemesis' | 'confusables' | 'rare' | 'emergency' | 'favorites'>('review');
+const mode = ref<'review' | 'new' | 'mistakes' | 'nemesis' | 'confusables' | 'rare' | 'emergency' | 'favorites' | 'custom'>('review');
+const customTierFilter = ref<'all' | CustomWordTier>('all');
 const emergencyLimit = ref<EmergencyLimit>(100);
 const MAX_CONFUSABLE_ROUND = 40;
 const confusableSource = ref<'personal' | 'curated'>('personal');
@@ -463,13 +471,18 @@ function syncAiContext() {
     });
     return;
   }
-  const unit = Math.ceil((word.lesson ?? 1) / LESSONS_PER_UNIT);
+  const custom = isCustomWord(word);
+  const unit = custom ? 0 : (word.unit || Math.ceil((word.lesson || 1) / LESSONS_PER_UNIT));
+  const lessonNum = custom ? 0 : (word.lesson || 1);
   const rare = getRareMeaning(word.word);
   const hints: string[] = [
     `模式：${title.value}`,
     `方向：${activeDirection.value === 'zh2en' ? '中→英' : '英→中'}`,
     `进度：${index.value + 1}/${queue.value.length}`
   ];
+  if (custom) {
+    hints.push(`分类：${formatWordLocation(word)}`);
+  }
   if (locked.value) {
     hints.push(pickedId.value === word.id ? '本题已答对' : '本题已答错');
   }
@@ -485,7 +498,7 @@ function syncAiContext() {
       phonetic: word.phonetic,
       meaning: word.meaning,
       unit,
-      lesson: word.lesson
+      lesson: lessonNum
     },
     extraHint: hints.join(' · ')
   });
@@ -712,7 +725,12 @@ const title = computed(() => {
     confusables: '易混双胞胎专练',
     rare: '熟词僻义攻坚',
     emergency: '考前保命急救',
-    favorites: '收藏专项'
+    favorites: '收藏专项',
+    custom: customTierFilter.value === 'extended'
+      ? '扩展词专练'
+      : customTierFilter.value === 'beyond'
+        ? '超纲词专练'
+        : '扩展生词专练'
   }[mode.value];
 });
 const subtitle = computed(() => {
@@ -722,6 +740,7 @@ const subtitle = computed(() => {
   if (mode.value === 'rare' && !answeredCount.value) return '避开熟义陷阱 · 专攻高频僻义';
   if (mode.value === 'emergency' && !answeredCount.value) return `Top ${emergencyLimit.value} 高紧迫度词 · 保命优先`;
   if (mode.value === 'favorites' && !answeredCount.value) return '⭐ 收藏单词 · 定向强化巩固';
+  if (mode.value === 'custom' && !answeredCount.value) return '扩展词 / 超纲词 · 独立专练不污染 2192 核心库';
   return '每一次完成都值得肯定';
 });
 const emptyTitle = computed(() => {
@@ -732,6 +751,7 @@ const emptyTitle = computed(() => {
     if (mode.value === 'rare') return '本轮僻义攻坚完成';
     if (mode.value === 'emergency') return '本轮急救完成';
     if (mode.value === 'favorites') return '本轮收藏专练完成';
+    if (mode.value === 'custom') return '本轮扩展生词专练完成';
     return astra ? 'Astra 一整轮完成' : `本 ${scopeLabel.value} 学习完成`;
   }
   if (mode.value === 'review') return '今天没有到期词汇';
@@ -741,6 +761,7 @@ const emptyTitle = computed(() => {
   if (mode.value === 'rare') return '暂无僻义词';
   if (mode.value === 'emergency') return '暂无可急救词条';
   if (mode.value === 'favorites') return '暂无收藏单词';
+  if (mode.value === 'custom') return '暂无扩展生词';
   return astra ? 'Astra 已学完一轮' : `本 ${scopeLabel.value} 已学完`;
 });
 const emptyCopy = computed(() => {
@@ -750,6 +771,7 @@ const emptyCopy = computed(() => {
     if (mode.value === 'rare') return '本轮熟词僻义已过一遍；答错的词已记入错题本，建议结合语境巩固。';
     if (mode.value === 'emergency') return '本轮高紧迫度急救词已过一遍；答错的词已记入错题本，考前随时可再刷。';
     if (mode.value === 'favorites') return '本轮收藏单词已过一遍；答错的词已记入错题本，随时可再来巩固。';
+    if (mode.value === 'custom') return '本轮扩展生词已过一遍；答错的词已记入错题本，随时可再来巩固。';
     return '答错的词已进入错题本，明天会再见到它们。';
   }
   if (historicBest.value !== null) return '这是上一次完成时留下的记录，可以随时重学。';
@@ -758,6 +780,7 @@ const emptyCopy = computed(() => {
   if (mode.value === 'rare') return '当前词库暂未收录可练习的僻义词条。';
   if (mode.value === 'emergency') return '当前词库暂未生成可用的考前急救词池。';
   if (mode.value === 'favorites') return '请前往收藏夹或看单词页点击星标收藏单词，再回来开启收藏专项训练。';
+  if (mode.value === 'custom') return '可在 AI 助教查词或拍照扫词时一键收录扩展词/超纲词，再回来专项巩固。';
   if (currentScope.value?.mode === 'astra') return '这一轮是全词乱序，随时可以从头再来。';
   return `可以继续学下一个 ${scopeLabel.value}，或进行一次快速测验。`;
 });
@@ -1050,7 +1073,13 @@ function buildQueue() {
                   }).words
                 : mode.value === 'favorites'
                   ? store.favoriteWords
-                  : scopePool(currentScope.value);
+                  : mode.value === 'custom'
+                    ? (customTierFilter.value === 'extended'
+                      ? store.extendedWords
+                      : customTierFilter.value === 'beyond'
+                        ? store.beyondWords
+                        : store.customWords)
+                    : scopePool(currentScope.value);
   }
   queue.value = mode.value === 'confusables' || mode.value === 'emergency' ? pool : shuffle(pool);
   directionPlan.value = planDirections(directionMode.value, queue.value.length);
@@ -1356,8 +1385,10 @@ onLoad((parameter) => {
     || requested === 'rare'
     || requested === 'emergency'
     || requested === 'favorites'
+    || requested === 'custom'
       ? requested
       : 'review';
+  customTierFilter.value = parameter?.tier === 'extended' || parameter?.tier === 'beyond' ? parameter.tier : 'all';
   emergencyLimit.value = normalizeEmergencyLimit(parameter?.limit);
   confusableSource.value = parameter?.source === 'curated' ? 'curated' : 'personal';
   reportDayKey.value = localDateKey();
@@ -2097,5 +2128,39 @@ html.has-photo.photo-dark .study-pulled-pill {
   color: #fde68a;
   background: rgba(245, 158, 11, 0.22);
   border-color: rgba(251, 191, 36, 0.48);
+}
+.study-tier-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 10rpx;
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid transparent;
+  font-size: 18rpx;
+  font-weight: 740;
+  letter-spacing: 0.4rpx;
+  vertical-align: middle;
+}
+.study-tier-pill.is-tier-extended {
+  background: rgba(99, 102, 241, 0.14);
+  border-color: rgba(99, 102, 241, 0.34);
+  color: #4f46e5;
+}
+.study-tier-pill.is-tier-beyond {
+  background: rgba(217, 119, 6, 0.14);
+  border-color: rgba(217, 119, 6, 0.36);
+  color: #b45309;
+}
+html[data-theme="dark"] .study-tier-pill.is-tier-extended,
+html.has-photo.photo-dark .study-tier-pill.is-tier-extended {
+  background: rgba(99, 102, 241, 0.24);
+  border-color: rgba(129, 140, 248, 0.46);
+  color: #a5b4fc;
+}
+html[data-theme="dark"] .study-tier-pill.is-tier-beyond,
+html.has-photo.photo-dark .study-tier-pill.is-tier-beyond {
+  background: rgba(217, 119, 6, 0.24);
+  border-color: rgba(251, 191, 36, 0.46);
+  color: #fcd34d;
 }
 </style>

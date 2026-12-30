@@ -1,5 +1,17 @@
 import words from '@/data/wordsData';
 
+export type CustomWordTier = 'extended' | 'beyond';
+export type CustomWordSource = 'ai_scan' | 'ai_chat' | 'reading' | 'manual';
+export const CUSTOM_WORD_ID_START = 100_001;
+
+export function isCustomWordId(id: number): boolean {
+  return Number.isInteger(id) && id >= CUSTOM_WORD_ID_START;
+}
+
+export function normalizeCustomWordTier(value: unknown): CustomWordTier {
+  return value === 'beyond' ? 'beyond' : 'extended';
+}
+
 export interface WordItem {
   id: number;
   word: string;
@@ -9,6 +21,22 @@ export interface WordItem {
   unit: number;
   /** 词库自带，用来切「按课」的块；手写测试数据可以不带 */
   lesson?: number;
+  isCustom?: boolean;
+  tier?: CustomWordTier;
+  example?: string;
+  note?: string;
+}
+
+export interface CustomWordItem extends WordItem {
+  unit: 0;
+  lesson: 0;
+  isCustom: true;
+  tier: CustomWordTier;
+  example?: string;
+  note?: string;
+  source: CustomWordSource;
+  createdAt: number;
+  updatedAt: number;
 }
 export interface QuizQuestion {
   word: WordItem;

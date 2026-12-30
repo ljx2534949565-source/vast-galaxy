@@ -45,6 +45,21 @@
 
     <!-- ① 收藏单词 & ② AI 助记 -->
     <template v-if="activeTab === 'words' || activeTab === 'ai_notes'">
+      <!-- 收藏单词来源/分类筛选胶囊：全部 / 2192核心 / 扩展词 / 超纲词 -->
+      <view v-if="activeTab === 'words'" class="fav-source-filters" role="group" aria-label="收藏单词来源筛选">
+        <button
+          v-for="opt in wordSourceFilterOptions"
+          :key="opt.id"
+          class="fav-source-pill"
+          :class="[`is-${opt.id}`, { on: wordSourceFilter === opt.id }]"
+          :aria-pressed="wordSourceFilter === opt.id"
+          @click="wordSourceFilter = opt.id"
+        >
+          <text class="fav-source-label">{{ opt.label }}</text>
+          <text class="fav-source-count serif">{{ opt.count }}</text>
+        </button>
+      </view>
+
       <view v-if="activeWordEntries.length > 0" class="fav-list">
         <view
           v-for="item in activeWordEntries"
@@ -62,7 +77,17 @@
                 <text v-if="item.known" class="fav-known-pill">已会</text>
               </view>
               <view class="fav-badges">
-                <text class="fav-loc-badge">{{ formatLoc(item.word) }}</text>
+                <button
+                  v-if="isCustomWord(item.word)"
+                  class="fav-loc-badge is-clickable"
+                  :class="wordTierClass(item.word)"
+                  :aria-label="`当前分类：${formatLoc(item.word)}，点击切换扩展词或超纲词`"
+                  @click.stop="toggleCustomTier(item.word)"
+                >
+                  <text>{{ formatLoc(item.word) }}</text>
+                  <text class="fav-tier-swap-hint">⇄</text>
+                </button>
+                <text v-else class="fav-loc-badge">{{ formatLoc(item.word) }}</text>
                 <text
                   class="fav-temp-badge"
                   :style="{
@@ -183,16 +208,26 @@
           </view>
 
           <view class="fav-footer">
-            <button
-              class="fav-known-toggle"
-              :class="{ on: item.known }"
-              @click.stop="toggleKnown(item.word)"
-            >
-              <AppIcon name="check" :size="13" />
-              <text>{{ item.known ? '已标记会背' : '标为已会' }}</text>
-            </button>
+            <view class="fav-footer-left">
+              <button
+                class="fav-known-toggle"
+                :class="{ on: item.known }"
+                @click.stop="toggleKnown(item.word)"
+              >
+                <AppIcon name="check" :size="13" />
+                <text>{{ item.known ? '已标记会背' : '标为已会' }}</text>
+              </button>
+              <button
+                v-if="isCustomWord(item.word)"
+                class="fav-tier-toggle-btn"
+                :aria-label="`将 ${item.word.word} 切换为${item.word.tier === 'beyond' ? '扩展词' : '超纲词'}`"
+                @click.stop="toggleCustomTier(item.word)"
+              >
+                <text>{{ item.word.tier === 'beyond' ? '切为扩展词' : '切为超纲词' }}</text>
+              </button>
+            </view>
             <button class="fav-jump-btn" @click.stop="jumpToWord(item.word)">
-              <text>直达该课</text>
+              <text>{{ isCustomWord(item.word) ? '查看扩展词' : '直达该课' }}</text>
               <svg
                 width="13"
                 height="13"
@@ -217,15 +252,24 @@
           <AppIcon :name="activeTab === 'words' ? 'book' : 'sparkles'" :size="38" />
         </view>
         <view class="fav-empty-title">
-          {{ activeTab === 'words' ? '还没有收藏单词' : '还没有保存的 AI 助记' }}
+          {{ activeTab === 'words'
+            ? (wordSourceFilter === 'all' ? '还没有收藏单词' : `当前分类下暂无收藏单词`)
+            : '还没有保存的 AI 助记' }}
         </view>
         <view class="fav-empty-copy">
           {{ activeTab === 'words'
-            ? '用上方全局搜索条即可秒搜全库单词并点亮收藏星标，也可以在学习页、错题页和 AI 助记弹窗顶栏一键收藏。'
+            ? (wordSourceFilter === 'all'
+              ? '用上方全局搜索条即可秒搜全库单词并点亮收藏星标，也可以在学习页、错题页和 AI 助记弹窗顶栏一键收藏。'
+              : '可以切回「全部」查看已收藏单词，或前往扩展生词库 / 词表收藏新词。')
             : '在任意单词点开「AI 助记」，生成完成后都会自动永久保存在这里，哪怕未标星也不怕关闭丢失。' }}
         </view>
         <view class="fav-empty-acts">
-          <button class="primary-button fav-empty-btn" @click="goWords">去「看单词」逛逛</button>
+          <button
+            v-if="activeTab === 'words' && wordSourceFilter !== 'all'"
+            class="primary-button fav-empty-btn"
+            @click="wordSourceFilter = 'all'"
+          >查看全部收藏单词</button>
+          <button v-else class="primary-button fav-empty-btn" @click="goWords">去「看单词」逛逛</button>
         </view>
       </view>
     </template>
@@ -436,7 +480,7 @@
       </view>
     </template>
 
-    <!-- ⑤ 阅读单题 -->
+    <!-- ⑤ 真题单题 -->
     <template v-else-if="activeTab === 'exam_questions'">
       <view v-if="examFavoriteList.length > 0" class="fav-list">
         <view
@@ -519,9 +563,9 @@
 
       <view v-else class="fav-empty glass-card">
         <view class="fav-empty-icon"><AppIcon name="quiz" :size="38" /></view>
-        <view class="fav-empty-title">还没有收藏阅读单题</view>
+        <view class="fav-empty-title">还没有收藏真题单题</view>
         <view class="fav-empty-copy">
-          在「真题工坊」刷阅读理解时，点击题干旁的星标即可把典型好题、干扰项陷阱题收藏到这里反复回看。
+          在「真题工坊」刷题时，点击题干旁的星标即可把典型好题、干扰项陷阱题收藏到这里反复回看。
         </view>
         <view class="fav-empty-acts">
           <button class="primary-button fav-empty-btn" @click="goExamStudio">去「真题工坊」看看</button>
@@ -684,7 +728,13 @@ import {
   type StorySegment,
   type StoryStyle
 } from '@/utils/storyTheater';
-import { getWordById, wordById } from '@/utils/wordLookup';
+import {
+  customWordTierLabel,
+  findAnyWordByText,
+  formatWordLocation,
+  getWordById,
+  isCustomWord
+} from '@/utils/wordLookup';
 
 export type FavoritesTab = 'words' | 'ai_notes' | 'ai_replies' | 'stories' | 'exam_questions' | 'exam_reports';
 
@@ -777,7 +827,9 @@ function normalizeTab(raw?: string): FavoritesTab {
   return 'words';
 }
 
+type WordSourceFilter = 'all' | 'core' | 'extended' | 'beyond';
 const activeTab = ref<FavoritesTab>(normalizeTab(props.initialTab));
+const wordSourceFilter = ref<WordSourceFilter>('all');
 const expandedKeys = ref<Set<string>>(new Set());
 const speakingKey = ref<string | null>(null);
 const selectedStoryWords = ref<Record<string, WordItem>>({});
@@ -788,11 +840,6 @@ const aiRegenerate = ref(false);
 watch(() => props.initialTab, (val) => {
   if (val) activeTab.value = normalizeTab(val);
 });
-
-const wordByLower = new Map<string, WordItem>();
-for (const w of wordById.values()) {
-  wordByLower.set(w.word.trim().toLowerCase(), w);
-}
 
 /** 安全纯数组分段解析（严禁 v-html / innerHTML） */
 function parseRichLines(raw: string): ParsedLine[] {
@@ -894,8 +941,40 @@ const aiNoteEntries = computed<FavoriteCardEntry[]>(() => {
   return progress.aiNoteWords.map(({ word, note }) => buildWordEntry(word, now, note));
 });
 
+const wordSourceFilterOptions = computed<Array<{ id: WordSourceFilter; label: string; count: number }>>(() => {
+  let core = 0;
+  let extended = 0;
+  let beyond = 0;
+  for (const entry of favoriteEntries.value) {
+    if (!isCustomWord(entry.word)) {
+      core += 1;
+    } else if (entry.word.tier === 'beyond') {
+      beyond += 1;
+    } else {
+      extended += 1;
+    }
+  }
+  return [
+    { id: 'all', label: '全部', count: favoriteEntries.value.length },
+    { id: 'core', label: '2192核心', count: core },
+    { id: 'extended', label: '扩展词', count: extended },
+    { id: 'beyond', label: '超纲词', count: beyond }
+  ];
+});
+
+const filteredFavoriteEntries = computed<FavoriteCardEntry[]>(() => {
+  if (wordSourceFilter.value === 'all') return favoriteEntries.value;
+  if (wordSourceFilter.value === 'core') {
+    return favoriteEntries.value.filter((entry) => !isCustomWord(entry.word));
+  }
+  if (wordSourceFilter.value === 'beyond') {
+    return favoriteEntries.value.filter((entry) => isCustomWord(entry.word) && entry.word.tier === 'beyond');
+  }
+  return favoriteEntries.value.filter((entry) => isCustomWord(entry.word) && entry.word.tier !== 'beyond');
+});
+
 const activeWordEntries = computed<FavoriteCardEntry[]>(() =>
-  activeTab.value === 'words' ? favoriteEntries.value : aiNoteEntries.value
+  activeTab.value === 'words' ? filteredFavoriteEntries.value : aiNoteEntries.value
 );
 
 const aiReplyEntries = computed<AiReplyCardEntry[]>(() =>
@@ -923,7 +1002,7 @@ function resolveStoryWords(story: FavoriteStoryItem): WordItem[] {
     }
   }
   for (const rawWord of story.words || []) {
-    const w = wordByLower.get(String(rawWord || '').trim().toLowerCase());
+    const w = findAnyWordByText(String(rawWord || ''));
     if (w && !seen.has(w.id)) {
       seen.add(w.id);
       list.push(w);
@@ -956,7 +1035,7 @@ const tabItems = computed<Array<{ id: FavoritesTab; label: string; count: number
   { id: 'ai_notes', label: 'AI 助记', count: aiNoteEntries.value.length },
   { id: 'ai_replies', label: 'AI 回复', count: aiReplyEntries.value.length },
   { id: 'stories', label: '小剧场', count: storyEntries.value.length },
-  { id: 'exam_questions', label: '阅读单题', count: examFavoriteList.value.length },
+  { id: 'exam_questions', label: '真题单题', count: examFavoriteList.value.length },
   { id: 'exam_reports', label: '写译精批', count: examReportList.value.length }
 ]);
 
@@ -974,9 +1053,24 @@ const headerSubtitle = computed(() =>
 );
 
 function formatLoc(word: WordItem): string {
-  const unit = word.unit || Math.ceil((word.lesson || 1) / 4);
-  const lesson = word.lesson || 1;
-  return `U${unit} · L${lesson}`;
+  return formatWordLocation(word);
+}
+
+function wordTierClass(word: WordItem): string {
+  if (!isCustomWord(word)) return '';
+  return word.tier === 'beyond' ? 'is-tier-beyond' : 'is-tier-extended';
+}
+
+function toggleCustomTier(word: WordItem) {
+  if (!isCustomWord(word)) return;
+  const nextTier = word.tier === 'beyond' ? 'extended' : 'beyond';
+  if (progress.setCustomWordTier(word.id, nextTier)) {
+    uni.showToast({
+      title: `已切换为「${customWordTierLabel(nextTier)}」`,
+      icon: 'none',
+      duration: 1200
+    });
+  }
 }
 
 function formatTime(ts: number): string {
@@ -1193,6 +1287,12 @@ function startFavoriteStudy() {
 }
 
 function jumpToWord(word: WordItem) {
+  if (isCustomWord(word)) {
+    uni.navigateTo({
+      url: `/pages/words/words?tab=custom&word=${encodeURIComponent(word.word)}`
+    });
+    return;
+  }
   const unit = word.unit || Math.ceil((word.lesson || 1) / 4);
   const lesson = word.lesson || 1;
   uni.navigateTo({
@@ -1462,12 +1562,106 @@ onBeforeUnmount(() => {
 .fav-model-badge {
   padding: 2rpx 12rpx;
   border-radius: 999rpx;
+  border: 1rpx solid transparent;
   background: rgba(var(--accent-rgb), 0.12);
   color: var(--accent-ink);
   font-size: 19rpx;
   font-weight: 720;
   font-variant-numeric: tabular-nums;
 }
+.fav-loc-badge.is-clickable {
+  display: inline-flex;
+  align-items: center;
+  gap: 5rpx;
+  margin: 0;
+  line-height: 1.35;
+  transition: transform 120ms ease;
+}
+.fav-loc-badge.is-clickable::after { border: 0; }
+.fav-loc-badge.is-clickable:active { transform: scale(0.94); }
+.fav-tier-swap-hint {
+  font-size: 17rpx;
+  opacity: 0.78;
+}
+.fav-loc-badge.is-tier-extended {
+  background: rgba(99, 102, 241, 0.14);
+  border-color: rgba(99, 102, 241, 0.34);
+  color: #4f46e5;
+}
+.fav-loc-badge.is-tier-beyond {
+  background: rgba(217, 119, 6, 0.14);
+  border-color: rgba(217, 119, 6, 0.36);
+  color: #b45309;
+}
+
+.fav-source-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
+  margin: -6rpx 0 18rpx;
+}
+.fav-source-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  height: 52rpx;
+  margin: 0;
+  padding: 0 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  font-size: 20rpx;
+  font-weight: 680;
+  line-height: 1;
+  transition: transform 120ms ease;
+}
+.fav-source-pill::after { border: 0; }
+.fav-source-pill:active { transform: scale(0.95); }
+.fav-source-pill.on {
+  border-color: rgba(var(--accent-rgb), 0.36);
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--accent-ink);
+}
+.fav-source-pill.is-extended.on {
+  border-color: rgba(99, 102, 241, 0.44);
+  background: rgba(99, 102, 241, 0.16);
+  color: #4f46e5;
+}
+.fav-source-pill.is-beyond.on {
+  border-color: rgba(217, 119, 6, 0.44);
+  background: rgba(217, 119, 6, 0.16);
+  color: #b45309;
+}
+.fav-source-count {
+  font-size: 18rpx;
+  font-weight: 740;
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+}
+.fav-footer-left {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+.fav-tier-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 8rpx 14rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  font-size: 19rpx;
+  font-weight: 680;
+  line-height: 1.25;
+  transition: transform 120ms ease;
+}
+.fav-tier-toggle-btn::after { border: 0; }
+.fav-tier-toggle-btn:active { transform: scale(0.95); }
 .fav-ctx-badge {
   background: rgba(127, 127, 150, 0.14);
   color: var(--text-secondary);
@@ -1831,7 +2025,7 @@ onBeforeUnmount(() => {
   line-height: 1.5;
 }
 
-/* 阅读单题卡片 */
+/* 真题单题卡片 */
 .fav-exam-head {
   display: flex;
   align-items: flex-start;
@@ -2293,6 +2487,22 @@ html.has-photo.photo-dark .favorites-panel .fav-report-score {
   color: #5ce0a8;
   border-color: rgba(92, 224, 168, 0.42);
   background: rgba(92, 224, 168, 0.16);
+}
+html[data-theme="dark"] .favorites-panel .fav-loc-badge.is-tier-extended,
+html.has-photo.photo-dark .favorites-panel .fav-loc-badge.is-tier-extended,
+html[data-theme="dark"] .favorites-panel .fav-source-pill.is-extended.on,
+html.has-photo.photo-dark .favorites-panel .fav-source-pill.is-extended.on {
+  background: rgba(99, 102, 241, 0.24);
+  border-color: rgba(129, 140, 248, 0.46);
+  color: #a5b4fc;
+}
+html[data-theme="dark"] .favorites-panel .fav-loc-badge.is-tier-beyond,
+html.has-photo.photo-dark .favorites-panel .fav-loc-badge.is-tier-beyond,
+html[data-theme="dark"] .favorites-panel .fav-source-pill.is-beyond.on,
+html.has-photo.photo-dark .favorites-panel .fav-source-pill.is-beyond.on {
+  background: rgba(217, 119, 6, 0.24);
+  border-color: rgba(251, 191, 36, 0.46);
+  color: #fcd34d;
 }
 html.glass-liquid .favorites-panel .fav-card,
 html.glass-liquid .favorites-panel .fav-tabs {

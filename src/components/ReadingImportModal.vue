@@ -181,6 +181,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
+import { useBackOverlay } from '@/utils/backNav';
 import { readClipboard } from '@/utils/clipboard';
 import { parseReadingJson } from '@/utils/examPlugins/readingPartA';
 import { parseClozeJson } from '@/utils/examPlugins/cloze';
@@ -188,6 +189,7 @@ import { parseNewTypeJson } from '@/utils/examPlugins/newType';
 import { parseTranslationJson } from '@/utils/examPlugins/translation';
 import { parseWritingJson } from '@/utils/examPlugins/writing';
 import type { ExamTypeId, ReadingPassageRecord } from '@/utils/examStudio';
+import { useScrollLock } from '@/utils/scrollLock';
 
 const props = defineProps<{
   visible: boolean;
@@ -245,6 +247,13 @@ function close() {
   errorMsg.value = '';
   emit('close');
 }
+
+useBackOverlay(() => props.visible, close, {
+  id: 'reading-import-modal',
+  priority: 380,
+  scope: 'page'
+});
+useScrollLock(() => props.visible, 'reading-import-modal');
 
 function copyTextWithFeedback(data: string, toastTitle: string) {
   if (!data) return;
@@ -420,11 +429,23 @@ function importPlainPassage() {
   uni.showToast({ title: '纸质文章已导入精读', icon: 'success' });
 }
 
+function looksLikeExamJson(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return false;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed));
+  } catch {
+    return false;
+  }
+}
+
 function hydrateInitialPrefill() {
   const initText = typeof props.initialText === 'string' ? props.initialText.trim() : '';
   const initTitle = typeof props.initialTitle === 'string' ? props.initialTitle.trim() : '';
   if (initText) {
-    if (initText.startsWith('{')) {
+    // 来自拍照转录（带 initialTitle）或非完整 JSON 时稳锁 passage 模式，避免正文偶含 "{" 被误切 JSON Tab
+    if (!initTitle && looksLikeExamJson(initText)) {
       mode.value = 'json';
       jsonInput.value = initText;
     } else {

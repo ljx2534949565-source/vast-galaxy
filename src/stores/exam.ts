@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
 import { getRareMeaningWords } from '@/data/rareMeanings';
+import { buildContinuePrompt } from '@/utils/chat';
 import { sanitizeChatImageRefs, type ChatImageRef } from '@/utils/chatContracts';
 import {
   DEFAULT_EXAM_CUSTOM_CONFIG,
@@ -7,6 +8,7 @@ import {
   findLoreCardByKeyword,
   normalizeExamCustomConfig,
   pickNextStructure,
+  resolveSelectedLoreCards,
   sanitizeExamArchive,
   sanitizeExamPresets,
   sanitizeLoreCards,
@@ -14,6 +16,7 @@ import {
   type ExamPreset,
   type ExamTypeId,
   type FavoriteExamReportItem,
+  type FormatLoreContextOptions,
   type LoreCard,
   type ReadingPassageRecord,
   type ReadingQuestion,
@@ -204,9 +207,36 @@ export const useExamStore = defineStore('exam', {
     grading: false,
     gradingPassageId: '',
     gradingStatus: '',
-    gradingError: ''
+    gradingError: '',
+    lastGradedPassageId: '',
+    unreadGradedCount: 0
   }),
   getters: {
+    hasBackgroundActivity(state): boolean {
+      return state.generating || state.grading;
+    },
+    totalUnreadCount(state): number {
+      return state.unreadReadyCount + state.unreadGradedCount;
+    },
+    backgroundSummaryText(state): string {
+      if (state.generating && state.grading) return '后台出题与精批中…';
+      if (state.generating) return '后台出题中…';
+      if (state.grading) return '后台精批中…';
+      if (state.unreadReadyCount > 0 && state.unreadGradedCount > 0) {
+        return `新真题与精批报告已就绪（${state.unreadReadyCount + state.unreadGradedCount}）· 点击查看`;
+      }
+      if (state.unreadReadyCount > 0) {
+        return state.unreadReadyCount > 1
+          ? `${state.unreadReadyCount} 篇新真题已就绪 · 点击查看`
+          : '新真题已就绪 · 点击查看';
+      }
+      if (state.unreadGradedCount > 0) {
+        return state.unreadGradedCount > 1
+          ? `${state.unreadGradedCount} 份精批报告已就绪 · 点击查看`
+          : '精批报告已就绪 · 点击查看';
+      }
+      return '';
+    },
     activePassage(state): ReadingPassageRecord | null {
       if (!state.activePassageId) return state.archive[0] ?? null;
       return state.archive.find((item) => item.id === state.activePassageId) ?? state.archive[0] ?? null;
@@ -304,22 +334,92 @@ export const useExamStore = defineStore('exam', {
   },
   actions: {
     init() {
+      const wasLoaded = this.loaded;
       this.archive = getExamArchive();
       this.loreCards = getLoreCards();
       this.presets = getExamPresets();
       this.favoriteExamReports = getFavoriteExamReports();
-      const latestWithConfig = this.archive.find((item) => item.customConfig);
-      if (latestWithConfig?.customConfig) {
-        this.lastCustomConfig = normalizeExamCustomConfig(latestWithConfig.customConfig);
-      } else if (this.presets[0]?.config) {
-        this.lastCustomConfig = normalizeExamCustomConfig(this.presets[0].config);
-      } else {
-        this.lastCustomConfig = { ...DEFAULT_EXAM_CUSTOM_CONFIG };
+      if (!wasLoaded) {
+        const latestWithConfig = this.archive.find((item) => item.customConfig);
+        if (latestWithConfig?.customConfig) {
+          this.lastCustomConfig = normalizeExamCustomConfig(latestWithConfig.customConfig);
+        } else if (this.presets[0]?.config) {
+          this.lastCustomConfig = normalizeExamCustomConfig(this.presets[0].config);
+        } else {
+          this.lastCustomConfig = { ...DEFAULT_EXAM_CUSTOM_CONFIG };
+        }
       }
+      this._pruneStaleLoreIds();
       if (!this.archive.some((item) => item.id === this.activePassageId)) {
         this.activePassageId = this.archive[0]?.id ?? '';
       }
       this.loaded = true;
+    },
+    _pruneStaleLoreIds(idRemap?: Record<string, string>) {
+      const validIds = new Set(this.loreCards.map((card) => card.id));
+      const cleanIds = (ids?: string[]): { changed: boolean; next?: string[] } => {
+        if (!Array.isArray(ids) || ids.length === 0) {
+          return { changed: false, next: undefined };
+        }
+        const seen = new Set<string>();
+        const out: string[] = [];
+        for (const rawId of ids) {
+          const trimmed = String(rawId ?? '').trim();
+          if (!trimmed) continue;
+          const mapped = idRemap && trimmed in idRemap ? idRemap[trimmed] : trimmed;
+          if (!mapped || !validIds.has(mapped) || seen.has(mapped)) continue;
+          seen.add(mapped);
+          out.push(mapped);
+          if (out.length >= 12) break;
+        }
+        const changed = out.length !== ids.length || out.some((val, idx) => val !== ids[idx]);
+        return { changed, next: out.length > 0 ? out : undefined };
+      };
+
+      const lastRes = cleanIds(this.lastCustomConfig.selectedLoreCardIds);
+      if (lastRes.changed) {
+        const nextCfg = { ...this.lastCustomConfig };
+        if (lastRes.next) {
+          nextCfg.selectedLoreCardIds = lastRes.next;
+        } else {
+          delete nextCfg.selectedLoreCardIds;
+        }
+        this.lastCustomConfig = normalizeExamCustomConfig(nextCfg);
+      }
+
+      if (this.lastGenMeta?.config.selectedLoreCardIds) {
+        const metaRes = cleanIds(this.lastGenMeta.config.selectedLoreCardIds);
+        if (metaRes.changed) {
+          const nextMetaCfg = { ...this.lastGenMeta.config };
+          if (metaRes.next) nextMetaCfg.selectedLoreCardIds = metaRes.next;
+          else delete nextMetaCfg.selectedLoreCardIds;
+          this.lastGenMeta = {
+            ...this.lastGenMeta,
+            config: normalizeExamCustomConfig(nextMetaCfg)
+          };
+        }
+      }
+
+      let presetsChanged = false;
+      const nextPresets = this.presets.map((preset) => {
+        const res = cleanIds(preset.config.selectedLoreCardIds);
+        if (!res.changed) return preset;
+        presetsChanged = true;
+        const nextCfg = { ...preset.config };
+        if (res.next) {
+          nextCfg.selectedLoreCardIds = res.next;
+        } else {
+          delete nextCfg.selectedLoreCardIds;
+        }
+        return {
+          ...preset,
+          config: normalizeExamCustomConfig(nextCfg)
+        };
+      });
+      if (presetsChanged) {
+        this.presets = nextPresets;
+        saveExamPresets(nextPresets);
+      }
     },
     reload() {
       this.init();
@@ -684,6 +784,8 @@ export const useExamStore = defineStore('exam', {
           submittedAt: Date.now(),
           score: report.score
         }));
+        this.lastGradedPassageId = passageId;
+        this.unreadGradedCount += 1;
 
         return { ok: true, report };
       } catch (err) {
@@ -792,28 +894,47 @@ export const useExamStore = defineStore('exam', {
       const keyword = input.keyword.replace(/\s+/g, ' ').trim().slice(0, 80);
       const summary = input.summary.replace(/\s+/g, ' ').trim().slice(0, 400);
       if (!keyword || !summary) return null;
-      const existing = this.loreCards.find(
-        (card) =>
-          (input.id && card.id === input.id)
-          || card.keyword.toLowerCase() === keyword.toLowerCase()
+      const inputId = input.id?.trim() || '';
+      const existingById = inputId
+        ? this.loreCards.find((card) => card.id === inputId)
+        : undefined;
+      const existingByKey = this.loreCards.find(
+        (card) => card.keyword.toLowerCase() === keyword.toLowerCase()
       );
+      const primary = existingByKey ?? existingById;
       const record: LoreCard = {
-        id: existing?.id || input.id?.trim() || `lore_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        id: primary?.id || inputId || `lore_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         keyword,
         summary,
-        source: input.source ?? existing?.source ?? 'manual',
+        source: input.source ?? existingById?.source ?? existingByKey?.source ?? 'manual',
         updatedAt: Date.now()
       };
-      const others = this.loreCards.filter((card) => card.id !== record.id);
+      const replacedIds = new Set<string>([record.id]);
+      if (existingById) replacedIds.add(existingById.id);
+      if (existingByKey) replacedIds.add(existingByKey.id);
+      const others = this.loreCards.filter((card) => !replacedIds.has(card.id));
       const cleaned = sanitizeLoreCards([record, ...others]);
       this.loreCards = cleaned;
       saveLoreCards(cleaned);
-      return cleaned.find((card) => card.keyword.toLowerCase() === keyword.toLowerCase()) ?? record;
+      const survivor = cleaned.find((card) => card.keyword.toLowerCase() === keyword.toLowerCase()) ?? record;
+      const idRemap: Record<string, string> = {};
+      if (existingById && existingById.id !== survivor.id) {
+        idRemap[existingById.id] = survivor.id;
+      }
+      if (existingByKey && existingByKey.id !== survivor.id) {
+        idRemap[existingByKey.id] = survivor.id;
+      }
+      if (inputId && inputId !== survivor.id) {
+        idRemap[inputId] = survivor.id;
+      }
+      this._pruneStaleLoreIds(Object.keys(idRemap).length > 0 ? idRemap : undefined);
+      return survivor;
     },
     deleteLoreCard(id: string) {
       const next = this.loreCards.filter((card) => card.id !== id);
       this.loreCards = next;
       saveLoreCards(next);
+      this._pruneStaleLoreIds();
     },
     savePreset(name: string, config: ExamCustomConfig, id?: string): ExamPreset | null {
       const cleanName = name.replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -842,10 +963,19 @@ export const useExamStore = defineStore('exam', {
     clearUnreadReady() {
       this.unreadReadyCount = 0;
     },
+    clearUnreadGraded() {
+      this.unreadGradedCount = 0;
+    },
     consumeLastGeneratedId(): string {
       const id = this.lastGeneratedId;
       this.lastGeneratedId = '';
       this.unreadReadyCount = 0;
+      return id;
+    },
+    consumeLastGradedId(): string {
+      const id = this.lastGradedPassageId;
+      this.lastGradedPassageId = '';
+      this.unreadGradedCount = 0;
       return id;
     },
     dismissGeneratingError() {
@@ -895,11 +1025,28 @@ export const useExamStore = defineStore('exam', {
       this.generatingStatus = '正在准备命题上下文…';
 
       try {
-        // 1. 联网查设 LoreCard
-        const loreCards: LoreCard[] = [];
+        // 0. 预选通道，决定设定卡字数预算（云端 600 字 / 本地 360 字）
+        const cloudAvailable = lab.cloudReady && lab.ai.network === true;
+        const localAvailable = lab.localLoaded;
+        let selectedChannel: 'cloud' | 'local' | '' = '';
+        if (lab.ai.provider === 'local' && localAvailable) selectedChannel = 'local';
+        else if (cloudAvailable) selectedChannel = 'cloud';
+        else if (localAvailable) selectedChannel = 'local';
+
+        const loreBudget: FormatLoreContextOptions = {
+          maxCards: 5,
+          maxTotalChars: selectedChannel === 'local' ? 360 : 600
+        };
+
+        // 1. 多卡缓存与联网融合：先收集所有已选本地卡 + protagonist/worldview 命中的本地卡（去重保序），仅对未覆盖关键词联网查设
+        const loreCards: LoreCard[] = [...resolveSelectedLoreCards(this.loreCards, config)];
         const fetchedLoreCards: LoreCard[] = [];
         const pushCard = (card: LoreCard | null) => {
-          if (!card || loreCards.some((c) => c.id === card.id)) return;
+          if (!card) return;
+          const kwKey = card.keyword.trim().toLowerCase();
+          if (loreCards.some((c) => c.id === card.id || c.keyword.trim().toLowerCase() === kwKey)) {
+            return;
+          }
           loreCards.push(card);
         };
         const keywords = [config.protagonist, config.worldview]
@@ -914,6 +1061,7 @@ export const useExamStore = defineStore('exam', {
         };
         const allowWeb = settings.aiFeatures.webSearchLore === true && canUseWebSearch(wsConfig);
         for (const keyword of keywords) {
+          if (findLoreCardByKeyword(loreCards, keyword)) continue;
           const cached = findLoreCardByKeyword(this.loreCards, keyword);
           if (cached) {
             pushCard(cached);
@@ -943,9 +1091,8 @@ export const useExamStore = defineStore('exam', {
           : undefined;
         const structure = pickNextStructure(blacklist?.structures ?? []);
         const embeddedWords = collectEmbeddedWords(config);
-        const loreSummary = loreCards.map((c) => `${c.keyword}：${c.summary}`).join('；');
 
-        // 3. 按题型构建 Prompt
+        // 3. 按题型构建 Prompt（统一经 formatLoreContextBlock 注入多卡与字数预算）
         let promptText = '';
         if (examType === 'cloze') {
           promptText = buildClozePrompt({
@@ -954,7 +1101,8 @@ export const useExamStore = defineStore('exam', {
             structure,
             recentTitles: blacklist?.titles ?? [],
             targetWords: embeddedWords,
-            loreSummary
+            loreCards,
+            loreBudget
           });
         } else if (examType === 'new_type') {
           promptText = buildNewTypePrompt({
@@ -963,23 +1111,24 @@ export const useExamStore = defineStore('exam', {
             structure,
             recentTitles: blacklist?.titles ?? [],
             targetWords: embeddedWords,
-            loreSummary
+            loreCards,
+            loreBudget
           });
         } else if (examType === 'translation') {
           promptText = buildTranslationPrompt({
             config,
             blacklist,
             embeddedWords,
-            loreCard: loreCards[0] ?? null,
-            loreCards
+            loreCards,
+            loreBudget
           });
         } else if (examType === 'writing') {
           promptText = buildWritingPrompt({
             config,
             blacklist,
             embeddedWords,
-            loreCard: loreCards[0] ?? null,
-            loreCards
+            loreCards,
+            loreBudget
           });
         } else {
           promptText = buildReadingPartAPrompt({
@@ -987,19 +1136,13 @@ export const useExamStore = defineStore('exam', {
             embeddedWords,
             blacklist,
             structure,
-            loreCards
+            loreCards,
+            loreBudget
           });
         }
         this.generatingPromptText = promptText;
 
-        // 4. 选可用通道
-        const cloudAvailable = lab.cloudReady && lab.ai.network === true;
-        const localAvailable = lab.localLoaded;
-        let selectedChannel: 'cloud' | 'local' | '' = '';
-        if (lab.ai.provider === 'local' && localAvailable) selectedChannel = 'local';
-        else if (cloudAvailable) selectedChannel = 'cloud';
-        else if (localAvailable) selectedChannel = 'local';
-
+        // 4. 若无可用通道，交由外部 Prompt 导入兜底
         if (!selectedChannel) {
           return { status: 'need_import' };
         }
@@ -1129,6 +1272,155 @@ export const useExamStore = defineStore('exam', {
       } catch (err) {
         if (token !== examGenSeq) return { status: 'cancelled' };
         const message = `生成异常：${(err as Error)?.message || '未知错误'}`;
+        this.generatingError = message;
+        return { status: 'error', error: message };
+      } finally {
+        if (token === examGenSeq) {
+          this.generating = false;
+          this.generatingChannel = '';
+          this.generatingStatus = '';
+        }
+      }
+    },
+    /**
+     * 后台独立截断续写管线：共用 examGenSeq，支持 cancelBackgroundGenerate()，
+     * 离开 exam.vue 不中断，完成后同样写入 lastGeneratedId 与 unreadReadyCount。
+     */
+    async continueBackgroundGenerate(): Promise<{
+      status: 'done' | 'need_import' | 'cancelled' | 'error';
+      record?: ReadingPassageRecord;
+      error?: string;
+    }> {
+      if (this.generating) {
+        return { status: 'error', error: '当前正在后台出题中，请稍候。' };
+      }
+      if (!this.generatingRawOutput.trim() || !this.lastGenMeta) {
+        return { status: 'error', error: '没有可续写的截断上下文。' };
+      }
+      if (!this.loaded) this.init();
+      const settings = useSettingsStore();
+      const lab = useLabStore();
+      lab.init();
+
+      const ctx = this.lastGenMeta;
+      const baseRaw = this.generatingRawOutput;
+      const cloudAvailable = lab.cloudReady && lab.ai.network === true;
+      const localAvailable = lab.localLoaded;
+
+      let selectedChannel: 'cloud' | 'local' | '' = '';
+      if (ctx.channel === 'cloud' && cloudAvailable) selectedChannel = 'cloud';
+      else if (ctx.channel === 'local' && localAvailable) selectedChannel = 'local';
+      else if (cloudAvailable) selectedChannel = 'cloud';
+      else if (localAvailable) selectedChannel = 'local';
+
+      if (!selectedChannel) {
+        return { status: 'need_import' };
+      }
+
+      const token = ++examGenSeq;
+      const continuePrompt = buildContinuePrompt(baseRaw);
+      this.generating = true;
+      this.generatingError = '';
+      this.generatingChannel = selectedChannel;
+      this.generatingCharCount = baseRaw.length;
+      this.generatingStatus = selectedChannel === 'cloud' ? '云端正在后台续写补全…' : '本地正在后台续写补全…';
+
+      try {
+        let appended = '';
+        let ok = false;
+        let errMsg = '';
+        if (selectedChannel === 'cloud') {
+          const res = await streamChat(
+            lab.ai,
+            [
+              { role: 'user', content: ctx.promptText, at: Date.now() },
+              { role: 'assistant', content: baseRaw, at: Date.now() },
+              { role: 'user', content: continuePrompt, at: Date.now() }
+            ],
+            EXAM_SYSTEM_PROMPT,
+            (_piece, full) => {
+              if (token !== examGenSeq) return;
+              this.generatingCharCount = baseRaw.length + full.length;
+            },
+            { maxTokens: settings.resolvedCloudMaxTokens('exam') }
+          );
+          ok = res.ok;
+          appended = res.text;
+          errMsg = res.error || '';
+        } else {
+          const localPrompt = `${EXAM_SYSTEM_PROMPT}\n\n${ctx.promptText}\n\n已生成：\n${baseRaw}\n\n${continuePrompt}`;
+          const res = await runLocalExclusive(() =>
+            localGenerateStream(
+              localPrompt,
+              (_piece, full) => {
+                if (token !== examGenSeq) return;
+                this.generatingCharCount = baseRaw.length + full.length;
+              },
+              { maxTokens: settings.resolvedLocalPredict }
+            )
+          );
+          ok = res.ok;
+          appended = res.text;
+          errMsg = res.error || '';
+        }
+
+        if (token !== examGenSeq) return { status: 'cancelled' };
+
+        if (!ok && !appended.trim()) {
+          const message = errMsg || '续写失败，可重试或手动导入 JSON。';
+          this.generatingError = message;
+          return { status: 'error', error: message };
+        }
+
+        const merged = baseRaw + appended;
+        this.generatingRawOutput = merged;
+        try {
+          const record = ctx.examType === 'cloze'
+            ? parseClozeJson(merged, { config: ctx.config, structure: ctx.structureLabel })
+            : ctx.examType === 'new_type'
+              ? parseNewTypeJson(merged, {
+                config: ctx.config,
+                structure: ctx.structureLabel,
+                subtype: ctx.config.newTypeSubtype
+              })
+              : ctx.examType === 'translation'
+                ? parseTranslationJson(merged, {
+                  topic: ctx.config.topic,
+                  structure: '英译汉 Part C',
+                  embeddedWords: ctx.embeddedWords,
+                  customConfig: ctx.config
+                })
+                : ctx.examType === 'writing'
+                  ? parseWritingJson(merged, {
+                    topic: ctx.config.topic,
+                    structure: ctx.config.writingPart === 'small' ? '小作文 Part A' : '大作文 Part B',
+                    embeddedWords: ctx.embeddedWords,
+                    customConfig: ctx.config,
+                    writingPart: ctx.config.writingPart
+                  })
+                  : parseReadingJson(merged, {
+                    topic: ctx.config.topic,
+                    structure: ctx.structureLabel,
+                    embeddedWords: ctx.embeddedWords,
+                    customConfig: ctx.config,
+                    examType: 'reading_part_a'
+                  });
+          this.generatingRawOutput = '';
+          this.generatingTruncated = false;
+          this.lastGenMeta = null;
+          this.addPassage(record);
+          this.lastGeneratedId = record.id;
+          this.unreadReadyCount += 1;
+          return { status: 'done', record };
+        } catch (parseErr) {
+          this.generatingTruncated = true;
+          const message = `续写后解析仍失败：${(parseErr as Error)?.message || 'JSON 格式不合规'}。可继续续写或手动导入 JSON。`;
+          this.generatingError = message;
+          return { status: 'error', error: message };
+        }
+      } catch (err) {
+        if (token !== examGenSeq) return { status: 'cancelled' };
+        const message = `续写异常：${(err as Error)?.message || '未知错误'}`;
         this.generatingError = message;
         return { status: 'error', error: message };
       } finally {

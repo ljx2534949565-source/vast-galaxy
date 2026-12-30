@@ -403,15 +403,17 @@ import { getRadioPrefs, saveRadioPrefs } from '@/utils/storage';
 import {
   buildRadioQueue,
   DEFAULT_RADIO_PREFS,
+  getRadioSourceOptions,
   nextRadioIndex,
   nextRadioPhase,
-  RADIO_SOURCE_OPTIONS,
   type RadioPhase,
   type RadioPrefs,
   type RadioSleepTimer,
   type RadioSource
 } from '@/utils/wordRadio';
 import { getStubbornBadge } from '@/utils/wrongStats';
+import { useBackOverlay } from '@/utils/backNav';
+import { useScrollLock } from '@/utils/scrollLock';
 
 type SleepTimerOption = 'off' | '10' | '15' | '30' | '45' | '60' | 'round';
 
@@ -422,7 +424,7 @@ const aiContext = useAiContextStore();
 const { speak, stop } = useTTS();
 
 const GAP_MS = 700;
-const sourceOptions = RADIO_SOURCE_OPTIONS;
+const sourceOptions = computed(() => getRadioSourceOptions(store.customWordsCount > 0));
 const emergencyLimits = EMERGENCY_LIMITS;
 const units = Array.from({ length: 10 }, (_, i) => i + 1);
 const repeatChoices = [1, 2] as const;
@@ -564,6 +566,17 @@ function setRadioSleepClass(active: boolean) {
 watch(sleepShield, (active) => {
   setRadioSleepClass(active);
 });
+
+useBackOverlay(
+  sleepShield,
+  () => {
+    lastShieldTapAt = 0;
+    clearShieldFeedback();
+    sleepShield.value = false;
+  },
+  { id: 'radio-sleep-shield', priority: 360, scope: 'page' }
+);
+useScrollLock(sleepShield, 'radio-sleep-shield');
 
 function sleepOptionDeadlineMs(opt: SleepTimerOption, now = Date.now()): number | null {
   if (opt === '10' || opt === '15' || opt === '30' || opt === '45' || opt === '60') {
@@ -955,6 +968,7 @@ function rebuildQueue(keepPlaying = false) {
     rareWords: getRareMeaningWords(),
     dueWords: store.dueWords(),
     emergencyWords,
+    customWords: store.customWords,
     shuffle: prefs.value.shuffle
   });
   currentIndex.value = 0;
@@ -1078,7 +1092,8 @@ onLoad((params) => {
   sleepTimerOption.value = prefs.value.sleepTimer === 'round' ? 'round' : 'off';
 
   const rawSource = String(params?.source || 'lesson');
-  const validSource = sourceOptions.some((o) => o.value === rawSource);
+  const availableSources = getRadioSourceOptions(store.customWordsCount > 0);
+  const validSource = availableSources.some((o) => o.value === rawSource);
   selectedSource.value = (validSource ? rawSource : 'lesson') as RadioSource;
   emergencyLimit.value = normalizeEmergencyLimit(params?.limit);
 
@@ -1103,7 +1118,7 @@ onLoad((params) => {
 
 function syncAiContext() {
   const w = currentWord.value;
-  const sourceLabel = sourceOptions.find((o) => o.value === selectedSource.value)?.label || '听词电台';
+  const sourceLabel = sourceOptions.value.find((o) => o.value === selectedSource.value)?.label || '听词电台';
   const statusText = playing.value ? '播放中' : (roundCompleted.value ? '本轮完成' : '已暂停');
   aiContext.setContext({
     page: 'other',

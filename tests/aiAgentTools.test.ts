@@ -29,12 +29,12 @@ describe('aiComplexity presets & group switches', () => {
     expect(detectAiComplexityPreset(std)).toBe('standard');
     expect(getActiveAiToolIds(std)).toEqual([...AI_READ_TOOL_IDS]);
     expect(AI_READ_TOOL_IDS).toContain('web_search');
-    expect(AI_ALL_TOOL_IDS).toHaveLength(9);
+    expect(AI_ALL_TOOL_IDS).toHaveLength(10);
     expect(countActiveAiTools(std)).toBe(5);
     expect(std.webSearchLore).toBe(false);
   });
 
-  it('switches cleanly between lite (0/9), standard (5/9) and pro (9/9)', () => {
+  it('switches cleanly between lite (0/10), standard (5/10) and pro (10/10)', () => {
     const lite = applyAiComplexityPreset('lite');
     expect(detectAiComplexityPreset(lite)).toBe('lite');
     expect(countActiveAiTools(lite)).toBe(0);
@@ -44,7 +44,7 @@ describe('aiComplexity presets & group switches', () => {
 
     const pro = applyAiComplexityPreset('pro');
     expect(detectAiComplexityPreset(pro)).toBe('pro');
-    expect(countActiveAiTools(pro)).toBe(9);
+    expect(countActiveAiTools(pro)).toBe(10);
     expect(pro.aiEnabledTools.web_search).toBe(true);
     expect(pro.webSearchLore).toBe(true);
   });
@@ -76,7 +76,7 @@ describe('aiComplexity presets & group switches', () => {
     }
 
     features.aiWriteToolsEnabled = true;
-    expect(countActiveAiTools(features)).toBe(9);
+    expect(countActiveAiTools(features)).toBe(10);
   });
 });
 

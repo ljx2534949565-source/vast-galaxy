@@ -1,5 +1,5 @@
 <template>
-  <view class="ai-page">
+  <view class="ai-page" :class="{ 'has-pending-images': view === 'chat' && pendingImages.length > 0 }">
     <!-- 顶部一行固定在屏幕上：聊天从它下面滚过去，它不会跟着消失 -->
     <view class="ai-head" :class="{ 'is-solid': scrolled, 'is-chat': view === 'chat' }">
       <view class="top-bar">
@@ -231,7 +231,7 @@
     </view>
 
     <!-- ═══ 二级：对话页（只聊天，不放模型开关） ═══ -->
-    <view v-else class="page-content chat-view">
+    <view v-else ref="chatContentEl" class="page-content chat-view" @scroll="onInnerChatScroll">
       <!-- 多会话轻巧切换条（与悬浮球严格同脑） -->
       <view class="chat-session-bar glass-card">
         <button class="chat-session-pill" @click="openSessionDrawer">
@@ -273,7 +273,7 @@
         </button>
       </view>
 
-      <view class="thread">
+      <view ref="threadEl" class="thread">
         <view v-for="(turn, index) in aiRuntime.messages" :key="turn.id" class="turn" :class="turn.role">
           <view class="turn-avatar" :class="turn.role">
             <AppIcon :name="turn.role === 'user' ? 'pen' : 'spark'" :size="15" />
@@ -288,13 +288,13 @@
           >
             <text v-if="turn.role === 'user' && turn.contextLabel" class="bubble-ctx-tag">{{ turn.contextLabel }}</text>
             <ChatImageThumbnails v-if="turn.images && turn.images.length" :images="turn.images" />
-            <!-- 助教回答纯模板安全渲染（零 v-html / innerHTML） -->
+            <!-- 助教回答纯模板安全渲染（零 v-html / innerHTML；自动净化 <<<EXAM_IMPORT>>> 协议块） -->
             <view v-if="turn.role === 'assistant' && turn.pending && !turn.content" class="bubble-thinking">
               <text class="thinking-text">{{ aiRuntime.chatStatusText || '正在思考…' }}</text>
               <view class="dot" /><view class="dot" /><view class="dot" />
             </view>
             <view v-else-if="turn.role === 'assistant'" class="bubble-text md-safe">
-              <SafeMarkdownView :content="turn.content" />
+              <SafeMarkdownView :content="formatDisplayContent(turn.content)" />
             </view>
             <text v-else-if="turn.content" class="bubble-text">{{ turn.content }}</text>
             <view v-if="turn.failed" class="bubble-actions">
@@ -432,6 +432,14 @@
       </view>
     </view>
 
+    <!-- 脱离底部时显示轻量「回到底部 ↓」胶囊 -->
+    <button
+      v-if="view === 'chat' && !autoFollow && aiRuntime.messages.length > 0"
+      class="chat-scroll-bottom-btn"
+      aria-label="回到底部"
+      @click="scrollToEnd(true)"
+    >回到底部 ↓</button>
+
     <!-- 输入条：只在二级对话页显示 -->
     <view v-if="view === 'chat' && status.ready" class="composer">
       <view class="composer-toolbar">
@@ -484,7 +492,7 @@
       <view class="composer-inner glass-card">
         <button
           class="composer-img-btn"
-          :class="{ 'is-has': pendingImages.length > 0, 'is-off': !lab.visionSupported }"
+          :class="{ 'is-has': pendingImages.length > 0, 'is-off': !panelVisionSupported }"
           :disabled="waiting || uploadingImage"
           aria-label="添加图片"
           @click="onClickImageBtn"
@@ -647,22 +655,24 @@ import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
 import { getWordById } from '@/utils/wordLookup';
 import { useTTS } from '@/composables/useTTS';
-import { REASONING_EFFORT_OPTIONS, isValidApiKey, maskApiKey, normalizeReasoningEffort } from '@/utils/ai';
+import { REASONING_EFFORT_OPTIONS, getVisionStatus, isValidApiKey, maskApiKey, normalizeReasoningEffort } from '@/utils/ai';
 import { formatToolReceiptDisplay } from '@/utils/aiAgentTools';
 import { AI_ALL_TOOL_IDS, getActiveAiToolIds } from '@/utils/aiComplexity';
 import { resolveWebSearchEndpoint } from '@/utils/webSearch';
-import { onSystemBack, setChatActive } from '@/utils/backNav';
+import { setChatActive, useBackOverlay } from '@/utils/backNav';
 import { MAX_INPUT } from '@/utils/chat';
 import {
   MAX_CHAT_ATTACHMENTS,
   extractTranscribedReading,
   savePendingExamImport,
+  stripExamImportBlock,
   type ChatImageRef
 } from '@/utils/chatContracts';
 import { playTapFeedback } from '@/utils/feedback';
 import { localDateKey } from '@/utils/heatmap';
-import { deleteImage, saveImage } from '@/utils/imageStore';
+import { deleteImage, deleteImages, saveImage } from '@/utils/imageStore';
 import { compressChatImageFile, extractClipboardImageFiles, pickChatImageFiles } from '@/utils/photo';
+import { useScrollLock } from '@/utils/scrollLock';
 import {
   LOCAL_MODEL_RECOMMENDATIONS,
   deleteStoredModel,
@@ -744,6 +754,20 @@ const activeProvider = ref<'cloud' | 'local'>(lab.ai.provider === 'local' ? 'loc
 const draft = ref('');
 const composerFocused = ref(false);
 const waiting = computed(() => aiRuntime.sending);
+const chatContentEl = ref<HTMLElement | null>(null);
+const threadEl = ref<HTMLElement | null>(null);
+const autoFollow = ref(true);
+
+const panelVisionStatus = computed(() =>
+  getVisionStatus(lab.ai, {
+    preferCloud: activeProvider.value === 'cloud' || (lab.ai.network === true && isValidApiKey(lab.ai.apiKey).ok)
+  })
+);
+const panelVisionSupported = computed(() => panelVisionStatus.value.supported);
+
+function formatDisplayContent(raw: string): string {
+  return stripExamImportBlock(raw);
+}
 
 /* ── 多会话切换抽屉与重命名 ── */
 const sessionDrawerOpen = ref(false);
@@ -830,7 +854,7 @@ const imageMenuOpen = ref(false);
 const uploadingImage = ref(false);
 
 function promptVisionUnsupported() {
-  const reason = lab.visionReason || '当前模型配置不支持识图，请先切换支持识图的云端模型或在配置中开启识图。';
+  const reason = panelVisionStatus.value.reason || lab.visionReason || '当前模型配置不支持识图，请先切换支持识图的云端模型或在配置中开启识图。';
   uni.showModal({
     title: '当前配置暂不支持识图',
     content: reason,
@@ -844,7 +868,7 @@ function promptVisionUnsupported() {
 
 function onClickImageBtn() {
   void playTapFeedback();
-  if (!lab.visionSupported) {
+  if (!panelVisionSupported.value) {
     imageMenuOpen.value = false;
     promptVisionUnsupported();
     return;
@@ -858,7 +882,7 @@ function onClickImageBtn() {
 
 async function appendCompressedImageFiles(files: File[]) {
   if (!files.length) return;
-  if (!lab.visionSupported) {
+  if (!panelVisionSupported.value) {
     promptVisionUnsupported();
     return;
   }
@@ -896,7 +920,7 @@ async function appendCompressedImageFiles(files: File[]) {
 
 async function pickImages(mode: 'camera' | 'album') {
   imageMenuOpen.value = false;
-  if (!lab.visionSupported) {
+  if (!panelVisionSupported.value) {
     promptVisionUnsupported();
     return;
   }
@@ -922,9 +946,10 @@ async function onQuickImageSend(promptText: string) {
   if (waiting.value || uploadingImage.value || pendingImages.value.length === 0) return;
   imageMenuOpen.value = false;
   const imgs = [...pendingImages.value];
-  pendingImages.value = [];
-  draft.value = '';
-  await ask(promptText, imgs);
+  await ask(promptText, imgs, () => {
+    pendingImages.value = [];
+    draft.value = '';
+  });
 }
 
 function onPasteEvent(event: ClipboardEvent) {
@@ -1311,7 +1336,7 @@ const canSend = computed(() => !waiting.value && !uploadingImage.value && (draft
 const composerHint = computed(() =>
   waiting.value
     ? (aiRuntime.chatStatusText || '正在生成… 切话题或最小化不会中断')
-    : (lab.visionSupported ? `Enter 发送 · 支持拍照/粘贴最多 ${MAX_CHAT_ATTACHMENTS} 张图 · 与悬浮球同脑` : `Enter 发送 · 最多 ${MAX_INPUT} 字 · 与悬浮球实时同步`)
+    : (panelVisionSupported.value ? `Enter 发送 · 支持拍照/粘贴最多 ${MAX_CHAT_ATTACHMENTS} 张图 · 与悬浮球同脑` : `Enter 发送 · 最多 ${MAX_INPUT} 字 · 与悬浮球实时同步`)
 );
 
 /** 空状态的四条示例：最后一条会跟着错题本变 */
@@ -1337,17 +1362,20 @@ async function startChat(which: 'cloud' | 'local') {
   activeProvider.value = which;
   aiRuntime.setPreferredEngine(which);
   view.value = 'chat';
-  aiRuntime.setFullScreenAiActive(true);
-  await scrollToEnd();
+  aiRuntime.setFullScreenChatVisible(true);
+  await scrollToEnd(true);
+  bindThreadResizeObserver();
 }
 
-/** 二级 → 一级：返回模型页（绝不中断后台任务） */
+/** 二级 → 一级：返回模型页（绝不中断后台任务；保留 fullScreenAiActive 以隐藏悬浮球，仅关 fullScreenChatVisible） */
 function backToModels() {
   if (view.value !== 'chat') return;
   stopSpeaking();
   void playTapFeedback();
+  imageMenuOpen.value = false;
+  closeSessionDrawer();
   view.value = 'models';
-  aiRuntime.setFullScreenAiActive(false);
+  aiRuntime.setFullScreenChatVisible(false);
 }
 
 /** 最小化全屏 AI 到悬浮球（绝不中断后台任务） */
@@ -1397,17 +1425,23 @@ function stopGeneration() {
   aiRuntime.stopChat();
 }
 
-// 同步二级对话状态给原生返回键与 aiRuntime 全屏态
+// 精确同步 fullScreenChatVisible（仅 tab === 1 && view === 'chat' 时为 true，防 models 页误吞未读）
 watch(
-  () => view.value,
-  (v) => {
-    setChatActive(v === 'chat');
-    aiRuntime.setFullScreenAiActive(v === 'chat');
+  [() => view.value, () => aiRuntime.fullScreenAiActive],
+  ([v, active]) => {
+    const chatVisible = Boolean(active && v === 'chat');
+    setChatActive(chatVisible);
+    aiRuntime.setFullScreenChatVisible(chatVisible);
+    if (v === 'chat') {
+      void nextTick(() => bindThreadResizeObserver());
+    } else {
+      disconnectThreadResizeObserver();
+    }
   },
   { immediate: true }
 );
 
-// 从悬浮球点「全屏展开」时自动切入 chat 视图
+// 从悬浮球点「全屏展开」时自动切入 chat 视图并粘性贴底
 watch(
   () => aiRuntime.pendingOpenChatView,
   (pending) => {
@@ -1417,23 +1451,50 @@ watch(
       activeProvider.value = aiRuntime.activeChatEngine;
     }
     view.value = 'chat';
-    aiRuntime.setFullScreenAiActive(true);
-    void scrollToEnd();
+    aiRuntime.setFullScreenChatVisible(true);
+    autoFollow.value = true;
+    void nextTick(() => {
+      bindThreadResizeObserver();
+      void scrollToEnd(true);
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => {
+          if (autoFollow.value && view.value === 'chat') scrollChatToBottom(false);
+        });
+      }
+    });
   },
   { immediate: true }
 );
 
-// 实时流式时自动滚底（防抢滑：仅在用户位于底部附近时跟滚）
+// 实时流式/回执/来源/追问更新时自动滚底（严格受 autoFollow 门控）
 watch(
   () => {
     const last = aiRuntime.messages[aiRuntime.messages.length - 1];
-    return `${aiRuntime.activeSessionId}:${aiRuntime.messages.length}:${last?.content?.length ?? 0}`;
+    return `${aiRuntime.activeSessionId}:${aiRuntime.messages.length}:${last?.content?.length ?? 0}:${last?.receipts?.length ?? 0}:${last?.sources?.length ?? 0}:${last?.followUps?.length ?? 0}:${last?.truncated ? 1 : 0}:${last?.pending ? 1 : 0}`;
   },
   () => {
-    if (view.value === 'chat') {
+    if (view.value === 'chat' && autoFollow.value) {
       void scrollToEnd(false);
     }
   }
+);
+
+// 统一接入全局返回键拦截栈与底层滚动锁
+useBackOverlay(
+  () => sessionDrawerOpen.value,
+  closeSessionDrawer,
+  { id: 'ai-panel-session-drawer', priority: 460, scope: 'page' }
+);
+useScrollLock(() => sessionDrawerOpen.value, 'ai-panel-session-drawer');
+useBackOverlay(
+  () => view.value === 'chat' && imageMenuOpen.value,
+  () => { imageMenuOpen.value = false; },
+  { id: 'ai-panel-image-menu', priority: 260, scope: 'page' }
+);
+useBackOverlay(
+  () => view.value === 'chat' && aiRuntime.fullScreenAiActive,
+  backToModels,
+  { id: 'ai-panel-chat-view', priority: 150, scope: 'page' }
 );
 
 /** 面板右上角齿轮：与主页齿轮一致，直接进入总设置 */
@@ -1484,20 +1545,26 @@ async function submit() {
   const imgs = [...pendingImages.value];
   if ((!text && imgs.length === 0) || waiting.value || uploadingImage.value) return;
   imageMenuOpen.value = false;
-  draft.value = '';
-  pendingImages.value = [];
-  await ask(text, imgs);
+  await ask(text, imgs, () => {
+    draft.value = '';
+    pendingImages.value = [];
+  });
 }
 
-async function ask(text: string, images?: ChatImageRef[]) {
+async function ask(text: string, images?: ChatImageRef[], onAccepted?: () => void) {
   if (waiting.value) return;
   stopSpeaking();
-  await scrollToEnd(true);
-  await aiRuntime.sendMessage(text, {
+  const prevCount = aiRuntime.messages.length;
+  void scrollToEnd(true);
+  const sendTask = aiRuntime.sendMessage(text, {
     engine: activeProvider.value,
     source: 'panel',
     ...(images && images.length > 0 ? { images } : {})
   });
+  if (aiRuntime.sending || aiRuntime.messages.length > prevCount) {
+    onAccepted?.();
+  }
+  await sendTask;
   await scrollToEnd(false);
 }
 
@@ -1545,15 +1612,54 @@ function chatScrollHost(): HTMLElement | null {
   return chat ? document.querySelector<HTMLElement>('.ai-page .page-content') : null;
 }
 
-function isNearChatBottom(): boolean {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return true;
+function chatDistanceFromBottom(): number {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return 0;
   const host = chatScrollHost();
   if (host) {
-    return host.scrollHeight - host.scrollTop - host.clientHeight <= 120;
+    return Math.max(0, host.scrollHeight - host.scrollTop - host.clientHeight);
   }
   const doc = document.documentElement;
   const scrollTop = window.scrollY || doc.scrollTop || 0;
-  return doc.scrollHeight - scrollTop - window.innerHeight <= 140;
+  return Math.max(0, doc.scrollHeight - scrollTop - window.innerHeight);
+}
+
+function updateAutoFollowFromScroll() {
+  if (view.value !== 'chat') return;
+  const dist = chatDistanceFromBottom();
+  if (dist > 72) {
+    autoFollow.value = false;
+  } else if (dist <= 48) {
+    autoFollow.value = true;
+  }
+}
+
+function onInnerChatScroll() {
+  updateAutoFollowFromScroll();
+}
+
+let threadResizeObserver: ResizeObserver | null = null;
+function resolveThreadEl(): HTMLElement | null {
+  const raw = threadEl.value as unknown as { $el?: unknown } | null;
+  if (raw instanceof HTMLElement) return raw;
+  if (raw?.$el instanceof HTMLElement) return raw.$el;
+  return typeof document !== 'undefined' ? document.querySelector<HTMLElement>('.ai-page .thread') : null;
+}
+function disconnectThreadResizeObserver() {
+  if (threadResizeObserver) {
+    threadResizeObserver.disconnect();
+    threadResizeObserver = null;
+  }
+}
+function bindThreadResizeObserver() {
+  disconnectThreadResizeObserver();
+  if (typeof ResizeObserver === 'undefined' || view.value !== 'chat') return;
+  const el = resolveThreadEl();
+  if (!el) return;
+  threadResizeObserver = new ResizeObserver(() => {
+    if (view.value !== 'chat' || !autoFollow.value) return;
+    scrollChatToBottom(false);
+  });
+  threadResizeObserver.observe(el);
 }
 
 function scrollChatToBottom(smooth: boolean) {
@@ -1566,10 +1672,13 @@ function scrollChatToBottom(smooth: boolean) {
 }
 
 async function scrollToEnd(force = true) {
+  if (force) {
+    autoFollow.value = true;
+  }
+  if (!autoFollow.value) return;
   await nextTick();
-  if (typeof window === 'undefined') return;
-  if (!force && !isNearChatBottom()) return;
-  scrollChatToBottom(aiRuntime.chatPhase !== 'streaming');
+  if (typeof window === 'undefined' || !autoFollow.value) return;
+  scrollChatToBottom(false);
 }
 
 /* ── 长按气泡复制 ──
@@ -1667,14 +1776,12 @@ let scrollTick = 0;
 function readScroll() {
   scrollTick = 0;
   scrolled.value = window.scrollY > 6 || document.documentElement.scrollTop > 6;
+  updateAutoFollowFromScroll();
 }
 function onScroll() {
   if (scrollTick) return;
   scrollTick = window.requestAnimationFrame(readScroll);
 }
-
-// 用户在 AI 面板内按了安卓系统返回键：若在二级对话页就退回一级，不在则不管（交回原生按默认处理）。
-let removeSystemBack: (() => void) | null = null;
 
 onMounted(() => {
   if (!progress.loaded) progress.init();
@@ -1683,13 +1790,9 @@ onMounted(() => {
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('paste', onPasteEvent);
   readScroll();
-  removeSystemBack = onSystemBack(() => {
-    if (sessionDrawerOpen.value) {
-      closeSessionDrawer();
-      return;
-    }
-    backToModels();
-  });
+  if (view.value === 'chat') {
+    void nextTick(() => bindThreadResizeObserver());
+  }
   void modelStatus().then((s) => {
     lab.setLocalLoaded(s.loaded === true);
   });
@@ -1699,10 +1802,14 @@ onUnmounted(() => {
   window.removeEventListener('keyboardchange', onKeyboardChange);
   window.removeEventListener('scroll', onScroll);
   window.removeEventListener('paste', onPasteEvent);
-  if (removeSystemBack) removeSystemBack();
-  removeSystemBack = null;
+  disconnectThreadResizeObserver();
+  if (pendingImages.value.length > 0) {
+    const orphanIds = pendingImages.value.map((item) => item.imageId);
+    pendingImages.value = [];
+    void deleteImages(orphanIds);
+  }
   setChatActive(false);
-  aiRuntime.setFullScreenAiActive(false);
+  aiRuntime.setFullScreenChatVisible(false);
   stopTTS();
   // 严禁在此调用 cancelCloudStream()：离开/切页绝不中断后台 AI 对话或小剧场任务
   if (scrollTick) window.cancelAnimationFrame(scrollTick);
@@ -1712,6 +1819,26 @@ onUnmounted(() => {
 
 <style scoped>
 .ai-page { padding-bottom: 320rpx; }
+.ai-page.has-pending-images { padding-bottom: 430rpx; }
+.chat-scroll-bottom-btn {
+  position: fixed;
+  right: 32rpx;
+  bottom: calc(272rpx + max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+  z-index: 54;
+  margin: 0;
+  padding: 10rpx 22rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.44);
+  background: var(--surface-strong);
+  color: var(--accent-ink);
+  font-size: 20rpx;
+  font-weight: 740;
+  line-height: 1.25;
+  box-shadow: 0 10rpx 26rpx -10rpx var(--shadow-dark);
+  transition: transform 120ms ease, opacity 140ms ease;
+}
+.chat-scroll-bottom-btn::after { border: 0; }
+.chat-scroll-bottom-btn:active { transform: scale(0.95); }
 
 /* ── 固定顶栏 ──
    放在 .page-content 外面：橡皮筋给 .page-content 挂 transform 时它不跟着走，
@@ -2270,6 +2397,7 @@ onUnmounted(() => {
 }
 .composer-inner {
   pointer-events: auto;
+  overflow: visible;
   display: flex;
   align-items: flex-end;
   gap: 10rpx;
@@ -2279,7 +2407,9 @@ onUnmounted(() => {
   border-radius: 26rpx;
 }
 .composer-input {
-  flex: 1;
+  width: 0;
+  min-width: 0;
+  flex: 1 1 0%;
   min-height: 60rpx;
   max-height: 220rpx;
   padding: 14rpx 0;
@@ -2868,6 +2998,7 @@ onUnmounted(() => {
 .composer-image-menu-item:active { transform: scale(.96); }
 .composer-img-btn {
   position: relative;
+  overflow: visible;
   flex: none;
   width: 64rpx;
   height: 64rpx;
@@ -2934,6 +3065,7 @@ onUnmounted(() => {
   position: fixed;
   inset: 0;
   z-index: 460;
+  overscroll-behavior: contain;
   background: rgba(10, 17, 27, .34);
   display: flex;
   align-items: flex-end;
@@ -3110,6 +3242,9 @@ onUnmounted(() => {
 </style>
 
 <style>
+html.keyboard-open .ai-page .chat-scroll-bottom-btn {
+  bottom: calc(max(var(--keyboard-height, 0px), var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)) + 168rpx);
+}
 html[data-theme="dark"] .ai-story-card,
 html.has-photo.photo-dark .ai-story-card {
   border-color: rgba(var(--accent-rgb), .4);

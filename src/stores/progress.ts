@@ -1,10 +1,23 @@
 import { defineStore } from 'pinia';
 import words from '@/data/wordsData';
-import type { WordItem } from '@/utils/quiz';
+import {
+  CUSTOM_WORD_ID_START,
+  isCustomWordId,
+  normalizeCustomWordTier,
+  type CustomWordItem,
+  type CustomWordSource,
+  type CustomWordTier,
+  type WordItem
+} from '@/utils/quiz';
 import { localDateKey, type DailyStudyLog } from '@/utils/heatmap';
 import { addLocalDays, createCard, isDue, reviewByGrade, type Grade, type Sm2Card } from '@/utils/sm2';
 import { buildBoard, scopeKey, type ScopeCell, type ScopeMode } from '@/utils/scopes';
-import { getWordById, wordById } from '@/utils/wordLookup';
+import {
+  findCoreWordByText,
+  getWordById,
+  isCoreWordId,
+  syncCustomWordsToLookup
+} from '@/utils/wordLookup';
 import { getWantedWords } from '@/utils/wrongStats';
 import {
   confusablePairKey,
@@ -14,6 +27,7 @@ import {
 } from '@/utils/confusables';
 import {
   getConfusables,
+  getCustomWords,
   getDailyLog,
   getFavoriteAiReplies,
   getFavoriteStories,
@@ -25,6 +39,7 @@ import {
   getWordFavorites,
   getWrongCounts,
   saveConfusables,
+  saveCustomWords,
   saveDailyLog,
   saveFavoriteAiReplies,
   saveFavoriteStories,
@@ -35,6 +50,7 @@ import {
   saveWordAiNotes,
   saveWordFavorites,
   saveWrongCounts,
+  sanitizeCustomWords,
   seedWrongCountsFromLegacy,
   type FavoriteAiReplyItem,
   type FavoriteStoryItem,
@@ -49,6 +65,31 @@ import type { WordFavoriteItem } from '@/utils/examStudio';
 import type { StoryStyle } from '@/utils/storyTheater';
 
 type StampedSm2Card = Sm2Card & { lastReviewedAt?: number; recentReviews?: number[] };
+
+export interface AddCustomWordInput {
+  word: string;
+  meaning: string;
+  phonetic?: string;
+  pos?: string;
+  example?: string;
+  note?: string;
+  tier?: CustomWordTier;
+  source?: CustomWordSource;
+  favorite?: boolean;
+  mistake?: boolean;
+}
+
+export interface AddCustomWordResult {
+  status: 'core_hit' | 'updated' | 'created';
+  word: WordItem;
+  prevSnapshot?: CustomWordItem;
+  addedFavorite?: boolean;
+  addedMistake?: boolean;
+}
+
+const DATA_IMAGE_STRIP_RE = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+|data:image\/[^\s"'<>]*/gi;
+const cleanCustomText = (value: unknown, maxLen: number): string =>
+  typeof value === 'string' ? value.replace(DATA_IMAGE_STRIP_RE, '').trim().slice(0, maxLen) : '';
 
 const normalizeFavoriteText = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
@@ -91,6 +132,8 @@ export const useProgressStore = defineStore('progress', {
     favoriteAiReplies: [] as FavoriteAiReplyItem[],
     /** 收藏的小剧场故事（按 favoritedAt 倒序，保留最新 200 条） */
     favoriteStories: [] as FavoriteStoryItem[],
+    /** 用户扩展生词库（含 extended 扩展词 / beyond 超纲词，ID >= 100_001，与核心 2192 零污染隔离） */
+    customWords: [] as CustomWordItem[],
     /** 每个背诵块的历史最快平均用时（秒/题），key 是 lesson:1 / unit:3 / chunk:2 / epic:1 / astra:1 */
     scopeTimes: {} as Record<string, LessonTimeRecord>,
     /**
@@ -104,11 +147,19 @@ export const useProgressStore = defineStore('progress', {
   getters: {
     total: () => words.length,
     cards: (state) => Object.values(state.progress),
-    mastered(): number { return this.cards.filter((card) => card.status === 'mastered').length; },
-    learning(): number { return this.cards.filter((card) => card.status === 'learning').length; },
+    mastered(): number { return this.cards.filter((card) => isCoreWordId(card.wordId) && card.status === 'mastered').length; },
+    learning(): number { return this.cards.filter((card) => isCoreWordId(card.wordId) && card.status === 'learning').length; },
     dueCards(): Sm2Card[] { return this.cards.filter((card) => isDue(card)); },
     dueCount(): number { return this.dueCards.length; },
     newCount(): number { return words.filter((word) => !this.progress[String(word.id)]).length; },
+    customWordsCount(state): number { return state.customWords.length; },
+    extendedWords(state): CustomWordItem[] { return state.customWords.filter((item) => item.tier !== 'beyond'); },
+    beyondWords(state): CustomWordItem[] { return state.customWords.filter((item) => item.tier === 'beyond'); },
+    extendedWordsCount(): number { return this.extendedWords.length; },
+    beyondWordsCount(): number { return this.beyondWords.length; },
+    customMasteredCount(state): number {
+      return state.customWords.filter((item) => state.progress[String(item.id)]?.status === 'mastered').length;
+    },
     finishedLessons(): number {
       let count = 0;
       for (const cell of this.lessonBoard) if (cell.done) count += 1;
@@ -147,7 +198,8 @@ export const useProgressStore = defineStore('progress', {
     wantedWords(): (limit?: number) => WordItem[] {
       return (limit = 30) => {
         const mistakeIds = new Set(this.mistakes.map((item) => item.wordId));
-        return getWantedWords(words as WordItem[], this.wrongCounts, limit, mistakeIds);
+        const pool: WordItem[] = [...(words as WordItem[]), ...this.customWords];
+        return getWantedWords(pool, this.wrongCounts, limit, mistakeIds);
       };
     },
     nemesisPool(): WordItem[] {
@@ -159,10 +211,11 @@ export const useProgressStore = defineStore('progress', {
       );
     },
     confusableWords(): Array<ConfusablePairRecord & { wordA: WordItem; wordB: WordItem }> {
+      void this.customWords.length;
       const result: Array<ConfusablePairRecord & { wordA: WordItem; wordB: WordItem }> = [];
       for (const pair of this.confusablePairs) {
-        const wordA = wordById.get(pair.wordIdA);
-        const wordB = wordById.get(pair.wordIdB);
+        const wordA = getWordById(pair.wordIdA);
+        const wordB = getWordById(pair.wordIdB);
         if (!wordA || !wordB) continue;
         if (!isGenuineConfusable(wordA.word, wordB.word)) continue;
         result.push({ ...pair, wordA, wordB });
@@ -177,9 +230,10 @@ export const useProgressStore = defineStore('progress', {
         .map((entry) => entry.id);
     },
     favoriteWords(): WordItem[] {
+      void this.customWords.length;
       const list: WordItem[] = [];
       for (const id of this.favoriteWordIds) {
-        const word = wordById.get(id);
+        const word = getWordById(id);
         if (word) list.push(word);
       }
       return list;
@@ -203,10 +257,17 @@ export const useProgressStore = defineStore('progress', {
         .sort((a, b) => (b.markedAt - a.markedAt) || (b.id - a.id))
         .map((entry) => entry.id);
     },
+    knownWordCount(): number {
+      return this.knownWordIds.length;
+    },
+    coreKnownCount(): number {
+      return this.knownWordIds.filter((id) => isCoreWordId(id)).length;
+    },
     knownWordsList(): WordItem[] {
+      void this.customWords.length;
       const list: WordItem[] = [];
       for (const id of this.knownWordIds) {
-        const word = wordById.get(id);
+        const word = getWordById(id);
         if (word) list.push(word);
       }
       return list;
@@ -231,9 +292,10 @@ export const useProgressStore = defineStore('progress', {
         .map((entry) => entry.id);
     },
     aiNoteWords(): Array<{ word: WordItem; note: WordAiNoteItem }> {
+      void this.customWords.length;
       const list: Array<{ word: WordItem; note: WordAiNoteItem }> = [];
       for (const id of this.allAiNoteWordIds) {
-        const word = wordById.get(id);
+        const word = getWordById(id);
         const note = this.wordAiNotes[String(id)];
         if (word && note) list.push({ word, note });
       }
@@ -266,6 +328,8 @@ export const useProgressStore = defineStore('progress', {
   },
   actions: {
     init() {
+      this.customWords = getCustomWords();
+      syncCustomWordsToLookup(this.customWords);
       this.progress = getProgress();
       this.mistakes = getMistakes();
       this.scopeTimes = getLessonTimes();
@@ -286,6 +350,218 @@ export const useProgressStore = defineStore('progress', {
     },
     reload() {
       this.init();
+    },
+    /**
+     * 新增或合并扩展生词（严格核心 2192 零污染）：
+     * 1. 小写归一命中 2192 核心词 -> 不重复建词，按需同步收藏/错题，返回 status: 'core_hit'
+     * 2. 小写归一命中已有扩展词 -> 保留 prevSnapshot 并合并更新后落盘，返回 status: 'updated'
+     * 3. 全新词 -> 分配 >= CUSTOM_WORD_ID_START 的唯一 ID，落盘并同步 wordLookup，返回 status: 'created'
+     */
+    addCustomWord(input: AddCustomWordInput): AddCustomWordResult {
+      const cleanWord = cleanCustomText(input?.word, 80).replace(/\s+/g, ' ').trim();
+      if (!cleanWord) {
+        throw new Error('单词不能为空');
+      }
+      const cleanMeaning = cleanCustomText(input?.meaning, 400);
+      const cleanPhonetic = cleanCustomText(input?.phonetic, 80);
+      const cleanPos = cleanCustomText(input?.pos, 40);
+      const cleanExample = cleanCustomText(input?.example, 500);
+      const cleanNote = cleanCustomText(input?.note, 500);
+
+      const syncSideEffects = (wordId: number): { addedFavorite?: boolean; addedMistake?: boolean } => {
+        let addedFavorite = false;
+        let addedMistake = false;
+        if (input?.favorite === true) {
+          const alreadyFav = this.isWordFavorite(wordId);
+          this.setWordFavorite(wordId, true, cleanNote || undefined);
+          addedFavorite = !alreadyFav;
+        }
+        if (input?.mistake === true) {
+          const alreadyMistake = this.mistakes.some((item) => item.wordId === wordId);
+          if (!alreadyMistake) {
+            this.recordMistake(wordId, 'study');
+            addedMistake = true;
+          }
+        }
+        return {
+          ...(addedFavorite ? { addedFavorite: true } : {}),
+          ...(addedMistake ? { addedMistake: true } : {})
+        };
+      };
+
+      // 1. 优先命中 2192 核心词库
+      const coreHit = findCoreWordByText(cleanWord);
+      if (coreHit) {
+        const effects = syncSideEffects(coreHit.id);
+        return {
+          status: 'core_hit',
+          word: coreHit,
+          ...effects
+        };
+      }
+
+      const now = Date.now();
+      const lower = cleanWord.toLowerCase();
+      const existingIdx = this.customWords.findIndex((item) => item.word.toLowerCase() === lower);
+
+      // 2. 命中已有扩展词：保存快照并合并更新
+      if (existingIdx >= 0) {
+        const prevSnapshot: CustomWordItem = { ...this.customWords[existingIdx] };
+        const mergedMeaning = cleanMeaning || prevSnapshot.meaning;
+        const mergedPhonetic = cleanPhonetic || prevSnapshot.phonetic;
+        const mergedPos = cleanPos || prevSnapshot.pos;
+        const mergedExample = cleanExample || prevSnapshot.example;
+        const mergedNote = cleanNote || prevSnapshot.note;
+        const mergedTier: CustomWordTier = input?.tier !== undefined
+          ? normalizeCustomWordTier(input.tier)
+          : prevSnapshot.tier;
+        const mergedSource: CustomWordSource = input?.source ?? prevSnapshot.source;
+
+        const updated: CustomWordItem = {
+          ...prevSnapshot,
+          meaning: mergedMeaning,
+          phonetic: mergedPhonetic,
+          pos: mergedPos,
+          tier: mergedTier,
+          ...(mergedExample ? { example: mergedExample } : {}),
+          ...(mergedNote ? { note: mergedNote } : {}),
+          source: mergedSource,
+          updatedAt: now
+        };
+        const nextList = [...this.customWords];
+        nextList[existingIdx] = updated;
+        saveCustomWords(nextList);
+        this.customWords = getCustomWords();
+        syncCustomWordsToLookup(this.customWords);
+        const storedUpdated = this.customWords.find((item) => item.id === prevSnapshot.id) ?? updated;
+        const effects = syncSideEffects(storedUpdated.id);
+        return {
+          status: 'updated',
+          word: storedUpdated,
+          prevSnapshot,
+          ...effects
+        };
+      }
+
+      // 3. 全新扩展生词
+      if (!cleanMeaning) {
+        throw new Error('释义不能为空');
+      }
+      const maxId = this.customWords.reduce(
+        (max, item) => (item.id > max ? item.id : max),
+        CUSTOM_WORD_ID_START - 1
+      );
+      const nextId = maxId + 1;
+      const created: CustomWordItem = {
+        id: nextId,
+        word: cleanWord,
+        phonetic: cleanPhonetic,
+        pos: cleanPos,
+        meaning: cleanMeaning,
+        unit: 0,
+        lesson: 0,
+        isCustom: true,
+        tier: normalizeCustomWordTier(input?.tier),
+        ...(cleanExample ? { example: cleanExample } : {}),
+        ...(cleanNote ? { note: cleanNote } : {}),
+        source: input?.source ?? 'manual',
+        createdAt: now,
+        updatedAt: now
+      };
+      saveCustomWords([...this.customWords, created]);
+      this.customWords = getCustomWords();
+      syncCustomWordsToLookup(this.customWords);
+      const storedCreated = this.customWords.find((item) => item.id === nextId) ?? created;
+      const effects = syncSideEffects(storedCreated.id);
+      return {
+        status: 'created',
+        word: storedCreated,
+        ...effects
+      };
+    },
+    /** 手动切换扩展词分类（扩展词 extended <-> 超纲词 beyond） */
+    setCustomWordTier(wordId: number, tier: CustomWordTier): boolean {
+      if (!isCustomWordId(wordId)) return false;
+      const idx = this.customWords.findIndex((item) => item.id === wordId);
+      if (idx < 0) return false;
+      const nextTier = normalizeCustomWordTier(tier);
+      const nextList = [...this.customWords];
+      nextList[idx] = {
+        ...nextList[idx],
+        tier: nextTier,
+        updatedAt: Date.now()
+      };
+      saveCustomWords(nextList);
+      this.customWords = getCustomWords();
+      syncCustomWordsToLookup(this.customWords);
+      return true;
+    },
+    /** 恢复扩展词更新前的快照（用于 AI 写工具撤销回执） */
+    restoreCustomWordSnapshot(snapshot: CustomWordItem): void {
+      const sanitized = sanitizeCustomWords([snapshot]);
+      if (!sanitized.length) return;
+      const target = sanitized[0];
+      const idx = this.customWords.findIndex((item) => item.id === target.id);
+      const nextList = [...this.customWords];
+      if (idx >= 0) {
+        nextList[idx] = target;
+      } else {
+        nextList.push(target);
+      }
+      saveCustomWords(nextList);
+      this.customWords = getCustomWords();
+      syncCustomWordsToLookup(this.customWords);
+    },
+    /** 删除扩展生词并同步清理其在学习进度/错题/收藏/已学会/AI 助记等账本中的引用 */
+    removeCustomWord(wordId: number): boolean {
+      if (!isCustomWordId(wordId)) return false;
+      const exists = this.customWords.some((item) => item.id === wordId);
+      if (!exists) return false;
+      const nextCustom = this.customWords.filter((item) => item.id !== wordId);
+      saveCustomWords(nextCustom);
+      this.customWords = getCustomWords();
+      syncCustomWordsToLookup(this.customWords);
+
+      const key = String(wordId);
+      if (key in this.progress) {
+        const nextProgress = { ...this.progress };
+        delete nextProgress[key];
+        this.progress = nextProgress;
+        saveProgress(nextProgress);
+      }
+      if (this.mistakes.some((item) => item.wordId === wordId)) {
+        this.mistakes = this.mistakes.filter((item) => item.wordId !== wordId);
+        saveMistakes(this.mistakes);
+      }
+      if (key in this.wrongCounts) {
+        const nextWrong = { ...this.wrongCounts };
+        delete nextWrong[key];
+        this.wrongCounts = nextWrong;
+        saveWrongCounts(nextWrong);
+      }
+      if (key in this.wordFavorites) {
+        const nextFav = { ...this.wordFavorites };
+        delete nextFav[key];
+        this.wordFavorites = nextFav;
+        saveWordFavorites(nextFav);
+      }
+      if (key in this.knownWords) {
+        const nextKnown = { ...this.knownWords };
+        delete nextKnown[key];
+        this.knownWords = nextKnown;
+        saveKnownWords(nextKnown);
+      }
+      if (key in this.wordAiNotes) {
+        const nextNotes = { ...this.wordAiNotes };
+        delete nextNotes[key];
+        this.wordAiNotes = nextNotes;
+        saveWordAiNotes(nextNotes);
+      }
+      if (this.confusables.some((item) => item.wordIdA === wordId || item.wordIdB === wordId)) {
+        this.confusables = this.confusables.filter((item) => item.wordIdA !== wordId && item.wordIdB !== wordId);
+        saveConfusables(this.confusables);
+      }
+      return true;
     },
     /** 切换单词收藏状态（与 mistakes 完全解耦）。返回切换后是否收藏。 */
     toggleWordFavorite(wordId: number, note?: string): boolean {
@@ -700,11 +976,12 @@ export const useProgressStore = defineStore('progress', {
       return this.resetScope(scopeKey('lesson', lesson), ids);
     },
     dueWords() {
+      void this.customWords.length;
       const seen = new Set<number>();
       const list: WordItem[] = [];
       for (const card of this.dueCards) {
         if (seen.has(card.wordId)) continue;
-        const word = wordById.get(card.wordId);
+        const word = getWordById(card.wordId);
         if (word) {
           seen.add(card.wordId);
           list.push(word);
@@ -734,11 +1011,12 @@ export const useProgressStore = defineStore('progress', {
       return 1;
     },
     mistakeWords() {
+      void this.customWords.length;
       const seen = new Set<number>();
       const list: WordItem[] = [];
       for (const item of this.mistakes) {
         if (seen.has(item.wordId)) continue;
-        const word = wordById.get(item.wordId);
+        const word = getWordById(item.wordId);
         if (word) {
           seen.add(item.wordId);
           list.push(word);

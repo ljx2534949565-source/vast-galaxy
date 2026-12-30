@@ -11,7 +11,14 @@ import {
   type CheerStyle
 } from './cheer';
 import { confusablePairKey, isGenuineConfusable, type ConfusablePairRecord } from './confusables';
-import { getWordById } from './wordLookup';
+import {
+  CUSTOM_WORD_ID_START,
+  isCustomWordId,
+  normalizeCustomWordTier,
+  type CustomWordItem,
+  type CustomWordSource
+} from './quiz';
+import { getWordById, syncCustomWordsToLookup } from './wordLookup';
 import {
   STORY_HISTORY_LIMIT,
   normalizeStoryStyle,
@@ -79,7 +86,8 @@ export const STORAGE_KEYS = {
   wordAiNotes: 'ky_v1_word_ai_notes',
   favoriteAiReplies: 'ky_v1_favorite_ai_replies',
   favoriteStories: 'ky_v1_favorite_stories',
-  favoriteExamReports: 'ky_v1_favorite_exam_reports'
+  favoriteExamReports: 'ky_v1_favorite_exam_reports',
+  customWords: 'ky_v1_custom_words'
 } as const;
 
 export interface FavoriteAiReplyItem {
@@ -308,6 +316,7 @@ export interface BackupPayload {
     favoriteAiReplies?: FavoriteAiReplyItem[];
     favoriteStories?: FavoriteStoryItem[];
     favoriteExamReports?: FavoriteExamReportItem[];
+    customWords?: CustomWordItem[];
   };
 }
 
@@ -456,7 +465,7 @@ export function migrateWrongCountsV1ToV2(
     if (!/^[1-9]\d*$/.test(rawKey)) continue;
     if (typeof rawCount !== 'number' || !Number.isInteger(rawCount) || rawCount <= 0) continue;
     const oldId = Number(rawKey);
-    const newId = mapper(oldId);
+    const newId = isCustomWordId(oldId) ? oldId : mapper(oldId);
     if (newId === null || !Number.isInteger(newId) || newId < 1) continue;
     const targetKey = String(newId);
     migrated[targetKey] = (migrated[targetKey] || 0) + rawCount;
@@ -593,8 +602,8 @@ export function migrateConfusablesV1ToV2(
       ? item.count
       : 0;
     if (count < 1) continue;
-    const mappedA = mapper(item.wordIdA);
-    const mappedB = mapper(item.wordIdB);
+    const mappedA = isCustomWordId(item.wordIdA) ? item.wordIdA : mapper(item.wordIdA);
+    const mappedB = isCustomWordId(item.wordIdB) ? item.wordIdB : mapper(item.wordIdB);
     if (
       mappedA === null || !Number.isInteger(mappedA) || mappedA < 1 ||
       mappedB === null || !Number.isInteger(mappedB) || mappedB < 1 ||
@@ -677,7 +686,7 @@ export function migrateProgressV1ToV2(
   for (const [rawKey, card] of Object.entries(progress)) {
     if (!/^\d+$/.test(rawKey) || !card || typeof card !== 'object') continue;
     const oldId = Number(rawKey);
-    const newId = mapper(oldId);
+    const newId = isCustomWordId(oldId) ? oldId : mapper(oldId);
     if (newId === null || !Number.isInteger(newId) || newId < 1) continue;
     const nextCard: Sm2Card = { ...card, wordId: newId };
     const targetKey = String(newId);
@@ -696,7 +705,7 @@ export function migrateMistakesV1ToV2(
   const merged = new Map<number, MistakeItem>();
   for (const item of mistakes) {
     if (!item || !Number.isInteger(item.wordId)) continue;
-    const newId = mapper(item.wordId);
+    const newId = isCustomWordId(item.wordId) ? item.wordId : mapper(item.wordId);
     if (newId === null || !Number.isInteger(newId) || newId < 1) continue;
     const wrongCount = Number.isFinite(item.wrongCount) ? item.wrongCount : 0;
     const lastWrongAt = Number.isFinite(item.lastWrongAt) ? item.lastWrongAt : 0;
@@ -881,7 +890,7 @@ export function migrateWordFavoritesV1ToV2(
     if (!/^[1-9]\d*$/.test(rawKey)) continue;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
     const oldId = Number(rawKey);
-    const newId = mapper(oldId);
+    const newId = isCustomWordId(oldId) ? oldId : mapper(oldId);
     if (newId === null || !Number.isInteger(newId) || newId < 1) continue;
     const targetKey = String(newId);
     const addedAt = sanitizeFavoriteAddedAt(raw.addedAt);
@@ -947,7 +956,7 @@ export function migrateKnownWordsV1ToV2(
   for (const [rawKey, rawTs] of Object.entries(known)) {
     if (!/^[1-9]\d*$/.test(rawKey)) continue;
     const oldId = Number(rawKey);
-    const newId = mapper(oldId);
+    const newId = isCustomWordId(oldId) ? oldId : mapper(oldId);
     if (newId === null || !Number.isInteger(newId) || newId < 1) continue;
     const targetKey = String(newId);
     const ts = sanitizeTimestamp(rawTs);
@@ -1000,7 +1009,7 @@ export function migrateWordAiNotesV1ToV2(
     const content = typeof raw.content === 'string' ? raw.content.trim().slice(0, WORD_AI_NOTE_MAX) : '';
     if (!content) continue;
     const oldId = Number(rawKey);
-    const newId = mapper(oldId);
+    const newId = isCustomWordId(oldId) ? oldId : mapper(oldId);
     if (newId === null || !Number.isInteger(newId) || newId < 1) continue;
     const targetKey = String(newId);
     const updatedAt = sanitizeTimestamp(raw.updatedAt);
@@ -1144,6 +1153,112 @@ export function saveFavoriteStories(items: FavoriteStoryItem[]): void {
 }
 
 const DATA_IMAGE_URI_CLEAN_RE = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi;
+const DATA_IMAGE_FALLBACK_RE = /data:image\/[^\s"'<>]*/gi;
+export const CUSTOM_WORDS_LIMIT = 2000;
+
+function stripBase64DataImage(text: string): string {
+  return text.replace(DATA_IMAGE_URI_CLEAN_RE, '').replace(DATA_IMAGE_FALLBACK_RE, '');
+}
+
+function normalizeCustomWordSource(value: unknown): CustomWordSource {
+  if (value === 'ai_scan' || value === 'ai_chat' || value === 'reading' || value === 'manual') {
+    return value;
+  }
+  return 'manual';
+}
+
+/**
+ * 清洗用户扩展生词库：
+ * - 强制 id >= CUSTOM_WORD_ID_START、unit = 0、lesson = 0、isCustom = true
+ * - tier 归一为 'extended' | 'beyond'
+ * - 按 word.toLowerCase() 与 id 去重、软上限 2000 条
+ * - 剥离任何 data:image/ Base64 字符串
+ */
+export function sanitizeCustomWords(value: unknown): CustomWordItem[] {
+  if (!Array.isArray(value)) return [];
+  let maxValidId = CUSTOM_WORD_ID_START - 1;
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const rawId = (raw as Partial<CustomWordItem>).id;
+    if (typeof rawId === 'number' && isCustomWordId(rawId) && rawId > maxValidId) {
+      maxValidId = rawId;
+    }
+  }
+
+  let nextAutoId = maxValidId;
+  const clean: CustomWordItem[] = [];
+  const seenIds = new Set<number>();
+  const seenWords = new Set<string>();
+
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const item = raw as Partial<CustomWordItem>;
+    const word = typeof item.word === 'string'
+      ? stripBase64DataImage(item.word).replace(/\s+/g, ' ').trim().slice(0, 80)
+      : '';
+    const meaning = typeof item.meaning === 'string'
+      ? stripBase64DataImage(item.meaning).trim().slice(0, 400)
+      : '';
+    if (!word || !meaning) continue;
+    const lowerWord = word.toLowerCase();
+    if (seenWords.has(lowerWord)) continue;
+
+    let id: number;
+    if (typeof item.id === 'number' && isCustomWordId(item.id)) {
+      if (seenIds.has(item.id)) continue;
+      id = item.id;
+    } else {
+      nextAutoId += 1;
+      while (seenIds.has(nextAutoId)) nextAutoId += 1;
+      id = nextAutoId;
+    }
+
+    seenIds.add(id);
+    seenWords.add(lowerWord);
+
+    const phonetic = typeof item.phonetic === 'string'
+      ? stripBase64DataImage(item.phonetic).trim().slice(0, 80)
+      : '';
+    const pos = typeof item.pos === 'string'
+      ? stripBase64DataImage(item.pos).trim().slice(0, 40)
+      : '';
+    const example = typeof item.example === 'string'
+      ? stripBase64DataImage(item.example).trim().slice(0, 500)
+      : '';
+    const note = typeof item.note === 'string'
+      ? stripBase64DataImage(item.note).trim().slice(0, 500)
+      : '';
+    const createdAt = sanitizeTimestamp(item.createdAt);
+    const updatedAt = sanitizeTimestamp(item.updatedAt) || createdAt;
+
+    clean.push({
+      id,
+      word,
+      phonetic,
+      pos,
+      meaning,
+      unit: 0,
+      lesson: 0,
+      isCustom: true,
+      tier: normalizeCustomWordTier(item.tier),
+      ...(example ? { example } : {}),
+      ...(note ? { note } : {}),
+      source: normalizeCustomWordSource(item.source),
+      createdAt,
+      updatedAt
+    });
+    if (clean.length >= CUSTOM_WORDS_LIMIT) break;
+  }
+  return clean;
+}
+
+export function getCustomWords(): CustomWordItem[] {
+  return sanitizeCustomWords(read<unknown>(STORAGE_KEYS.customWords, []));
+}
+
+export function saveCustomWords(list: CustomWordItem[]): void {
+  write(STORAGE_KEYS.customWords, sanitizeCustomWords(list));
+}
 
 /** 清洗写译精批报告/范句收藏列表：去重、剔除任何 Base64、按 favoritedAt 倒序保留最新 200 条 */
 export function sanitizeFavoriteExamReports(value: unknown): FavoriteExamReportItem[] {
@@ -1681,6 +1796,8 @@ export function initStorage(): void {
   writeIfEmpty(STORAGE_KEYS.favoriteAiReplies, []);
   writeIfEmpty(STORAGE_KEYS.favoriteStories, []);
   writeIfEmpty(STORAGE_KEYS.favoriteExamReports, []);
+  writeIfEmpty(STORAGE_KEYS.customWords, []);
+  syncCustomWordsToLookup(getCustomWords());
 }
 
 /**
@@ -1737,7 +1854,8 @@ export function exportBackup(): string {
       wordAiNotes: getWordAiNotes(),
       favoriteAiReplies: getFavoriteAiReplies(),
       favoriteStories: getFavoriteStories(),
-      favoriteExamReports: getFavoriteExamReports()
+      favoriteExamReports: getFavoriteExamReports(),
+      customWords: getCustomWords()
     }
   };
   return JSON.stringify(payload, null, 2);
@@ -1773,6 +1891,14 @@ export function importBackup(json: string): { progressCount: number; mistakeCoun
     throw new Error('JSON 无法解析，请检查复制内容');
   }
   assertBackup(parsed);
+  // 关键顺序：必须先恢复 customWords 并同步到 wordLookup，再执行 sanitizeConfusables 等后续依赖词库查询的步骤
+  if (parsed.data.customWords !== undefined) {
+    const customWords = sanitizeCustomWords(parsed.data.customWords);
+    saveCustomWords(customWords);
+    syncCustomWordsToLookup(customWords);
+  } else {
+    syncCustomWordsToLookup(getCustomWords());
+  }
   const current = getSettings();
   const needsV1ToV2 = parsed.schemaVersion < 2;
   const progress = needsV1ToV2 ? migrateProgressV1ToV2(parsed.data.progress) : parsed.data.progress;

@@ -14,15 +14,15 @@
         <view class="rws-head-main">
           <view class="rws-word-row">
             <text class="rws-word serif">{{ displayWord }}</text>
-            <text v-if="wordItem?.phonetic" class="rws-phonetic serif">{{ wordItem.phonetic }}</text>
-            <text v-if="!wordItem" class="rws-ext-badge">词库外拓展词</text>
+            <text v-if="resolvedWordItem?.phonetic" class="rws-phonetic serif">{{ resolvedWordItem.phonetic }}</text>
+            <text v-if="!resolvedWordItem" class="rws-ext-badge">词库外拓展词</text>
           </view>
-          <view v-if="wordItem" class="rws-meaning-row">
+          <view v-if="resolvedWordItem" class="rws-meaning-row">
             <text v-if="posLabel" class="rws-pos">{{ posLabel }}</text>
-            <text class="rws-meaning">{{ wordItem.meaning }}</text>
+            <text class="rws-meaning">{{ resolvedWordItem.meaning }}</text>
           </view>
           <text v-else class="rws-ext-sub">
-            未收录在核心 2192 词库中，可一键交给 AI 悬浮球结合语境精讲。
+            未收录在词库中，可一键交给 AI 悬浮球结合语境精讲或加入扩展词库。
           </text>
         </view>
 
@@ -47,8 +47,8 @@
 
       <!-- 主滚动内容 -->
       <view class="rws-scroll">
-        <template v-if="wordItem">
-          <!-- 核心词库精准定位 + 错次 + 熟词僻义 -->
+        <template v-if="resolvedWordItem">
+          <!-- 词库精准定位（核心词 U·L / 自定义词 扩展词·超纲词）+ 错次 + 熟词僻义 -->
           <view class="rws-loc-card">
             <view class="rws-loc-top">
               <view class="rws-loc-badges">
@@ -60,7 +60,7 @@
                 >{{ wrongBadge.label }}</text>
                 <text v-if="rareInfo" class="rws-rare-pill">熟词僻义</text>
               </view>
-              <button class="rws-jump-btn" @click="jumpToLesson">
+              <button v-if="!isCustom" class="rws-jump-btn" @click="jumpToLesson">
                 <text class="rws-jump-text">直达该课</text>
                 <svg
                   class="rws-svg"
@@ -163,7 +163,7 @@
       <!-- 底部操作栏 -->
       <view class="rws-actions">
         <button
-          v-if="wordItem"
+          v-if="resolvedWordItem"
           class="rws-btn is-secondary"
           :class="{ 'is-recorded': alreadyMistake }"
           @click="onAddMistake"
@@ -188,7 +188,11 @@ import { useTTS } from '@/composables/useTTS';
 import { getRareMeaning } from '@/data/rareMeanings';
 import { useAiContextStore } from '@/stores/aiContext';
 import { useProgressStore } from '@/stores/progress';
+import { useBackOverlay } from '@/utils/backNav';
+import { lookupLexiconWord } from '@/utils/examPlugins/readingPartA';
 import type { WordItem } from '@/utils/quiz';
+import { useScrollLock } from '@/utils/scrollLock';
+import { formatWordLocation, isCustomWord } from '@/utils/wordLookup';
 import { getStubbornBadge } from '@/utils/wrongStats';
 
 const props = defineProps<{
@@ -209,62 +213,77 @@ const speaking = ref(false);
 const noteExpanded = ref(false);
 const noteDraft = ref('');
 
-const displayWord = computed(() => (props.wordItem?.word || props.surfaceWord || '').trim());
+const resolvedWordItem = computed<WordItem | null>(() => {
+  // 依赖 progress.customWords.length 确保新增/删改扩展词时响应式更新
+  void progress.customWords.length;
+  return props.wordItem ?? lookupLexiconWord(props.surfaceWord);
+});
+
+const isCustom = computed(() => isCustomWord(resolvedWordItem.value));
+
+const displayWord = computed(() => (resolvedWordItem.value?.word || props.surfaceWord || '').trim());
 
 const posLabel = computed(() => {
-  if (!props.wordItem) return '';
-  const rawPos = (props.wordItem.pos || '').trim();
-  const rawMeaning = (props.wordItem.meaning || '').trim();
+  const item = resolvedWordItem.value;
+  if (!item) return '';
+  const rawPos = (item.pos || '').trim();
+  const rawMeaning = (item.meaning || '').trim();
   if (!rawPos) return '';
   return rawMeaning.toLowerCase().startsWith(rawPos.toLowerCase()) ? '' : rawPos;
 });
 
 const lessonNumber = computed(() => {
-  if (!props.wordItem) return 1;
-  if (typeof props.wordItem.lesson === 'number' && props.wordItem.lesson >= 1) {
-    return props.wordItem.lesson;
+  const item = resolvedWordItem.value;
+  if (!item || isCustom.value) return 0;
+  if (typeof item.lesson === 'number' && item.lesson >= 1) {
+    return item.lesson;
   }
-  const unit = props.wordItem.unit >= 1 ? props.wordItem.unit : 1;
+  const unit = item.unit >= 1 ? item.unit : 1;
   return (unit - 1) * 4 + 1;
 });
 
 const unitNumber = computed(() => {
-  if (!props.wordItem) return 1;
-  if (props.wordItem.unit >= 1) return props.wordItem.unit;
+  const item = resolvedWordItem.value;
+  if (!item || isCustom.value) return 0;
+  if (item.unit >= 1) return item.unit;
   return Math.ceil(lessonNumber.value / 4);
 });
 
-const locationLabel = computed(() => `Unit ${unitNumber.value} · Lesson ${lessonNumber.value}`);
+const locationLabel = computed(() => {
+  const item = resolvedWordItem.value;
+  if (!item) return '';
+  return formatWordLocation(item);
+});
 
 const rareInfo = computed(() =>
-  props.wordItem ? getRareMeaning(props.wordItem.word) : getRareMeaning(props.surfaceWord)
+  resolvedWordItem.value ? getRareMeaning(resolvedWordItem.value.word) : getRareMeaning(props.surfaceWord)
 );
 
 const wrongBadge = computed(() => {
-  if (!props.wordItem) return null;
-  const badge = getStubbornBadge(progress.wrongCountOf(props.wordItem.id));
+  if (!resolvedWordItem.value) return null;
+  const badge = getStubbornBadge(progress.wrongCountOf(resolvedWordItem.value.id));
   return badge.level === 'none' ? null : badge;
 });
 
 const isFavorited = computed(() =>
-  props.wordItem ? progress.isWordFavorite(props.wordItem.id) : false
+  resolvedWordItem.value ? progress.isWordFavorite(resolvedWordItem.value.id) : false
 );
 
 const savedNote = computed(() =>
-  props.wordItem ? (progress.getWordNote(props.wordItem.id) || '').trim() : ''
+  resolvedWordItem.value ? (progress.getWordNote(resolvedWordItem.value.id) || '').trim() : ''
 );
 
 const alreadyMistake = computed(() =>
-  props.wordItem ? progress.mistakes.some((item) => item.wordId === props.wordItem!.id) : false
+  resolvedWordItem.value ? progress.mistakes.some((item) => item.wordId === resolvedWordItem.value!.id) : false
 );
 
 function syncNoteState() {
-  if (!props.wordItem) {
+  if (!resolvedWordItem.value) {
     noteDraft.value = '';
     noteExpanded.value = false;
     return;
   }
-  const note = progress.getWordNote(props.wordItem.id) || '';
+  const note = progress.getWordNote(resolvedWordItem.value.id) || '';
   noteDraft.value = note;
   noteExpanded.value = false;
 }
@@ -276,6 +295,13 @@ function close() {
   }
   emit('close');
 }
+
+useBackOverlay(() => props.visible, close, {
+  id: 'reading-word-sheet',
+  priority: 380,
+  scope: 'page'
+});
+useScrollLock(() => props.visible, 'reading-word-sheet');
 
 function playWord() {
   const target = displayWord.value;
@@ -289,10 +315,11 @@ function playWord() {
 }
 
 function jumpToLesson() {
-  if (!props.wordItem) return;
+  const item = resolvedWordItem.value;
+  if (!item || isCustom.value) return;
   const u = unitNumber.value;
   const l = lessonNumber.value;
-  const w = encodeURIComponent(props.wordItem.word);
+  const w = encodeURIComponent(item.word);
   close();
   uni.navigateTo({
     url: `/pages/words/words?unit=${u}&lesson=${l}&word=${w}`
@@ -300,8 +327,8 @@ function jumpToLesson() {
 }
 
 function onToggleFavorite() {
-  if (!props.wordItem) return;
-  const nowFav = progress.toggleWordFavorite(props.wordItem.id, noteDraft.value.trim() || undefined);
+  if (!resolvedWordItem.value) return;
+  const nowFav = progress.toggleWordFavorite(resolvedWordItem.value.id, noteDraft.value.trim() || undefined);
   uni.showToast({
     title: nowFav ? '已收藏单词' : '已取消收藏',
     icon: 'none'
@@ -309,9 +336,9 @@ function onToggleFavorite() {
 }
 
 function saveNote() {
-  if (!props.wordItem) return;
+  if (!resolvedWordItem.value) return;
   const trimmed = noteDraft.value.trim();
-  progress.setWordNote(props.wordItem.id, trimmed);
+  progress.setWordNote(resolvedWordItem.value.id, trimmed);
   noteExpanded.value = false;
   uni.showToast({
     title: trimmed ? '笔记已保存' : '已清空笔记',
@@ -320,23 +347,25 @@ function saveNote() {
 }
 
 function onAddMistake() {
-  if (!props.wordItem) return;
+  if (!resolvedWordItem.value) return;
   if (alreadyMistake.value) {
     uni.showToast({ title: '已在词汇错题本中', icon: 'none' });
     return;
   }
-  progress.recordMistake(props.wordItem.id, 'study');
+  progress.recordMistake(resolvedWordItem.value.id, 'study');
   uni.showToast({ title: '已加入词汇错题本', icon: 'success' });
 }
 
 function askAiOrb() {
   const target = displayWord.value;
+  const item = resolvedWordItem.value;
   let prompt = '';
-  if (props.wordItem) {
+  if (item) {
     const rareHint = rareInfo.value
       ? `（注意熟词僻义：熟义「${rareInfo.value.common}」，考研高频「${rareInfo.value.highlight}」）`
       : '';
-    prompt = `请结合当前阅读语境讲解核心词「${props.wordItem.word}」${props.wordItem.phonetic ? ` ${props.wordItem.phonetic}` : ''}（词库释义：${props.wordItem.meaning}）${rareHint}，给出准确义项、常见搭配和一条速记技巧。`;
+    const kindLabel = isCustom.value ? `扩展生词（${formatWordLocation(item)}）` : '核心词';
+    prompt = `请结合当前阅读语境讲解${kindLabel}「${item.word}」${item.phonetic ? ` ${item.phonetic}` : ''}（词库释义：${item.meaning}）${rareHint}，给出准确义项、常见搭配和一条速记技巧。`;
   } else {
     prompt = `请结合当前阅读语境讲解词库外拓展词「${target}」：给出词形还原/词根、语境释义、发音提示和 1 句考研风格例句。`;
   }
@@ -345,7 +374,7 @@ function askAiOrb() {
 }
 
 watch(
-  () => [props.visible, props.wordItem?.id, props.surfaceWord] as const,
+  () => [props.visible, resolvedWordItem.value?.id, props.surfaceWord] as const,
   ([isVisible]) => {
     if (isVisible) {
       if (!progress.loaded) progress.init();

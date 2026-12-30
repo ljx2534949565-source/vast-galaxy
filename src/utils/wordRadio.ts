@@ -1,6 +1,6 @@
 import type { WordItem } from '@/utils/quiz';
 
-export type RadioSource = 'lesson' | 'mistakes' | 'nemesis' | 'rare' | 'review' | 'emergency';
+export type RadioSource = 'lesson' | 'mistakes' | 'nemesis' | 'rare' | 'review' | 'emergency' | 'custom';
 export type RadioLoopMode = 'loop' | 'once';
 export type RadioSleepTimer = 'off' | '10' | '20' | '30' | 'round';
 export type RadioPhase = 'idle' | 'en_speaking' | 'pause_recall' | 'zh_speaking' | 'gap';
@@ -33,6 +33,17 @@ export const RADIO_SOURCE_OPTIONS: ReadonlyArray<{ value: RadioSource; label: st
   { value: 'review', label: '到期复习' },
   { value: 'emergency', label: '考前急救' }
 ];
+
+export const CUSTOM_RADIO_SOURCE_OPTION: Readonly<{ value: 'custom'; label: string }> = {
+  value: 'custom',
+  label: '扩展生词'
+};
+
+export function getRadioSourceOptions(includeCustom = false): Array<{ value: RadioSource; label: string }> {
+  return includeCustom
+    ? [...RADIO_SOURCE_OPTIONS, CUSTOM_RADIO_SOURCE_OPTION]
+    : [...RADIO_SOURCE_OPTIONS];
+}
 
 const VALID_PAUSE = new Set<number>([1.5, 2.5, 4]);
 const VALID_RATE = new Set<number>([0.75, 0.9, 1, 1.15]);
@@ -90,6 +101,7 @@ export function buildRadioQueue(options: {
   rareWords: WordItem[];
   dueWords: WordItem[];
   emergencyWords?: WordItem[];
+  customWords?: WordItem[];
   shuffle?: boolean;
 }): WordItem[] {
   let raw: WordItem[];
@@ -118,6 +130,9 @@ export function buildRadioQueue(options: {
       break;
     case 'emergency':
       raw = options.emergencyWords ?? [];
+      break;
+    case 'custom':
+      raw = options.customWords ?? [];
       break;
     default:
       raw = [];

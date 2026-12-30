@@ -45,6 +45,12 @@
             <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
           </svg>
           <AppIcon v-else :name="item.icon" :size="22" />
+          <view
+            v-if="badgeForTab(item.index)"
+            class="nav-badge"
+            :class="`is-${badgeForTab(item.index)}`"
+            aria-hidden="true"
+          />
         </view>
         <text class="nav-label">{{ item.label }}</text>
         <view class="nav-glint" />
@@ -57,11 +63,37 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import { TAB_ITEMS } from '@/config/tabs';
+import { useAiRuntimeStore } from '@/stores/aiRuntime';
+import { useExamStore } from '@/stores/exam';
 import { playTapFeedback } from '@/utils/feedback';
 
 /** preview：转场已经决定要去哪，但 tab 还没提交。胶囊提前滑过去，和翻页同步 */
 const props = defineProps<{ current: number; preview?: number | null; sync?: boolean }>();
 const emit = defineEmits<{ pick: [number] }>();
+
+const exam = useExamStore();
+const aiRuntime = useAiRuntimeStore();
+
+const examTotalUnread = computed(() => {
+  const total = (exam as { totalUnreadCount?: number }).totalUnreadCount;
+  if (typeof total === 'number') return total;
+  return (exam.unreadReadyCount || 0) + ((exam as { unreadGradedCount?: number }).unreadGradedCount || 0);
+});
+const examBgActive = computed(() =>
+  Boolean((exam as { hasBackgroundActivity?: boolean }).hasBackgroundActivity ?? (exam.generating || exam.grading))
+);
+
+function badgeForTab(tabIndex: number): '' | 'unread' | 'running' {
+  if (tabIndex === 0 && props.current !== 0) {
+    if (examTotalUnread.value > 0) return 'unread';
+    if (examBgActive.value) return 'running';
+  }
+  if (tabIndex === 1 && props.current !== 1) {
+    if (aiRuntime.unreadTotal > 0) return 'unread';
+    if (aiRuntime.hasBackgroundActivity) return 'running';
+  }
+  return '';
+}
 
 const ITEMS = TAB_ITEMS;
 const navRef = ref<HTMLElement | null>(null);
@@ -367,7 +399,28 @@ function onItemClick(index: number) {
 }
 .nav-item::after { border: 0; }
 .nav-item:active { transform: scale(.96); }
-.nav-icon { display: flex; align-items: center; justify-content: center; opacity: .72; transition: opacity 350ms cubic-bezier(0.22, 1, 0.36, 1), transform 350ms cubic-bezier(0.22, 1, 0.36, 1); will-change: transform, opacity; }
+.nav-icon { position: relative; display: flex; align-items: center; justify-content: center; opacity: .72; transition: opacity 350ms cubic-bezier(0.22, 1, 0.36, 1), transform 350ms cubic-bezier(0.22, 1, 0.36, 1); will-change: transform, opacity; }
+.nav-badge {
+  position: absolute;
+  top: -2rpx;
+  right: -10rpx;
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 50%;
+  border: 2rpx solid var(--surface-strong);
+  pointer-events: none;
+}
+.nav-badge.is-unread {
+  background: #ef4444;
+}
+.nav-badge.is-running {
+  background: #f59e0b;
+  animation: nav-badge-pulse 1.2s ease-in-out infinite;
+}
+@keyframes nav-badge-pulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.86); }
+  50% { opacity: 1; transform: scale(1.08); }
+}
 .nav-star-icon { display: block; flex: 0 0 auto; }
 .nav-label { font-size: 20rpx; font-weight: 700; letter-spacing: 1rpx; opacity: .78; transition: opacity 350ms cubic-bezier(0.22, 1, 0.36, 1); }
 

@@ -377,6 +377,8 @@ import {
 } from '@/utils/musicPlayer';
 import { nextPlayMode } from '@/utils/playMode';
 import { playTapFeedback } from '@/utils/feedback';
+import { useBackOverlay } from '@/utils/backNav';
+import { useScrollLock } from '@/utils/scrollLock';
 
 const lab = useLabStore();
 const settings = useSettingsStore();
@@ -921,6 +923,12 @@ function closeAddTo() {
   addToOpen.value = false;
   pendingAddTrack.value = null;
 }
+useBackOverlay(addToOpen, () => closeAddTo(), {
+  id: 'music-panel-add-to-playlist',
+  priority: 950,
+  scope: 'page'
+});
+useScrollLock(addToOpen, 'music-panel-add-to-playlist');
 function onPickPlaylist(list: Playlist) {
   const track = pendingAddTrack.value;
   if (!track) return;

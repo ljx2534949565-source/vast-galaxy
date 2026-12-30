@@ -98,6 +98,8 @@ import AppIcon from '@/components/AppIcon.vue';
 import { useTTS } from '@/composables/useTTS';
 import type { SessionMistakeEntry } from '@/utils/sessionMistakes';
 import { getStubbornBadge } from '@/utils/wrongStats';
+import { useBackOverlay } from '@/utils/backNav';
+import { useScrollLock } from '@/utils/scrollLock';
 
 const props = defineProps<{
   items: SessionMistakeEntry[];
@@ -117,6 +119,7 @@ const isDragging = ref(false);
 const isBouncing = ref(false);
 const isOpen = ref(false);
 const panelMounted = ref(false);
+const sheetActive = ref(false);
 const speakingWord = ref('');
 
 const badgeText = computed(() => (props.items.length > 99 ? '99+' : String(props.items.length)));
@@ -173,6 +176,7 @@ function clearBounceTimer() {
 function openPanel() {
   if (props.items.length === 0 || emittedOpen) return;
   emittedOpen = true;
+  sheetActive.value = true;
   clearUnmountTimer();
   panelMounted.value = true;
   emit('open');
@@ -194,9 +198,10 @@ function close() {
     window.cancelAnimationFrame(rafOpenId);
     rafOpenId = 0;
   }
-  if (!emittedOpen && !isOpen.value && !panelMounted.value) return;
+  if (!emittedOpen && !isOpen.value && !panelMounted.value && !sheetActive.value) return;
   const shouldEmit = emittedOpen;
   emittedOpen = false;
+  sheetActive.value = false;
   isOpen.value = false;
   speakingWord.value = '';
   stop();
@@ -207,6 +212,14 @@ function close() {
   }, CLOSE_DURATION_MS);
   if (shouldEmit) emit('close');
 }
+
+const overlayId = `session-mistake-orb-${Math.random().toString(36).slice(2, 8)}`;
+useBackOverlay(sheetActive, () => close(), {
+  id: overlayId,
+  priority: 320,
+  scope: 'page'
+});
+useScrollLock(sheetActive, overlayId);
 
 function playWord(word: string) {
   speakingWord.value = word;

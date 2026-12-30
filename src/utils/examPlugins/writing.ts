@@ -13,9 +13,11 @@ import {
   type LearnedVocabSampleItem
 } from '@/utils/examPlugins/translation';
 import {
+  formatLoreContextBlock,
   sanitizeWritingChartSpec,
   WRITING_GENRE_OPTIONS,
   type ExamCustomConfig,
+  type FormatLoreContextOptions,
   type LoreCard,
   type ReadingPassageRecord,
   type RecentBlacklist,
@@ -26,7 +28,7 @@ import {
 } from '@/utils/examStudio';
 import type { WordItem } from '@/utils/quiz';
 import type { Sm2Card } from '@/utils/sm2';
-import { wordById } from '@/utils/wordLookup';
+import { coreWordById, isCoreWordId } from '@/utils/wordLookup';
 
 export { enrichVocabUpgradesWithLexicon };
 export type { LearnedVocabSampleItem };
@@ -37,6 +39,7 @@ export interface WritingPromptOptions {
   embeddedWords?: string[];
   loreCard?: LoreCard | null;
   loreCards?: LoreCard[];
+  loreBudget?: FormatLoreContextOptions;
 }
 
 export interface ParseWritingMeta {
@@ -102,7 +105,8 @@ export function collectLearnedVocabSample(
 
   const pushById = (wordId: number) => {
     if (out.length >= maxCount || seen.has(wordId)) return;
-    const item = wordById.get(wordId);
+    if (!isCoreWordId(wordId)) return;
+    const item = coreWordById.get(wordId);
     if (!item || !item.word) return;
     seen.add(wordId);
     out.push(toSampleItem(item));
@@ -168,12 +172,23 @@ export function buildWritingPrompt(options: WritingPromptOptions = {}): string {
   const lines: string[] = [];
 
   const cards: LoreCard[] = [];
-  if (options.loreCard) cards.push(options.loreCard);
   if (Array.isArray(options.loreCards)) {
     for (const c of options.loreCards) {
       if (c && !cards.some((x) => x.id === c.id)) cards.push(c);
     }
   }
+  if (options.loreCard && !cards.some((x) => x.id === options.loreCard!.id)) {
+    cards.push(options.loreCard);
+  }
+  const loreBlock = cards.length > 0
+    ? formatLoreContextBlock(cards, {
+      maxCards: options.loreBudget?.maxCards ?? 5,
+      maxTotalChars: options.loreBudget?.maxTotalChars ?? 600,
+      ...(options.loreBudget?.maxItemChars !== undefined
+        ? { maxItemChars: options.loreBudget.maxItemChars }
+        : {})
+    })
+    : null;
 
   const banTitles = (options.blacklist?.titles ?? []).slice(0, 10);
   const banTopics = (options.blacklist?.topics ?? []).slice(0, 10);
@@ -197,8 +212,8 @@ export function buildWritingPrompt(options: WritingPromptOptions = {}): string {
       if (cfg.protagonist) lines.push(`- 身份/对象：${cfg.protagonist}`);
       if (cfg.plot) lines.push(`- 具体事由：${cfg.plot}`);
     }
-    if (cards.length > 0) {
-      lines.push('', '【设定参考】', ...cards.slice(0, 3).map((c) => `- ${c.keyword}：${c.summary}`));
+    if (loreBlock?.text) {
+      lines.push('', '【设定参考】', loreBlock.text);
     }
     if (candidates.length > 0) {
       lines.push('', `【参考高分词汇提示（可作为题干或提纲话题关联，严禁强塞）】${candidates.slice(0, 6).join(', ')}`);
@@ -252,8 +267,8 @@ export function buildWritingPrompt(options: WritingPromptOptions = {}): string {
     if (cfg.worldview) lines.push(`- 背景语境：${cfg.worldview}`);
     if (cfg.plot) lines.push(`- 核心趋势/矛盾：${cfg.plot}`);
   }
-  if (cards.length > 0) {
-    lines.push('', '【设定参考】', ...cards.slice(0, 3).map((c) => `- ${c.keyword}：${c.summary}`));
+  if (loreBlock?.text) {
+    lines.push('', '【设定参考】', loreBlock.text);
   }
   if (candidates.length > 0) {
     lines.push('', `【参考高分词汇提示】${candidates.slice(0, 6).join(', ')}`);

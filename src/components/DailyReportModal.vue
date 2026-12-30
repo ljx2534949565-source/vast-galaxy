@@ -158,6 +158,8 @@ import StoryTheaterModal from '@/components/StoryTheaterModal.vue';
 import { useTTS } from '@/composables/useTTS';
 import { formatDailyReportText, type DailyReport } from '@/utils/heatmap';
 import type { WordItem } from '@/utils/quiz';
+import { useBackOverlay } from '@/utils/backNav';
+import { useScrollLock } from '@/utils/scrollLock';
 
 const props = defineProps<{
   open: boolean;
@@ -222,6 +224,14 @@ function close() {
   clearCopiedTimer();
   emit('close');
 }
+
+const overlayId = `daily-report-modal-${Math.random().toString(36).slice(2, 8)}`;
+useBackOverlay(() => props.open, () => close(), {
+  id: overlayId,
+  priority: 330,
+  scope: 'page'
+});
+useScrollLock(() => props.open, overlayId);
 
 function openStoryTheater() {
   stopSpeakingIfNeeded();

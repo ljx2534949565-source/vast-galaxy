@@ -130,15 +130,22 @@
           <view class="exam-entry-copy">
             <view class="exam-entry-head">
               <text class="exam-entry-title">英语二真题工坊</text>
-              <text class="exam-entry-tag">{{ exam.generating ? '出题中…' : (exam.unreadReadyCount > 0 ? '新题就绪' : '真题') }}</text>
+              <text class="exam-entry-tag">
+                {{ exam.generating ? '出题中…' : exam.grading ? '精批中…' : exam.totalUnreadCount > 0 ? (exam.unreadGradedCount > 0 ? '精批就绪' : '新题就绪') : '真题' }}
+              </text>
             </view>
             <view class="exam-entry-desc">
               {{ exam.generating
                 ? (exam.generatingStatus || 'AI 正在后台命制真题，切页不中断…')
-                : `阅读 / 新题型 / 完形 · 已刷 ${exam.totalSubmittedCount} 篇 · 错题 ${exam.wrongQuestions.length} 道` }}
+                : exam.grading
+                  ? (exam.gradingStatus || 'AI 正在后台精批写译，切页不中断…')
+                  : `阅读 / 新题型 / 完形 / 翻译 / 写作 · 已刷 ${exam.totalSubmittedCount} 篇 · 错题 ${exam.wrongQuestions.length} 道` }}
             </view>
           </view>
-          <view v-if="exam.unreadReadyCount > 0" class="exam-entry-badge">NEW</view>
+          <view v-if="exam.totalUnreadCount > 0" class="exam-entry-badge is-unread">
+            <text class="exam-unread-dot" aria-hidden="true" />
+            <text>NEW</text>
+          </view>
           <view v-else-if="exam.wrongQuestions.length > 0" class="exam-entry-badge">{{ exam.wrongQuestions.length }}</view>
           <text class="entry-arrow exam-entry-arrow">›</text>
         </button>
@@ -341,6 +348,8 @@ import { getWordById } from '@/utils/wordLookup';
 import { pickCheerMessage, type CheerMessage } from '@/utils/cheer';
 import { playTapFeedback } from '@/utils/feedback';
 import { APP_VERSION } from '@/config/app';
+import { useBackOverlay } from '@/utils/backNav';
+import { useScrollLock } from '@/utils/scrollLock';
 
 const store = useProgressStore();
 const settings = useSettingsStore();
@@ -349,6 +358,12 @@ const exam = useExamStore();
 lab.init();
 const version = APP_VERSION;
 const showBackup = ref(false);
+useBackOverlay(showBackup, () => { showBackup.value = false; }, {
+  id: 'words-panel-backup-modal',
+  priority: 350,
+  scope: 'page'
+});
+useScrollLock(showBackup, 'words-panel-backup-modal');
 const showReport = ref(false);
 const cheerMessage = ref<CheerMessage | null>(null);
 const backupMode = ref<'export' | 'import'>('export');
@@ -634,7 +649,7 @@ onMounted(() => {
   todayKey.value = dayKey(new Date());
   tempTick.value = Date.now();
   if (!store.loaded) store.init();
-  exam.init();
+  if (!exam.loaded) exam.init();
   maybeShowStreakCheer();
 });
 
@@ -643,7 +658,7 @@ onShow(() => {
   tempTick.value = Date.now();
   if (!store.loaded) store.init();
   else store.reload();
-  exam.init();
+  if (!exam.loaded) exam.init();
   maybeShowStreakCheer();
 });
 
@@ -1193,7 +1208,7 @@ button.temp-summary-pill:active { transform: scale(.96); }
 .backup-title { margin-bottom: 7rpx; font-weight: 700; }
 .backup-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 16rpx; margin-top: 22rpx; }
 .footer-note { padding: 36rpx 0 10rpx; text-align: center; color: var(--text-secondary); font-size: 20rpx; }
-.modal-mask { position: fixed; z-index: 30; inset: 0; display: flex; align-items: center; padding: 30rpx; background: rgba(4, 10, 18, .58); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.modal-mask { position: fixed; z-index: 350; inset: 0; display: flex; align-items: center; padding: 30rpx; background: rgba(4, 10, 18, .58); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
 .backup-modal { width: 100%; max-width: 700px; max-height: 84vh; margin: auto; padding: 28rpx; background: var(--surface-strong); }
 .modal-head { display: flex; align-items: center; justify-content: space-between; }
 .modal-tip { margin: 24rpx 0 16rpx; color: var(--text-secondary); font-size: 23rpx; line-height: 1.6; }
@@ -1505,6 +1520,25 @@ html.is-tablet.is-landscape .board-copy { display: none; }
   background: rgba(220, 113, 135, .16);
   color: #c84b66;
 }
+.words-panel .exam-entry-badge.is-unread {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  padding: 0 14rpx;
+  background: linear-gradient(135deg, #f43f5e, #e11d48);
+  color: #ffffff;
+  font-size: 18rpx;
+  font-weight: 800;
+  letter-spacing: 0.6rpx;
+  box-shadow: 0 6rpx 16rpx -4rpx rgba(225, 29, 72, .52);
+}
+.words-panel .exam-unread-dot {
+  width: 10rpx;
+  height: 10rpx;
+  border-radius: 50%;
+  background: #ffffff;
+  flex: 0 0 auto;
+}
 .words-panel .favorites-entry-badge {
   background: rgba(245, 158, 11, .16);
   color: #b45309;
@@ -1588,6 +1622,11 @@ html[data-theme="dark"] .words-panel .exam-entry-badge,
 html.has-photo.photo-dark .words-panel .exam-entry-badge {
   color: #FFADBD;
   background: rgba(220, 113, 135, .24);
+}
+html[data-theme="dark"] .words-panel .exam-entry-badge.is-unread,
+html.has-photo.photo-dark .words-panel .exam-entry-badge.is-unread {
+  color: #ffffff;
+  background: linear-gradient(135deg, #fb7185, #e11d48);
 }
 html[data-theme="dark"] .words-panel .favorites-entry-badge,
 html.has-photo.photo-dark .words-panel .favorites-entry-badge {

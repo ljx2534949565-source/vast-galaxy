@@ -401,6 +401,8 @@ import { useAiContextStore } from '@/stores/aiContext';
 import { useProgressStore } from '@/stores/progress';
 import { wordById } from '@/utils/wordLookup';
 import { type MemoryTempInfo } from '@/utils/memoryTemp';
+import { useBackOverlay } from '@/utils/backNav';
+import { useScrollLock } from '@/utils/scrollLock';
 import {
   buildStarfield,
   buildStarMap,
@@ -1903,6 +1905,13 @@ function openLessonDrawer(node: StarNode) {
 function closeDrawer() {
   selectedLessonId.value = null;
 }
+
+useBackOverlay(() => !!selectedNode.value, () => closeDrawer(), {
+  id: 'starmap-node-drawer',
+  priority: 350,
+  scope: 'page'
+});
+useScrollLock(() => !!selectedNode.value, 'starmap-node-drawer');
 
 function formatLessonCode(lessonId: number): string {
   return `L${String(lessonId).padStart(2, '0')}`;

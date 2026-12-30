@@ -87,8 +87,12 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { useBackOverlay } from '@/utils/backNav';
 import { MAX_CHAT_ATTACHMENTS, type ChatImageRef } from '@/utils/chatContracts';
 import { getImageDataUrl, getImageThumbUrl } from '@/utils/imageStore';
+import { useScrollLock } from '@/utils/scrollLock';
+
+let lightboxInstanceSeq = 0;
 
 const props = withDefaults(defineProps<{
   images?: ChatImageRef[];
@@ -107,6 +111,7 @@ const loadingFullSet = new Set<string>();
 const lightboxMounted = ref(false);
 const lightboxOpen = ref(false);
 const activeIndex = ref(0);
+const lightboxOverlayId = `chat-image-lightbox-${++lightboxInstanceSeq}`;
 
 let closeTimer: ReturnType<typeof setTimeout> | null = null;
 let openRaf = 0;
@@ -231,6 +236,14 @@ function onImageTap() {
   lastTapAt = now;
 }
 
+const lightboxActive = computed(() => Boolean(lightboxMounted.value || lightboxOpen.value));
+useBackOverlay(() => lightboxActive.value, closeLightbox, {
+  id: lightboxOverlayId,
+  priority: 950,
+  scope: 'global'
+});
+useScrollLock(() => lightboxActive.value, lightboxOverlayId);
+
 onBeforeUnmount(() => {
   if (closeTimer !== null) clearTimeout(closeTimer);
   if (openRaf && typeof window !== 'undefined') window.cancelAnimationFrame(openRaf);
@@ -324,6 +337,7 @@ onBeforeUnmount(() => {
   background: rgba(7, 11, 18, 0.92);
   padding: calc(max(var(--inset-top, 0px), env(safe-area-inset-top, 0px)) + 20rpx) 24rpx calc(max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)) + 24rpx);
   box-sizing: border-box;
+  overscroll-behavior: contain;
   opacity: 0;
   transition: opacity 180ms ease;
   will-change: opacity;

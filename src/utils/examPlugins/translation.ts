@@ -8,9 +8,11 @@
 
 import { lookupCoreWord } from '@/utils/examPlugins/readingPartA';
 import {
+  formatLoreContextBlock,
   sanitizeSubjectiveGradeReport,
   sanitizeVocabUpgrades,
   type ExamCustomConfig,
+  type FormatLoreContextOptions,
   type LoreCard,
   type ReadingPassageRecord,
   type RecentBlacklist,
@@ -35,6 +37,7 @@ export interface TranslationPromptOptions {
   embeddedWords?: string[];
   loreCard?: LoreCard | null;
   loreCards?: LoreCard[];
+  loreBudget?: FormatLoreContextOptions;
 }
 
 export interface ParseTranslationMeta {
@@ -223,16 +226,24 @@ export function buildTranslationPrompt(options: TranslationPromptOptions = {}): 
   }
 
   const cards: LoreCard[] = [];
-  if (options.loreCard) cards.push(options.loreCard);
   if (Array.isArray(options.loreCards)) {
     for (const c of options.loreCards) {
       if (c && !cards.some((x) => x.id === c.id)) cards.push(c);
     }
   }
+  if (options.loreCard && !cards.some((x) => x.id === options.loreCard!.id)) {
+    cards.push(options.loreCard);
+  }
   if (cards.length > 0) {
-    lines.push('', '【背景设定卡（保持事实一致，自然融入英文语境）】');
-    for (const c of cards.slice(0, 4)) {
-      lines.push(`- ${c.keyword}：${c.summary}`);
+    const loreBlock = formatLoreContextBlock(cards, {
+      maxCards: options.loreBudget?.maxCards ?? 5,
+      maxTotalChars: options.loreBudget?.maxTotalChars ?? 600,
+      ...(options.loreBudget?.maxItemChars !== undefined
+        ? { maxItemChars: options.loreBudget.maxItemChars }
+        : {})
+    });
+    if (loreBlock.text) {
+      lines.push('', '【背景设定卡（保持事实一致，自然融入英文语境）】', loreBlock.text);
     }
   }
 

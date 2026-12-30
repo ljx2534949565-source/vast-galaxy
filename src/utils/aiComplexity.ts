@@ -19,6 +19,7 @@ export type AiToolId =
   | 'web_search'
   | 'favorite_word'
   | 'add_word_mistake'
+  | 'add_custom_word'
   | 'favorite_question'
   | 'favorite_passage';
 
@@ -68,6 +69,7 @@ export const AI_READ_TOOL_IDS: readonly AiToolId[] = [
 export const AI_WRITE_TOOL_IDS: readonly AiToolId[] = [
   'favorite_word',
   'add_word_mistake',
+  'add_custom_word',
   'favorite_question',
   'favorite_passage'
 ];
@@ -120,6 +122,12 @@ export const AI_TOOL_META: Readonly<Record<AiToolId, AiToolMeta>> = {
     label: '记入错词本',
     description: '将指定单词加入错词/宿敌队列（可撤销）。'
   },
+  add_custom_word: {
+    id: 'add_custom_word',
+    group: 'write',
+    label: '新增扩展生词',
+    description: '将 2192 核心词库之外的扩展词/超纲词入库并按需收藏或记错词（可撤销）。'
+  },
   favorite_question: {
     id: 'favorite_question',
     group: 'write',
@@ -143,6 +151,7 @@ function makeToolMap(readEnabled: boolean, writeEnabled: boolean): Record<AiTool
     web_search: readEnabled,
     favorite_word: writeEnabled,
     add_word_mistake: writeEnabled,
+    add_custom_word: writeEnabled,
     favorite_question: writeEnabled,
     favorite_passage: writeEnabled
   };
@@ -195,7 +204,7 @@ export const AI_COMPLEXITY_PRESETS: Readonly<Record<'lite' | 'standard' | 'pro',
   pro: {
     id: 'pro',
     label: '满血私教',
-    subtitle: '开启全部能力、联网查设与 9 个读写工具（写入可撤销）',
+    subtitle: '开启全部能力、联网查设与全量读写工具（含扩展生词入库，写入可撤销）',
     features: {
       examCustomEnabled: true,
       examEmbedMistakes: true,
@@ -228,6 +237,7 @@ function cloneFlags(source: AiFeatureFlags): AiFeatureFlags {
       web_search: source.aiEnabledTools.web_search,
       favorite_word: source.aiEnabledTools.favorite_word,
       add_word_mistake: source.aiEnabledTools.add_word_mistake,
+      add_custom_word: source.aiEnabledTools.add_custom_word,
       favorite_question: source.aiEnabledTools.favorite_question,
       favorite_passage: source.aiEnabledTools.favorite_passage
     }
@@ -290,6 +300,14 @@ export function normalizeAiFeatures(
       if (typeof map[id] === 'boolean') {
         base.aiEnabledTools[id] = map[id] as boolean;
       }
+    }
+    // 兼容老存档：缺少 add_custom_word 键且已开启写工具组与任一词类写工具时自动继承开启
+    if (
+      !('add_custom_word' in map)
+      && base.aiWriteToolsEnabled === true
+      && (base.aiEnabledTools.favorite_word === true || base.aiEnabledTools.add_word_mistake === true)
+    ) {
+      base.aiEnabledTools.add_custom_word = true;
     }
   }
   return base;

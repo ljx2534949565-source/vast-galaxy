@@ -52,28 +52,25 @@ public class SystemBarsPlugin extends Plugin {
     }
 
     /**
-     * v3.5.0：manifest 用 adjustNothing，WebView 不再被键盘压矮，于是网页必须
-     * 自己知道键盘有多高，才能只把 AI 输入条抬到键盘上沿（底栏保持不动）。
-     *
-     * 键盘高度从 IME inset 读：只有键盘真正弹出时 WindowInsets.Type.ime() 才有值，
-     * 比「可见区域高度差」稳（后者在全屏 + 手势条机型上会把导航栏也算进去）。
-     * 减去常驻导航栏的那一份，得到纯粹的键盘高度，再换算成 CSS px 推给网页：
-     *   document.documentElement.style.setProperty('--keyboard-height', N + 'px')
-     * 并给 <html> 挂/摘 keyboard-open，让 CSS 决定谁动、谁不动。
+     * 边到边模式（setDecorFitsSystemWindows(false) + adjustNothing）下的软键盘高度单一真源：
+     * WebView 铺满至屏幕物理底边，因此统一上报从屏幕物理底边到软键盘顶边的完整 CSS 像素高度
+     * （直接使用 ime.bottom，不再减去 nav.bottom，避免手势条/三键栏机型底边错位或悬空）。
+     * 键盘不可见时严格上报 0；仅当 imeVisible 为真且 ime.bottom <= 0 时按屏幕高度 36% 兜底。
      */
     private void installKeyboardWatcher(View decor) {
         ViewCompat.setOnApplyWindowInsetsListener(decor, (v, insets) -> {
             boolean imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime());
-            Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
-            Insets nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars());
-            int keyboardPx = Math.max(0, ime.bottom - nav.bottom);
-            // 少数机型（尤其旧系统 + 全屏）会报「键盘可见但 inset 为 0」。
-            // 这时给一个经验值兜底，总好过输入条完全不动、被键盘整个盖住。
-            if (imeVisible && keyboardPx <= 0) {
-                keyboardPx = Math.round(decor.getHeight() * 0.40f);
+            int imeBottomPx = 0;
+            if (imeVisible) {
+                Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+                imeBottomPx = Math.max(0, ime.bottom);
+                // 少数机型会报「键盘可见但 ime.bottom 为 0」，用 36% 屏幕高度兜底。
+                if (imeBottomPx <= 0) {
+                    imeBottomPx = Math.round(decor.getHeight() * 0.36f);
+                }
             }
             float density = getActivity().getResources().getDisplayMetrics().density;
-            int cssPx = density > 0 ? Math.round(keyboardPx / density) : keyboardPx;
+            int cssPx = density > 0 ? Math.round(imeBottomPx / density) : imeBottomPx;
             pushKeyboard(cssPx);
             // 不消费 insets：WebView 自己还要拿它们算安全区
             return insets;
@@ -86,8 +83,7 @@ public class SystemBarsPlugin extends Plugin {
         WebView webView = getBridge() != null ? getBridge().getWebView() : null;
         if (webView == null) return;   // 还没就绪就别吞掉这次更新，下次 inset 会再派发
         lastKeyboardPx = cssPx;
-        // 只派发事件，不直接写 CSS：网页层会把 IME inset 与 visualViewport 两条通道
-        // 汇总取较大值（部分机型 / 低版本系统的 IME inset 会失效），再统一套样式
+        // 派发单一真源原生键盘事件，前端 useKeyboard 在原生环境下直接信任该值
         final String script =
                 "window.dispatchEvent(new CustomEvent('nativekeyboard',{detail:{height:" + cssPx + "}}));";
         webView.post(() -> webView.evaluateJavascript(script, null));

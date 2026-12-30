@@ -216,7 +216,10 @@
               <view class="card-footer">
                 <view class="mistake-meta">
                   <text v-if="item.badge.level !== 'none'" class="stubborn-badge" :class="`is-${item.badge.level}`">{{ item.badge.label }}</text>
-                  <text>Unit {{ item.word.unit }}</text>
+                  <text
+                    class="loc-tag"
+                    :class="wordTierClass(item.word)"
+                  >{{ formatWordLocation(item.word) }}</text>
                   <text>{{ sourceLabel(item.record.sources) }}</text>
                 </view>
                 <view class="card-footer-actions">
@@ -551,16 +554,19 @@
             </view>
             <view class="card-footer">
               <view class="mistake-meta">
-                <text class="loc-tag">Unit {{ item.word.unit }} · Lesson {{ item.word.lesson || 1 }}</text>
+                <text
+                  class="loc-tag"
+                  :class="wordTierClass(item.word)"
+                >{{ formatWordLocation(item.word) }}</text>
                 <text v-if="item.badge.level !== 'none'" class="stubborn-badge" :class="`is-${item.badge.level}`">{{ item.badge.label }}</text>
               </view>
               <view class="card-footer-actions">
                 <button
                   class="jump-word-btn"
-                  :aria-label="`直达看单词定位 ${item.word.word}`"
+                  :aria-label="isCustomWord(item.word) ? `查看扩展词 ${item.word.word}` : `直达看单词定位 ${item.word.word}`"
                   @click.stop="jumpToWord(item.word)"
                 >
-                  <text>直达看单词</text>
+                  <text>{{ isCustomWord(item.word) ? '查看扩展词' : '直达看单词' }}</text>
                 </button>
                 <button
                   class="mistake-ai-btn"
@@ -692,7 +698,7 @@ import {
 } from '@/utils/memoryTemp';
 import type { WordItem } from '@/utils/quiz';
 import type { MistakeItem, MistakeSource } from '@/utils/storage';
-import { getWordById, wordById } from '@/utils/wordLookup';
+import { formatWordLocation, getWordById, isCustomWord, wordById } from '@/utils/wordLookup';
 import { getStubbornBadge, summarizeWanted, type StubbornBadge } from '@/utils/wrongStats';
 
 type MistakeTab = 'mistakes' | 'confusables' | 'favorites' | 'exam';
@@ -956,7 +962,17 @@ function toggleFavorite(word: WordItem) {
     duration: 1100
   });
 }
+function wordTierClass(word: WordItem): string {
+  if (!isCustomWord(word)) return '';
+  return word.tier === 'beyond' ? 'is-tier-beyond' : 'is-tier-extended';
+}
 function jumpToWord(word: WordItem) {
+  if (isCustomWord(word)) {
+    uni.navigateTo({
+      url: `/pages/words/words?tab=custom&word=${encodeURIComponent(word.word)}`
+    });
+    return;
+  }
   const unit = word.unit || Math.ceil((word.lesson || 1) / 4);
   const lesson = word.lesson || 1;
   uni.navigateTo({
@@ -2324,6 +2340,34 @@ html.has-photo.photo-dark .mistakes-page .jump-exam-btn {
   border-color: rgba(var(--accent-rgb), .38);
   background: rgba(var(--accent-rgb), .18);
   color: var(--accent-ink);
+}
+.mistakes-page .loc-tag.is-tier-extended {
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(99, 102, 241, .34);
+  background: rgba(99, 102, 241, .14);
+  color: #4f46e5;
+  font-weight: 720;
+}
+.mistakes-page .loc-tag.is-tier-beyond {
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(217, 119, 6, .36);
+  background: rgba(217, 119, 6, .14);
+  color: #b45309;
+  font-weight: 720;
+}
+html[data-theme="dark"] .mistakes-page .loc-tag.is-tier-extended,
+html.has-photo.photo-dark .mistakes-page .loc-tag.is-tier-extended {
+  background: rgba(99, 102, 241, .24);
+  border-color: rgba(129, 140, 248, .46);
+  color: #a5b4fc;
+}
+html[data-theme="dark"] .mistakes-page .loc-tag.is-tier-beyond,
+html.has-photo.photo-dark .mistakes-page .loc-tag.is-tier-beyond {
+  background: rgba(217, 119, 6, .24);
+  border-color: rgba(251, 191, 36, .46);
+  color: #fcd34d;
 }
 
 /* 关闭玻璃质感：保留实底卡片可读性 */

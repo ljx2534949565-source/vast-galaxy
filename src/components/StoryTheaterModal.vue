@@ -486,6 +486,8 @@ import {
 } from '@/utils/storyTheater';
 import { getWordById } from '@/utils/wordLookup';
 import { getStubbornBadge } from '@/utils/wrongStats';
+import { useBackOverlay } from '@/utils/backNav';
+import { useScrollLock } from '@/utils/scrollLock';
 
 const props = defineProps<{
   open: boolean;
@@ -751,6 +753,14 @@ function close() {
   aiRuntime.closeStoryModal();
   emit('close');
 }
+
+const overlayId = `story-theater-modal-${Math.random().toString(36).slice(2, 8)}`;
+useBackOverlay(() => props.open, () => close(), {
+  id: overlayId,
+  priority: 335,
+  scope: 'global'
+});
+useScrollLock(() => props.open, overlayId);
 
 async function generateStory() {
   if (generating.value || activeWords.value.length === 0 || !hasAnyEngine.value) return;
