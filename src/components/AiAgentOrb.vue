@@ -17,7 +17,6 @@
       <view class="aao-orb-body" :class="{ 'is-busy': orbBusy }">
         <view class="aao-orb-ring" aria-hidden="true" />
         <AppIcon class="aao-orb-icon" name="sparkles" :size="22" />
-        <!-- 聚合 AI 对话、小剧场与真题工坊后台任务：有未读亮醒目红点，否则运行中亮琥珀呼吸点 -->
         <view
           v-if="orbUnreadCount > 0 || orbBusy"
           class="aao-orb-dot"
@@ -30,7 +29,7 @@
       </view>
     </view>
 
-    <!-- 半屏透视玻璃抽屉：z-index 420，低于 ConfirmDialog(999) 且高于 380 系列弹窗 -->
+    <!-- 半屏透视玻璃抽屉：z-index 420 -->
     <view
       v-if="drawerMounted"
       ref="drawerMaskEl"
@@ -167,7 +166,7 @@
           </view>
         </view>
 
-        <!-- 真题工坊后台状态条（后台出题/精批中或结果就绪时出现，点击直达真题工坊） -->
+        <!-- 真题工坊后台状态条 -->
         <button
           v-if="examHasBgActivity || examUnreadCount > 0"
           class="aao-exam-banner"
@@ -179,9 +178,8 @@
           <text class="aao-exam-banner-go">查看 ›</text>
         </button>
 
-        <!-- ═══ 模式 1：AI 对话 ═══ -->
+        <!-- ═══ 模式 1：AI 对话（共享 ChatViewport + ChatComposer） ═══ -->
         <template v-if="aiRuntime.orbMode === 'chat'">
-          <!-- 轻巧多会话切换条 + 新话题按钮（与全屏 AiPanel 严格同脑） -->
           <view class="aao-session-bar">
             <button class="aao-session-trigger" @click="toggleSessionSheet">
               <AppIcon name="list" :size="13" />
@@ -196,7 +194,6 @@
             </button>
           </view>
 
-          <!-- 会话切换浮层（置顶/生成中/未读/重命名/删除） -->
           <view v-if="sessionSheetOpen" class="aao-session-sheet">
             <view class="aao-ss-head">
               <text class="aao-ss-title">对话列表（{{ aiRuntime.sessions.length }}）</text>
@@ -216,10 +213,10 @@
                     class="aao-ss-input"
                     :maxlength="40"
                     placeholder="输入话题名称"
-                    @confirm="confirmRenameSession"
+                    @confirm="chatShared.confirmRenameSession"
                   />
-                  <button class="aao-ss-mini is-primary" @click="confirmRenameSession">保存</button>
-                  <button class="aao-ss-mini" @click="cancelRenameSession">取消</button>
+                  <button class="aao-ss-mini is-primary" @click="chatShared.confirmRenameSession">保存</button>
+                  <button class="aao-ss-mini" @click="chatShared.cancelRenameSession">取消</button>
                 </view>
                 <template v-else>
                   <view class="aao-ss-row">
@@ -235,7 +232,7 @@
                   <view class="aao-ss-bottom">
                     <text class="aao-ss-meta">{{ sess.messages.length }} 条消息</text>
                     <view class="aao-ss-acts" @click.stop>
-                      <button class="aao-ss-mini" @click="startRenameSession(sess)">改名</button>
+                      <button class="aao-ss-mini" @click="chatShared.startRenameSession(sess)">改名</button>
                       <button class="aao-ss-mini" @click="aiRuntime.togglePinSession(sess.id)">{{ sess.pinned ? '取消置顶' : '置顶' }}</button>
                       <button class="aao-ss-mini is-danger" @click="onDeleteSession(sess.id)">删除</button>
                     </view>
@@ -245,7 +242,6 @@
             </view>
           </view>
 
-          <!-- 快捷提问气泡 -->
           <view class="aao-quick-row">
             <button
               v-for="q in quickPrompts"
@@ -256,277 +252,86 @@
             >{{ q }}</button>
           </view>
 
-          <!-- 消息列表（零 v-html / innerHTML；最新 15 条禁用 content-visibility 确保滚底精准） -->
           <view class="aao-msg-stage">
-            <view ref="msgListEl" class="aao-msg-list" @scroll="onMsgListScroll">
-              <view ref="msgContentEl" class="aao-msg-content">
-                <view v-if="messages.length === 0" class="aao-empty">
-                  <view class="aao-empty-icon">
-                    <AppIcon name="sparkles" :size="20" />
-                  </view>
-                  <text class="aao-empty-title">
-                    {{ hasAnyEngine ? '随时问我，与全屏对话实时同步' : '还未连接可用 AI 引擎' }}
-                  </text>
-                  <text class="aao-empty-sub">
-                    {{
-                      hasAnyEngine
-                        ? (contextEnabled ? '已自动挂载上方页面视野，收起抽屉后台仍继续回复。' : '当前为纯净对话模式，不会读取当前页面或题干。')
-                        : '请先在「AI」页开启联网总开关并配置云端 API，或加载离线 GGUF 本地模型。'
-                    }}
-                  </text>
-                </view>
-
-                <view
-                  v-for="(msg, msgIdx) in messages"
-                  :key="msg.id"
-                  class="aao-msg-item"
-                  :class="[`is-${msg.role}`, { 'is-older-msg': messages.length > 30 && msgIdx < messages.length - 15 }]"
-                >
-                  <text
-                    v-if="msg.role === 'user' && msg.contextLabel"
-                    class="aao-msg-ctx-tag"
-                  >{{ msg.contextLabel }}</text>
-
-                  <view class="aao-bubble" :class="{ 'is-error': msg.failed }">
-                    <ChatImageThumbnails
-                      v-if="msg.images && msg.images.length"
-                      :images="msg.images"
-                      :compact="true"
-                    />
-                    <view v-if="msg.role === 'assistant' && msg.pending && !msg.content" class="aao-thinking">
-                      <text class="aao-thinking-text">{{ aiRuntime.chatStatusText || '思考中…' }}</text>
-                      <view class="aao-dot" />
-                      <view class="aao-dot aao-dot-2" />
-                      <view class="aao-dot aao-dot-3" />
+            <view ref="msgListEl" class="aao-msg-list" @scroll="chatScroll.updateFromScroll">
+              <ChatViewport
+                ref="viewportRef"
+                :messages="messages"
+                variant="orb"
+                :generating="generating"
+                :status-text="aiRuntime.chatStatusText"
+                :speaking-msg-id="speakingId"
+                :is-favorited="chatShared.isReplyFavorited"
+                @retry="retryLastFailed"
+                @click-receipt="chatShared.onClickReceipt"
+                @undo-receipt="chatShared.undoReceipt"
+                @open-source="chatShared.openOrCopySource"
+                @toggle-favorite="chatShared.toggleFavoriteReply"
+                @toggle-speak="toggleSpeakReply"
+                @copy="(text) => chatShared.copyPlainText(text, '已复制回复')"
+                @import-exam="chatShared.importReadingToExam"
+                @continue="continueMessage"
+              >
+                <template #empty>
+                  <view class="aao-empty">
+                    <view class="aao-empty-icon">
+                      <AppIcon name="sparkles" :size="20" />
                     </view>
-
-                    <view v-else-if="msg.content || msg.pending" class="aao-rich-body">
-                      <SafeMarkdownView :content="msg.role === 'assistant' ? formatDisplayContent(msg.content) : msg.content" />
-                      <text
-                        v-if="msg.pending"
-                        class="aao-cursor"
-                        aria-hidden="true"
-                      >▍</text>
-                    </view>
+                    <text class="aao-empty-title">
+                      {{ hasAnyEngine ? '随时问我，与全屏对话实时同步' : '还未连接可用 AI 引擎' }}
+                    </text>
+                    <text class="aao-empty-sub">
+                      {{
+                        hasAnyEngine
+                          ? (contextEnabled ? '已自动挂载上方页面视野，收起抽屉后台仍继续回复。' : '当前为纯净对话模式，不会读取当前页面或题干。')
+                          : '请先在「AI」页开启联网总开关并配置云端 API，或加载离线 GGUF 本地模型。'
+                      }}
+                    </text>
                   </view>
-
-                  <!-- AI 工具执行回执卡（零重复动词前缀；写操作带一键撤销按钮） -->
-                  <view
-                    v-for="rc in msg.receipts || []"
-                    :key="rc.id"
-                    class="aao-receipt-card"
-                    :class="{
-                      'is-write': rc.group === 'write' && rc.ok,
-                      'is-fail': !rc.ok,
-                      'is-undone': rc.undone,
-                      'is-clickable': isReceiptClickable(rc)
-                    }"
-                    @click="onClickReceipt(rc)"
-                  >
-                    <view class="aao-receipt-main">
-                      <AppIcon
-                        v-if="receiptDisplay(rc).showReadIcon"
-                        class="aao-receipt-icon"
-                        name="check"
-                        :size="12"
-                      />
-                      <text
-                        v-if="receiptDisplay(rc).tag"
-                        class="aao-receipt-tag"
-                      >{{ receiptDisplay(rc).tag }}</text>
-                      <text class="aao-receipt-text">{{ receiptDisplay(rc).text }}</text>
-                      <text v-if="isReceiptClickable(rc)" class="aao-receipt-jump" aria-hidden="true">›</text>
-                    </view>
-                    <button
-                      v-if="rc.group === 'write' && rc.ok && rc.undoPayload"
-                      class="aao-undo-btn"
-                      :disabled="rc.undone"
-                      @click.stop="onUndoReceipt(msg.id, rc.id)"
-                    >{{ rc.undone ? '已撤销' : '撤销' }}</button>
-                  </view>
-
-                  <!-- 联网搜索参考来源（零 v-html） -->
-                  <view
-                    v-if="msg.role === 'assistant' && msg.sources && msg.sources.length"
-                    class="aao-sources-box"
-                  >
-                    <text class="aao-sources-head">参考来源（{{ msg.sources.length }}）</text>
-                    <view class="aao-sources-list">
-                      <button
-                        v-for="(src, sIdx) in msg.sources"
-                        :key="`${msg.id}_src_${sIdx}`"
-                        class="aao-source-chip"
-                        @click="openOrCopySource(src)"
-                      >
-                        <text class="aao-source-title">{{ src.title || src.url || '参考链接' }}</text>
-                        <text v-if="src.url" class="aao-source-host">{{ formatSourceHost(src.url) }}</text>
-                      </button>
-                    </view>
-                  </view>
-
-                  <!-- 失败气泡重试按钮 -->
-                  <view
-                    v-if="msg.role === 'assistant' && msg.failed && !msg.pending"
-                    class="aao-msg-actions"
-                  >
-                    <button
-                      class="aao-retry-btn"
-                      :disabled="generating"
-                      @click="retryLastFailed"
-                    >重试</button>
-                  </view>
-
-                  <!-- 助手回复操作栏：收藏 / 朗读 / 复制 -->
-                  <view
-                    v-if="msg.role === 'assistant' && !msg.pending && !msg.failed && msg.content.trim()"
-                    class="aao-msg-actions"
-                  >
-                    <button
-                      class="aao-msg-act-btn"
-                      :class="{ 'is-fav': isReplyFavorited(msg) }"
-                      :aria-label="isReplyFavorited(msg) ? '取消收藏这条回复' : '收藏这条回复'"
-                      @click="toggleFavoriteReply(msg)"
-                    >
-                      <text>{{ isReplyFavorited(msg) ? '★ 已收藏' : '☆ 收藏' }}</text>
-                    </button>
-                    <button
-                      class="aao-msg-act-btn"
-                      :class="{ 'is-active': speakingId === msg.id }"
-                      :aria-label="speakingId === msg.id ? '停止朗读' : '朗读这条回复'"
-                      @click="toggleSpeakReply(msg)"
-                    >
-                      <AppIcon name="volume" :size="12" />
-                      <text>{{ speakingId === msg.id ? '停止' : '朗读' }}</text>
-                    </button>
-                    <button
-                      class="aao-msg-act-btn"
-                      @click="copyPlainText(msg.content, '已复制回复')"
-                    >复制</button>
-                    <button
-                      v-if="hasTranscribedReading(msg.content)"
-                      class="aao-msg-act-btn is-import"
-                      @click="importReadingToExam(msg.content)"
-                    >📄 一键导入真题工坊</button>
-                  </view>
-
-                  <!-- 截断一键续写提示条 -->
-                  <view
-                    v-if="msg.role === 'assistant' && msg.truncated && !msg.pending && !generating && msg.content"
-                    class="aao-continue-row"
-                  >
-                    <text class="aao-continue-hint">回复因长度上限截断</text>
-                    <button
-                      class="aao-continue-btn"
-                      @click="continueMessage(msg.id)"
-                    >继续生成 / 续写</button>
-                  </view>
-                </view>
-              </view>
+                </template>
+              </ChatViewport>
             </view>
             <button
               v-if="!autoFollow && messages.length > 0"
               class="aao-scroll-bottom-pill"
               aria-label="回到底部"
-              @touchstart.prevent="onTapScrollBottom"
+              @touchstart.prevent="chatScroll.onTapScrollBottom"
               @mousedown.prevent
-              @click.prevent="onTapScrollBottom"
+              @click.prevent="chatScroll.onTapScrollBottom"
             >回到底部 ↓</button>
           </view>
 
-          <!-- 输入区上方轻量联网搜索 + 思考强度快捷开关 + 运行态提示 -->
-          <view class="aao-compose-meta">
-            <button
-              class="aao-web-pill"
-              :class="{ 'is-on': webSearchActive, 'is-unready': !webSearchConfigured }"
-              :aria-pressed="webSearchActive"
-              @click="toggleWebSearch"
-            >
-              <text class="aao-web-dot" aria-hidden="true" />
-              <text>🌐 联网搜索</text>
-              <text class="aao-web-state">{{ webSearchActive ? '开' : (webSearchConfigured ? '关' : '未配') }}</text>
-            </button>
-            <button
-              v-if="lab.ai.provider === 'cloud'"
-              class="aao-web-pill"
-              :class="{ 'is-on': currentEffort !== 'auto' }"
-              :aria-label="`切换思考强度，当前${currentEffortLabel}`"
-              @click="cycleReasoningEffort"
-            >
-              <text>🧠 思考</text>
-              <text class="aao-web-state">{{ currentEffortLabel }}</text>
-            </button>
-            <button
-              v-if="generating"
-              class="aao-stop-pill"
-              aria-label="停止生成"
-              @click="stopGeneration"
-            >停止生成</button>
-          </view>
-
-          <!-- 待发送图片缩略图条 + 快捷识图场景胶囊 -->
-          <ChatImageBar
-            v-if="pendingImages.length > 0"
-            :images="pendingImages"
-            :disabled="generating || uploadingImage"
-            :compact="true"
-            @remove="removePendingImage"
-            @quick-send="onQuickImageSend"
+          <ChatComposer
+            v-model="inputText"
+            v-model:focused="inputFocused"
+            variant="orb"
+            :generating="generating"
+            :can-send="canSend"
+            :max-length="800"
+            placeholder="问难句、拍题识图，或说“帮我收藏这个词”…"
+            :web-search-active="webSearchActive"
+            :web-search-configured="webSearchConfigured"
+            :show-effort="lab.ai.provider === 'cloud'"
+            :effort-active="currentEffort !== 'auto'"
+            :effort-label="currentEffortLabel"
+            :pending-images="pendingImages"
+            :image-menu-open="imageMenuOpen"
+            :uploading-image="uploadingImage"
+            :vision-supported="visionSupported"
+            @submit="onSend"
+            @stop="stopGeneration"
+            @toggle-web-search="chatShared.toggleWebSearch"
+            @cycle-effort="chatShared.cycleReasoningEffort"
+            @click-image-btn="chatShared.onClickImageBtn"
+            @pick-images="chatShared.pickImages"
+            @remove-image="chatShared.removePendingImage"
+            @quick-image-send="onQuickImageSend"
           />
-
-          <view v-if="imageMenuOpen" class="aao-img-menu">
-            <button class="aao-img-menu-btn" :disabled="uploadingImage" @click="pickImages('camera')">📷 拍照</button>
-            <button class="aao-img-menu-btn" :disabled="uploadingImage" @click="pickImages('album')">🖼️ 相册选图</button>
-          </view>
-
-          <!-- 输入区 -->
-          <view class="aao-input-bar">
-            <button
-              class="aao-img-btn"
-              :class="{ 'is-has': pendingImages.length > 0, 'is-off': !orbVisionSupported }"
-              :disabled="generating || uploadingImage"
-              aria-label="添加图片"
-              @click="onClickImageBtn"
-            >
-              <AppIcon name="image" :size="18" />
-              <text v-if="pendingImages.length > 0" class="aao-img-count">{{ pendingImages.length }}</text>
-            </button>
-            <textarea
-              v-model="inputText"
-              class="aao-input"
-              :focus="inputFocused"
-              :maxlength="800"
-              :auto-height="true"
-              confirm-type="send"
-              placeholder="问难句、拍题识图，或说“帮我收藏这个词”…"
-              aria-label="向 AI 助教提问"
-              @focus="inputFocused = true"
-              @blur="inputFocused = false"
-              @confirm="onSend"
-            />
-            <button
-              v-if="generating"
-              class="aao-send-btn is-stop"
-              aria-label="停止生成"
-              @click="stopGeneration"
-            >
-              <text class="aao-stop-square" />
-            </button>
-            <button
-              v-else
-              class="aao-send-btn"
-              :disabled="!canSend"
-              aria-label="发送消息"
-              @click="onSend"
-            >
-              <AppIcon name="send" :size="17" />
-            </button>
-          </view>
         </template>
 
         <!-- ═══ 模式 2：内嵌魔性串词小剧场 ═══ -->
         <template v-else>
           <view class="aao-story-scroll">
-            <!-- 画风切换 -->
             <view class="aao-story-style-row">
               <button
                 v-for="opt in styleOptions"
@@ -537,7 +342,6 @@
               >{{ opt.label }}</button>
             </view>
 
-            <!-- 本场主角词 -->
             <view class="aao-story-words-head">
               <text class="aao-story-label">本场主角词（{{ aiRuntime.storyWordPool.length }}）</text>
               <button
@@ -563,7 +367,6 @@
               <text class="aao-story-err-text">{{ aiRuntime.storyError }}</text>
             </view>
 
-            <!-- 当前生成/已生成短文 -->
             <view v-if="activeStoryText || aiRuntime.storyRunning" class="aao-story-card">
               <view class="aao-story-card-head">
                 <text class="aao-story-style-tag">{{ storyStyleLabel(aiRuntime.storyStyle) }}</text>
@@ -581,7 +384,7 @@
                   >{{ speakingId === 'story_cur' ? '停止' : '朗读' }}</button>
                   <button
                     class="aao-msg-act-btn"
-                    @click="copyPlainText(activeStoryText, '短剧已复制')"
+                    @click="chatShared.copyPlainText(activeStoryText, '短剧已复制')"
                   >复制</button>
                 </view>
               </view>
@@ -611,7 +414,6 @@
               <text class="aao-empty-sub">点击下方「开始生成」，收起抽屉也能在后台继续写完。</text>
             </view>
 
-            <!-- 点词展开词卡 -->
             <view v-if="selectedStoryWords.length > 0" class="aao-story-detail-list">
               <view
                 v-for="w in selectedStoryWords"
@@ -646,7 +448,6 @@
               </view>
             </view>
 
-            <!-- 往期短剧切换 -->
             <view v-if="aiRuntime.storyHistory.length > 0" class="aao-story-history">
               <view class="aao-story-words-head">
                 <text class="aao-story-label">往期短剧（{{ aiRuntime.storyHistory.length }}）</text>
@@ -675,7 +476,7 @@
                     >{{ speakingId === `hist_${rec.id}` ? '停止' : '朗读' }}</button>
                     <button
                       class="aao-msg-act-btn"
-                      @click.stop="copyPlainText(rec.content, '短剧已复制')"
+                      @click.stop="chatShared.copyPlainText(rec.content, '短剧已复制')"
                     >复制</button>
                   </view>
                 </view>
@@ -683,7 +484,6 @@
             </view>
           </view>
 
-          <!-- 小剧场底部动作条 -->
           <view class="aao-story-footer">
             <button
               v-if="aiRuntime.storyRunning"
@@ -707,47 +507,29 @@
       </view>
     </view>
   </view>
-  <!-- 全局常驻小剧场弹窗：置于悬浮球显隐之外，确保任意 Tab/子页与 AI 页均可弹出 -->
+  <!-- 全局常驻小剧场弹窗 -->
   <StoryTheaterModal :open="aiRuntime.storyGlobalOpen" @close="aiRuntime.closeStoryModal()" />
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
-import ChatImageBar from '@/components/ChatImageBar.vue';
-import ChatImageThumbnails from '@/components/ChatImageThumbnails.vue';
-import SafeMarkdownView from '@/components/SafeMarkdownView.vue';
+import ChatComposer from '@/components/chat/ChatComposer.vue';
+import ChatViewport from '@/components/chat/ChatViewport.vue';
 import StoryTheaterModal from '@/components/StoryTheaterModal.vue';
-import { REASONING_EFFORT_OPTIONS, getVisionStatus, isValidApiKey, normalizeReasoningEffort } from '@/utils/ai';
+import { useChatScroll } from '@/composables/useChatScroll';
+import { useChatShared } from '@/composables/useChatShared';
 import { useTTS } from '@/composables/useTTS';
 import { getRareMeaning } from '@/data/rareMeanings';
 import { useAiContextStore } from '@/stores/aiContext';
-import {
-  useAiRuntimeStore,
-  type AiChatReceiptItem,
-  type AiChatSession,
-  type AiRuntimeMessage,
-  type AiRuntimeSource
-} from '@/stores/aiRuntime';
+import { useAiRuntimeStore, type AiRuntimeMessage } from '@/stores/aiRuntime';
 import { useExamStore } from '@/stores/exam';
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
-import { formatToolReceiptDisplay } from '@/utils/aiAgentTools';
-import { AI_TOOL_META, getActiveAiToolIds } from '@/utils/aiComplexity';
 import { useBackOverlay } from '@/utils/backNav';
-import {
-  MAX_CHAT_ATTACHMENTS,
-  extractTranscribedReading,
-  savePendingExamImport,
-  stripExamImportBlock,
-  type ChatImageRef
-} from '@/utils/chatContracts';
-import { deleteImage, deleteImages, saveImage } from '@/utils/imageStore';
-import { compressChatImageFile, extractClipboardImageFiles, pickChatImageFiles } from '@/utils/photo';
+import { stripMarkdownForSpeech } from '@/utils/chatHelpers';
 import { useScrollLock } from '@/utils/scrollLock';
-import { resolveWebSearchEndpoint } from '@/utils/webSearch';
-import { findAnyWordByText, isCustomWord } from '@/utils/wordLookup';
 import type { WordItem } from '@/utils/quiz';
 import {
   STORY_STYLE_OPTIONS,
@@ -756,17 +538,6 @@ import {
   type StoryRecord,
   type StoryStyle
 } from '@/utils/storyTheater';
-
-interface TextSeg {
-  kind: 'text' | 'bold' | 'code';
-  text: string;
-}
-
-interface ParsedBlock {
-  kind: 'line' | 'empty' | 'code';
-  text?: string;
-  segments?: TextSeg[];
-}
 
 interface OrbPoint {
   x: number;
@@ -779,7 +550,6 @@ const EDGE_MARGIN = 10;
 const DRAG_THRESHOLD_PX = 7;
 const TOP_SAFE_GAP = 72;
 const BOTTOM_SAFE_GAP = 140;
-const TOTAL_TOOL_COUNT = Object.keys(AI_TOOL_META).length;
 
 const quickPrompts = [
   '拆解当前难句',
@@ -803,13 +573,12 @@ const drawerMaskEl = ref<HTMLElement | null>(null);
 const drawerEl = ref<HTMLElement | null>(null);
 const handleBarEl = ref<HTMLElement | null>(null);
 const msgListEl = ref<HTMLElement | null>(null);
-const msgContentEl = ref<HTMLElement | null>(null);
+const viewportRef = ref<InstanceType<typeof ChatViewport> | null>(null);
 
 const isDragging = ref(false);
 const isSnapping = ref(false);
 const drawerMounted = ref(false);
 const drawerOpen = ref(false);
-const autoFollow = ref(true);
 
 /* ── 抽屉顶部拖动杠：三档吸附（56vh / 82vh / 92vh）+ 下滑最小化 ── */
 type DrawerHeightTier = 'half' | 'tall' | 'full';
@@ -838,12 +607,7 @@ const drawerDynamicStyle = computed<Record<string, string>>(() => {
 
 const inputText = ref('');
 const inputFocused = ref(false);
-const pendingImages = ref<ChatImageRef[]>([]);
-const imageMenuOpen = ref(false);
-const uploadingImage = ref(false);
 const sessionSheetOpen = ref(false);
-const renamingSessionId = ref('');
-const renameDraft = ref('');
 const speakingId = ref('');
 const selectedStoryWords = ref<WordItem[]>([]);
 const expandedHistoryId = ref('');
@@ -857,13 +621,6 @@ let rafOpenId = 0;
 const styleOptions = STORY_STYLE_OPTIONS;
 const messages = computed(() => aiRuntime.messages);
 const generating = computed(() => aiRuntime.sending);
-const canSend = computed(() => !generating.value && !uploadingImage.value && (inputText.value.trim().length > 0 || pendingImages.value.length > 0));
-const otherSessionsUnreadCount = computed(() =>
-  aiRuntime.sessions.filter((s) => s.id !== aiRuntime.activeSessionId && s.unread).length
-);
-const otherSessionsRunningCount = computed(() =>
-  aiRuntime.sessions.filter((s) => s.id !== aiRuntime.activeSessionId && aiRuntime.isSessionRunning(s.id)).length
-);
 const hasCloud = computed(() => lab.cloudReady && lab.ai.network === true);
 const hasLocal = computed(() => lab.localLoaded);
 const hasAnyEngine = computed(() => hasCloud.value || hasLocal.value);
@@ -871,14 +628,53 @@ const canSwitchEngine = computed(() => hasCloud.value && hasLocal.value);
 const activeEngine = computed(() => aiRuntime.activeChatEngine);
 const activeStoryEngine = computed(() => aiRuntime.activeStoryEngine);
 
-const orbVisionStatus = computed(() =>
-  getVisionStatus(lab.ai, {
-    preferCloud: activeEngine.value === 'cloud' || (lab.ai.network === true && isValidApiKey(lab.ai.apiKey).ok)
-  })
-);
-const orbVisionSupported = computed(() => orbVisionStatus.value.supported);
+function isCurrentPageExam(): boolean {
+  try {
+    if (typeof getCurrentPages === 'function') {
+      const pages = getCurrentPages();
+      const top = pages[pages.length - 1] as { route?: string } | undefined;
+      return String(top?.route || '').includes('pages/exam/exam');
+    }
+  } catch {
+    // 忽略非 uni 环境异常
+  }
+  return false;
+}
 
-/* ── 悬浮球聚合真题工坊后台运行态与未读红点（Bug #7） ── */
+const chatShared = useChatShared({
+  source: 'orb',
+  getEngine: () => activeEngine.value,
+  isPasteActive: () => aiRuntime.orbOpen && aiRuntime.orbMode === 'chat',
+  onBeforeNavigate: closeDrawer,
+  onExamPendingImportInPlace: () => {
+    if (!isCurrentPageExam()) return false;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('ky-exam-pending-import'));
+    }
+    return true;
+  }
+});
+
+const {
+  totalToolCount,
+  activeToolCount,
+  webSearchConfigured,
+  webSearchActive,
+  currentEffort,
+  currentEffortLabel,
+  pendingImages,
+  imageMenuOpen,
+  uploadingImage,
+  visionSupported,
+  otherSessionsUnreadCount,
+  otherSessionsRunningCount,
+  renamingSessionId,
+  renameDraft
+} = chatShared;
+
+const canSend = computed(() => !generating.value && !uploadingImage.value && (inputText.value.trim().length > 0 || pendingImages.value.length > 0));
+
+/* ── 悬浮球聚合真题工坊后台运行态与未读红点 ── */
 const examHasBgActivity = computed(() =>
   Boolean((exam as { hasBackgroundActivity?: boolean }).hasBackgroundActivity ?? (exam.generating || exam.grading))
 );
@@ -900,27 +696,10 @@ const orbUnreadCount = computed(() =>
   aiRuntime.totalUnreadCount + aiRuntime.unreadStoryCount + examUnreadCount.value
 );
 
-function isCurrentPageExam(): boolean {
-  try {
-    if (typeof getCurrentPages === 'function') {
-      const pages = getCurrentPages();
-      const top = pages[pages.length - 1] as { route?: string } | undefined;
-      return String(top?.route || '').includes('pages/exam/exam');
-    }
-  } catch {
-    // 忽略非 uni 环境异常
-  }
-  return false;
-}
-
 function goExamStudio() {
   closeDrawer();
   if (isCurrentPageExam()) return;
   uni.navigateTo({ url: '/pages/exam/exam' });
-}
-
-function formatDisplayContent(raw: string): string {
-  return stripExamImportBlock(raw);
 }
 
 const engineStatusText = computed(() => {
@@ -934,61 +713,9 @@ const contextEnabled = computed(() => settings.aiFeatures.aiCurrentContext !== f
 const contextBadgeText = computed(() =>
   contextEnabled.value ? aiContext.contextBadge : '纯净对话（未读上下文）'
 );
-
-const activeToolCount = computed(() => getActiveAiToolIds(settings.aiFeatures).length);
 const toolBadgeText = computed(() =>
-  activeToolCount.value === 0 ? '零工具极简' : `${activeToolCount.value}/${TOTAL_TOOL_COUNT} 工具`
+  activeToolCount.value === 0 ? '零工具极简' : `${activeToolCount.value}/${totalToolCount} 工具`
 );
-
-const webSearchConfigured = computed(() => {
-  if (!lab.ai.network) return false;
-  const endpoint = resolveWebSearchEndpoint(settings.webSearchProvider, settings.webSearchEndpoint);
-  if (!/^https?:\/\/[^\s/]+/i.test(endpoint)) return false;
-  if (settings.webSearchProvider !== 'custom' && !settings.webSearchKey.trim()) return false;
-  return true;
-});
-const webSearchActive = computed(() => settings.webSearchEnabled && webSearchConfigured.value);
-
-const currentEffort = computed(() => normalizeReasoningEffort(lab.ai.reasoningEffort));
-const currentEffortLabel = computed(
-  () => REASONING_EFFORT_OPTIONS.find((item) => item.value === currentEffort.value)?.shortLabel || '自动'
-);
-
-function cycleReasoningEffort() {
-  const idx = REASONING_EFFORT_OPTIONS.findIndex((item) => item.value === currentEffort.value);
-  const next = REASONING_EFFORT_OPTIONS[(idx + 1) % REASONING_EFFORT_OPTIONS.length];
-  lab.setReasoningEffort(next.value);
-  uni.showToast({ title: `思考强度：${next.label}`, icon: 'none', duration: 1100 });
-}
-
-function toggleWebSearch() {
-  if (!lab.ai.network) {
-    uni.showToast({ title: '请先在设置中开启「联网」总开关', icon: 'none', duration: 1800 });
-    return;
-  }
-  if (!webSearchConfigured.value) {
-    uni.showToast({ title: '请先前往「设置 → AI 私教 → 联网搜索 API」配置密钥', icon: 'none', duration: 2200 });
-    return;
-  }
-  const next = !settings.webSearchEnabled;
-  settings.setWebSearchConfig({ webSearchEnabled: next });
-  uni.showToast({ title: next ? '已开启联网搜索' : '已关闭联网搜索', icon: 'none', duration: 1200 });
-}
-
-function formatSourceHost(url?: string): string {
-  if (!url) return '';
-  try {
-    return new URL(url).host.replace(/^www\./i, '');
-  } catch {
-    return url.slice(0, 28);
-  }
-}
-
-function openOrCopySource(src: AiRuntimeSource) {
-  const target = src.url || src.title;
-  if (!target) return;
-  copyPlainText(target, src.url ? '已复制来源链接' : '已复制来源标题');
-}
 
 const orbAnchorStyle = computed<Record<string, string>>(() => {
   const pos = sharedPos.value ?? computeDefaultPosition();
@@ -996,6 +723,51 @@ const orbAnchorStyle = computed<Record<string, string>>(() => {
     transform: `translate3d(${pos.x.toFixed(1)}px, ${pos.y.toFixed(1)}px, 0)`
   };
 });
+
+/* ── 共享流式自动跟随引擎（与 AiPanel 严格一致） ── */
+function resolveDomEl(elRef: { value: unknown }, fallbackSelector: string): HTMLElement | null {
+  const raw = elRef.value as { $el?: unknown } | null;
+  if (raw instanceof HTMLElement) return raw;
+  if (raw?.$el instanceof HTMLElement) return raw.$el;
+  return typeof document !== 'undefined'
+    ? (document.querySelector(fallbackSelector) as HTMLElement | null)
+    : null;
+}
+
+function resolveMsgListEl(): HTMLElement | null {
+  return resolveDomEl(msgListEl, '.aao-msg-list');
+}
+
+const chatScroll = useChatScroll({
+  isActive: () => drawerOpen.value && aiRuntime.orbMode === 'chat',
+  getDistanceFromBottom: () => {
+    const el = resolveMsgListEl();
+    if (!el) return 0;
+    return Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight);
+  },
+  scrollHostToBottom: (smooth) => {
+    const el = resolveMsgListEl();
+    if (!el) return;
+    if (smooth && typeof el.scrollTo === 'function') {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    } else {
+      el.scrollTop = el.scrollHeight;
+    }
+  },
+  rafFollowUp: true
+});
+const autoFollow = chatScroll.autoFollow;
+
+function bindMsgResizeObserver() {
+  const content = viewportRef.value?.getRootEl()
+    ?? (typeof document !== 'undefined' ? document.querySelector<HTMLElement>('.aao-msg-content') : null);
+  chatScroll.bindResizeObserver([content, resolveMsgListEl()]);
+}
+
+function scrollToBottom(force = false, smooth = false) {
+  if (!force && (!aiRuntime.orbOpen || aiRuntime.orbMode !== 'chat')) return;
+  void chatScroll.scrollToEnd(force, smooth);
+}
 
 /* ── 内嵌小剧场衍生状态 ── */
 const activeStoryText = computed(() =>
@@ -1064,85 +836,11 @@ function startStoryGen() {
 function copyStoryPrompt() {
   if (!aiRuntime.storyWordPool.length) return;
   const built = buildStoryPrompt(aiRuntime.storyWordPool, aiRuntime.storyStyle);
-  copyPlainText(built.combinedPrompt, 'Prompt 已复制');
+  void chatShared.copyPlainText(built.combinedPrompt, 'Prompt 已复制');
 }
 
 function toggleHistoryItem(id: string) {
   expandedHistoryId.value = expandedHistoryId.value === id ? '' : id;
-}
-
-/* ── 工具回执去重展示 + 点击跳转 ── */
-function receiptDisplay(rc: AiChatReceiptItem) {
-  return formatToolReceiptDisplay(rc);
-}
-
-function resolveReceiptWordTarget(rc: AiChatReceiptItem): { word: string; custom: boolean; lesson?: number } | null {
-  if (!rc.ok || rc.undone) return null;
-  const wordToolIds = new Set(['add_custom_word', 'favorite_word', 'add_word_mistake', 'lookup_word_location']);
-  if (!wordToolIds.has(rc.toolId)) return null;
-  const rawWord = (
-    (typeof rc.targetWord === 'string' && rc.targetWord.trim())
-    || (typeof rc.undoPayload?.word === 'string' && String(rc.undoPayload.word).trim())
-    || (() => {
-      const m = /「([A-Za-z][A-Za-z\s'-]{0,40})」/.exec(rc.summary || '');
-      return m ? m[1].trim() : '';
-    })()
-  );
-  if (!rawWord) return null;
-  const hit = findAnyWordByText(rawWord);
-  if (hit) {
-    return {
-      word: hit.word,
-      custom: isCustomWord(hit),
-      lesson: hit.lesson > 0 ? hit.lesson : undefined
-    };
-  }
-  return {
-    word: rawWord,
-    custom: rc.toolId === 'add_custom_word'
-  };
-}
-
-function isReceiptClickable(rc: AiChatReceiptItem): boolean {
-  return resolveReceiptWordTarget(rc) !== null;
-}
-
-function onClickReceipt(rc: AiChatReceiptItem) {
-  const target = resolveReceiptWordTarget(rc);
-  if (!target) return;
-  closeDrawer();
-  if (target.custom) {
-    uni.navigateTo({
-      url: `/pages/words/words?tab=custom&word=${encodeURIComponent(target.word)}`
-    });
-    return;
-  }
-  const lessonParam = target.lesson ? `&scope=lesson:${target.lesson}` : '';
-  uni.navigateTo({
-    url: `/pages/words/words?word=${encodeURIComponent(target.word)}${lessonParam}`
-  });
-}
-
-function onUndoReceipt(msgId: string, receiptId: string) {
-  aiRuntime.undoReceipt(msgId, receiptId);
-}
-
-/* ── 收藏 AI 回复 / 小剧场短剧 ── */
-function isReplyFavorited(msg: AiRuntimeMessage): boolean {
-  return progress.isAiReplyFavorite(msg.id) || progress.isAiReplyFavorite(msg.content);
-}
-
-function toggleFavoriteReply(msg: AiRuntimeMessage) {
-  if (!progress.loaded) progress.init();
-  const added = progress.toggleFavoriteAiReply({
-    id: msg.id,
-    content: msg.content,
-    createdAt: msg.at,
-    contextLabel: msg.contextLabel,
-    model: msg.model,
-    source: 'orb'
-  });
-  uni.showToast({ title: added ? '已收藏回复' : '已取消收藏', icon: 'none', duration: 1200 });
 }
 
 function isStoryCardFavorited(rec: StoryRecord | null): boolean {
@@ -1157,16 +855,7 @@ function toggleFavoriteStoryCard(rec: StoryRecord | null) {
   uni.showToast({ title: added ? '已收藏短剧' : '已取消收藏', icon: 'none', duration: 1200 });
 }
 
-/* ── 朗读与复制 ── */
-function stripForSpeech(raw: string): string {
-  return String(raw || '')
-    .replace(/```[a-zA-Z]*\n?/g, '')
-    .replace(/\*\*/g, '')
-    .replace(/[`#>*]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
+/* ── 朗读 ── */
 function stopSpeaking() {
   ttsToken += 1;
   speakingId.value = '';
@@ -1178,7 +867,7 @@ function toggleSpeakReply(msg: AiRuntimeMessage) {
     stopSpeaking();
     return;
   }
-  const text = stripForSpeech(msg.content);
+  const text = stripMarkdownForSpeech(msg.content);
   if (!text) return;
   const token = ++ttsToken;
   speakingId.value = msg.id;
@@ -1194,7 +883,7 @@ function toggleReadStoryText(rawText: string, key: string) {
     stopSpeaking();
     return;
   }
-  const text = stripForSpeech(rawText);
+  const text = stripMarkdownForSpeech(rawText);
   if (!text) return;
   const token = ++ttsToken;
   speakingId.value = key;
@@ -1214,14 +903,6 @@ function playSingleWord(w: WordItem) {
     .finally(() => {
       if (token === ttsToken && speakingId.value === key) speakingId.value = '';
     });
-}
-
-function copyPlainText(text: string, toastTitle: string) {
-  if (!text) return;
-  uni.setClipboardData({
-    data: text,
-    success: () => uni.showToast({ title: toastTitle, icon: 'none', duration: 1200 })
-  });
 }
 
 /* ── 模式切换 & 形态无损切换 ── */
@@ -1254,7 +935,6 @@ function closeDrawer() {
   stopSpeaking();
   imageMenuOpen.value = false;
   closeSessionSheet();
-  // 仅关闭抽屉视图，绝不中断后台对话或小剧场生成
   aiRuntime.closeOrb();
 }
 
@@ -1283,110 +963,9 @@ function onSelectSession(sessionId: string) {
   scrollToBottom(true);
 }
 
-function startRenameSession(sess: AiChatSession) {
-  renamingSessionId.value = sess.id;
-  renameDraft.value = sess.title || '';
-}
-
-function confirmRenameSession() {
-  if (!renamingSessionId.value) return;
-  const trimmed = renameDraft.value.trim();
-  if (trimmed) {
-    aiRuntime.renameSession(renamingSessionId.value, trimmed);
-  }
-  renamingSessionId.value = '';
-  renameDraft.value = '';
-}
-
-function cancelRenameSession() {
-  renamingSessionId.value = '';
-  renameDraft.value = '';
-}
-
 async function onDeleteSession(sessionId: string) {
   stopSpeaking();
   await aiRuntime.deleteSession(sessionId);
-}
-
-/* ── 悬浮球多模态图片输入与纸质转录导入 ── */
-function promptVisionUnsupported() {
-  const reason = orbVisionStatus.value.reason || lab.visionReason || '当前配置不支持识图，请切换支持识图的云端模型或在配置中开启识图。';
-  uni.showModal({
-    title: '当前配置暂不支持识图',
-    content: reason,
-    showCancel: false,
-    confirmText: '知道了'
-  });
-}
-
-function onClickImageBtn() {
-  if (!orbVisionSupported.value) {
-    imageMenuOpen.value = false;
-    promptVisionUnsupported();
-    return;
-  }
-  if (pendingImages.value.length >= MAX_CHAT_ATTACHMENTS) {
-    uni.showToast({ title: `最多附带 ${MAX_CHAT_ATTACHMENTS} 张图片`, icon: 'none' });
-    return;
-  }
-  imageMenuOpen.value = !imageMenuOpen.value;
-}
-
-async function appendCompressedImageFiles(files: File[]) {
-  if (!files.length) return;
-  if (!orbVisionSupported.value) {
-    promptVisionUnsupported();
-    return;
-  }
-  const remain = MAX_CHAT_ATTACHMENTS - pendingImages.value.length;
-  if (remain <= 0) {
-    uni.showToast({ title: `最多附带 ${MAX_CHAT_ATTACHMENTS} 张图片`, icon: 'none' });
-    return;
-  }
-  uploadingImage.value = true;
-  try {
-    for (const file of files.slice(0, remain)) {
-      const compressed = await compressChatImageFile(file);
-      const refItem = await saveImage({
-        dataUrl: compressed.dataUrl,
-        thumbDataUrl: compressed.thumbDataUrl,
-        width: compressed.width,
-        height: compressed.height,
-        mimeType: compressed.mimeType,
-        sizeBytes: compressed.sizeBytes,
-        label: file.name ? file.name.replace(/\.[^.]+$/, '').slice(0, 40) : undefined
-      });
-      pendingImages.value = [...pendingImages.value, refItem];
-    }
-  } catch (err) {
-    uni.showToast({ title: (err as Error)?.message || '图片处理失败，请重试', icon: 'none' });
-  } finally {
-    uploadingImage.value = false;
-  }
-}
-
-async function pickImages(mode: 'camera' | 'album') {
-  imageMenuOpen.value = false;
-  if (!orbVisionSupported.value) {
-    promptVisionUnsupported();
-    return;
-  }
-  const remain = MAX_CHAT_ATTACHMENTS - pendingImages.value.length;
-  if (remain <= 0) {
-    uni.showToast({ title: `最多附带 ${MAX_CHAT_ATTACHMENTS} 张图片`, icon: 'none' });
-    return;
-  }
-  const files = await pickChatImageFiles({
-    ...(mode === 'camera' ? { capture: 'environment' as const, multiple: false, maxCount: 1 } : { multiple: true, maxCount: remain })
-  });
-  if (files.length > 0) {
-    await appendCompressedImageFiles(files);
-  }
-}
-
-function removePendingImage(imageId: string) {
-  pendingImages.value = pendingImages.value.filter((item) => item.imageId !== imageId);
-  void deleteImage(imageId);
 }
 
 async function onQuickImageSend(promptText: string) {
@@ -1400,51 +979,12 @@ async function onQuickImageSend(promptText: string) {
     source: 'orb',
     images: imgs
   });
-  // sendMessage 同步启动并写入用户消息后再清空待发图，避免被拒发时丢图
   if (aiRuntime.sending || aiRuntime.messages.length > prevCount) {
     pendingImages.value = [];
     inputText.value = '';
   }
   await sendTask;
   scrollToBottom(false);
-}
-
-function onPasteEvent(event: ClipboardEvent) {
-  if (!aiRuntime.orbOpen || aiRuntime.orbMode !== 'chat') return;
-  const files = extractClipboardImageFiles(event);
-  if (!files.length) return;
-  event.preventDefault();
-  void appendCompressedImageFiles(files);
-}
-
-function hasTranscribedReading(content: string): boolean {
-  return extractTranscribedReading(content) !== null;
-}
-
-function importReadingToExam(content: string) {
-  const parsed = extractTranscribedReading(content);
-  if (!parsed) {
-    uni.showToast({ title: '未识别到可导入的英文阅读段落', icon: 'none' });
-    return;
-  }
-  const ok = savePendingExamImport({
-    title: parsed.title,
-    paragraphs: parsed.paragraphs,
-    source: 'photo_transcribe',
-    createdAt: Date.now()
-  });
-  if (!ok) {
-    uni.showToast({ title: '暂存转录稿失败，请稍后重试', icon: 'none' });
-    return;
-  }
-  closeDrawer();
-  if (isCurrentPageExam()) {
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('ky-exam-pending-import'));
-    }
-    return;
-  }
-  uni.navigateTo({ url: '/pages/exam/exam?autoImport=1' });
 }
 
 async function clearConversation() {
@@ -1526,10 +1066,7 @@ function computeDefaultPosition(): OrbPoint {
   const minY = readInsetPx('--inset-top') + TOP_SAFE_GAP;
   const maxY = Math.max(minY, vh - readInsetPx('--inset-bottom') - BOTTOM_SAFE_GAP - ORB_SIZE);
   const y = Math.min(maxY, Math.max(minY, vh * 0.22));
-  return {
-    x: Math.max(EDGE_MARGIN, vw - ORB_SIZE - EDGE_MARGIN),
-    y
-  };
+  return { x: Math.max(EDGE_MARGIN, vw - ORB_SIZE - EDGE_MARGIN), y };
 }
 
 function clampPoint(p: OrbPoint): OrbPoint {
@@ -1578,12 +1115,7 @@ function persistPosition(p: OrbPoint) {
 }
 
 function resolveOrbEl(): HTMLElement | null {
-  const raw = orbEl.value as unknown as { $el?: unknown } | null;
-  if (raw instanceof HTMLElement) return raw;
-  if (raw?.$el instanceof HTMLElement) return raw.$el;
-  return typeof document !== 'undefined'
-    ? (document.querySelector('.aao-orb-anchor') as HTMLElement | null)
-    : null;
+  return resolveDomEl(orbEl, '.aao-orb-anchor');
 }
 
 let boundEl: HTMLElement | null = null;
@@ -1743,7 +1275,7 @@ function onViewportResize() {
   }
 }
 
-/* ── 抽屉顶部拖动杠纵向手势（隔离内部列表滚动；纯高度/translate3d 调整） ── */
+/* ── 抽屉顶部拖动杠纵向手势（先 blur 防误弹键盘） ── */
 let boundHandleEl: HTMLElement | null = null;
 let handleTouchId: number | null = null;
 let handleMouseActive = false;
@@ -1752,15 +1284,6 @@ let handleStartHeightPx = 0;
 let handleLastY = 0;
 let handleLastTime = 0;
 let handleVelocityY = 0;
-
-function resolveHandleEl(): HTMLElement | null {
-  const raw = handleBarEl.value as unknown as { $el?: unknown } | null;
-  if (raw instanceof HTMLElement) return raw;
-  if (raw?.$el instanceof HTMLElement) return raw.$el;
-  return typeof document !== 'undefined'
-    ? (document.querySelector('.aao-handle-bar') as HTMLElement | null)
-    : null;
-}
 
 function tierHeightPx(tier: DrawerHeightTier): number {
   const { vh } = viewportSize();
@@ -1783,7 +1306,6 @@ function blurOrbInput() {
 function onOrbKeyboardChange(event: Event) {
   const detail = (event as CustomEvent<{ open?: boolean }>).detail ?? {};
   if (detail.open === false) {
-    // 键盘收起时主动清除小竖线光标，防止拖动顶部伸缩杠时误弹键盘
     blurOrbInput();
   }
 }
@@ -1833,14 +1355,11 @@ function finishHandleDrag(cancelled: boolean) {
 
   if (cancelled) return;
 
-  // 下滑超过 88px 或快速下甩 -> 平滑最小化为悬浮球，绝不打断后台任务
   if (pullDown >= DISMISS_DRAG_PX || (pullDown > 28 && vy > 0.55)) {
     drawerTier.value = 'half';
     closeDrawer();
     return;
   }
-
-  // 快速上甩 / 下甩优先切档
   if (vy < -0.55) {
     drawerTier.value = drawerTier.value === 'half' ? 'tall' : 'full';
     return;
@@ -1855,7 +1374,6 @@ function finishHandleDrag(cancelled: boolean) {
     return;
   }
 
-  // 慢速释放：吸附至最近的高度档位（half 56vh / tall 82vh / full 92vh）
   const tiers: DrawerHeightTier[] = ['half', 'tall', 'full'];
   let best: DrawerHeightTier = 'half';
   let minDiff = Infinity;
@@ -1937,7 +1455,7 @@ function onHandleMouseUp() {
 }
 
 function bindHandleListeners() {
-  const el = resolveHandleEl();
+  const el = resolveDomEl(handleBarEl, '.aao-handle-bar');
   if (!el || el === boundHandleEl) return;
   unbindHandleListeners();
   boundHandleEl = el;
@@ -1965,59 +1483,12 @@ function unbindHandleListeners() {
   }
 }
 
-/* ── 抽屉遮罩防滚动穿透守卫（Bug #5） + 消息区 ResizeObserver 粘性贴底（Bug #4） ── */
+/* ── 抽屉遮罩防滚动穿透守卫 + 消息区绑定共享手势锁 ── */
 let boundMaskEl: HTMLElement | null = null;
 let boundDrawerEl: HTMLElement | null = null;
 let boundMsgListEl: HTMLElement | null = null;
-let msgResizeObserver: ResizeObserver | null = null;
 let maskTouchStartX = 0;
 let maskTouchStartY = 0;
-let listTouchStartY = 0;
-let userDraggingUp = false;
-let lastScrollBottomTapAt = 0;
-let smoothScrollLockUntil = 0;
-
-function resolveDomEl(elRef: { value: unknown }, fallbackSelector: string): HTMLElement | null {
-  const raw = elRef.value as { $el?: unknown } | null;
-  if (raw instanceof HTMLElement) return raw;
-  if (raw?.$el instanceof HTMLElement) return raw.$el;
-  return typeof document !== 'undefined'
-    ? (document.querySelector(fallbackSelector) as HTMLElement | null)
-    : null;
-}
-
-function onMsgTouchStart(ev: TouchEvent) {
-  const t = ev.touches?.[0];
-  if (!t) return;
-  listTouchStartY = t.clientY;
-  userDraggingUp = false;
-}
-
-function onMsgTouchMove(ev: TouchEvent) {
-  const t = ev.touches?.[0];
-  if (!t) return;
-  const dy = t.clientY - listTouchStartY;
-  // 手指向下拉动画面 (dy > 4) 表示向上翻看历史：立即同步取消自动滚底，彻底杜绝流式抖动
-  if (dy > 4) {
-    userDraggingUp = true;
-    autoFollow.value = false;
-  } else if (dy < -6) {
-    userDraggingUp = false;
-  }
-}
-
-function onMsgTouchEnd() {
-  userDraggingUp = false;
-}
-
-function onMsgWheel(ev: WheelEvent) {
-  if (ev.deltaY < 0) {
-    userDraggingUp = true;
-    autoFollow.value = false;
-  } else if (ev.deltaY > 0) {
-    userDraggingUp = false;
-  }
-}
 
 function onMaskTouchStart(ev: TouchEvent) {
   const t = ev.touches?.[0];
@@ -2033,9 +1504,8 @@ function onMaskTouchMove(ev: TouchEvent) {
   const dy = t.clientY - maskTouchStartY;
   const target = ev.target instanceof HTMLElement ? ev.target : null;
 
-  // 允许图片预览条 / 快捷胶囊 / 宽表格 / 代码块横向滑动
   if (target && Math.abs(dx) > Math.abs(dy)) {
-    const hScroller = target.closest('.cib-strip, .aao-quick-row, .md-table, .md-pre, .aao-code-block');
+    const hScroller = target.closest('.cib-strip, .aao-quick-row, .md-table, .md-pre');
     if (hScroller) return;
   }
 
@@ -2060,8 +1530,8 @@ function onMaskTouchMove(ev: TouchEvent) {
 function onDrawerTransitionEnd(ev: TransitionEvent) {
   if (ev.target !== boundDrawerEl) return;
   if (ev.propertyName !== 'transform' && ev.propertyName !== 'height') return;
-  if (drawerOpen.value && aiRuntime.orbMode === 'chat' && autoFollow.value && !userDraggingUp) {
-    applyScrollToBottom(false);
+  if (drawerOpen.value && aiRuntime.orbMode === 'chat' && autoFollow.value && !chatScroll.isDraggingUp()) {
+    chatScroll.scrollNow(false);
   }
 }
 
@@ -2082,18 +1552,18 @@ function bindMaskAndDrawerGuards() {
   const list = resolveMsgListEl();
   if (list && list !== boundMsgListEl) {
     if (boundMsgListEl) {
-      boundMsgListEl.removeEventListener('touchstart', onMsgTouchStart);
-      boundMsgListEl.removeEventListener('touchmove', onMsgTouchMove);
-      boundMsgListEl.removeEventListener('touchend', onMsgTouchEnd);
-      boundMsgListEl.removeEventListener('touchcancel', onMsgTouchEnd);
-      boundMsgListEl.removeEventListener('wheel', onMsgWheel);
+      boundMsgListEl.removeEventListener('touchstart', chatScroll.onTouchStart);
+      boundMsgListEl.removeEventListener('touchmove', chatScroll.onTouchMove);
+      boundMsgListEl.removeEventListener('touchend', chatScroll.onTouchEnd);
+      boundMsgListEl.removeEventListener('touchcancel', chatScroll.onTouchEnd);
+      boundMsgListEl.removeEventListener('wheel', chatScroll.onWheel);
     }
     boundMsgListEl = list;
-    list.addEventListener('touchstart', onMsgTouchStart, { passive: true });
-    list.addEventListener('touchmove', onMsgTouchMove, { passive: true });
-    list.addEventListener('touchend', onMsgTouchEnd, { passive: true });
-    list.addEventListener('touchcancel', onMsgTouchEnd, { passive: true });
-    list.addEventListener('wheel', onMsgWheel, { passive: true });
+    list.addEventListener('touchstart', chatScroll.onTouchStart, { passive: true });
+    list.addEventListener('touchmove', chatScroll.onTouchMove, { passive: true });
+    list.addEventListener('touchend', chatScroll.onTouchEnd, { passive: true });
+    list.addEventListener('touchcancel', chatScroll.onTouchEnd, { passive: true });
+    list.addEventListener('wheel', chatScroll.onWheel, { passive: true });
   }
 }
 
@@ -2108,34 +1578,12 @@ function unbindMaskAndDrawerGuards() {
     boundDrawerEl = null;
   }
   if (boundMsgListEl) {
-    boundMsgListEl.removeEventListener('touchstart', onMsgTouchStart);
-    boundMsgListEl.removeEventListener('touchmove', onMsgTouchMove);
-    boundMsgListEl.removeEventListener('touchend', onMsgTouchEnd);
-    boundMsgListEl.removeEventListener('touchcancel', onMsgTouchEnd);
-    boundMsgListEl.removeEventListener('wheel', onMsgWheel);
+    boundMsgListEl.removeEventListener('touchstart', chatScroll.onTouchStart);
+    boundMsgListEl.removeEventListener('touchmove', chatScroll.onTouchMove);
+    boundMsgListEl.removeEventListener('touchend', chatScroll.onTouchEnd);
+    boundMsgListEl.removeEventListener('touchcancel', chatScroll.onTouchEnd);
+    boundMsgListEl.removeEventListener('wheel', chatScroll.onWheel);
     boundMsgListEl = null;
-  }
-}
-
-function bindMsgResizeObserver() {
-  disconnectMsgResizeObserver();
-  if (typeof ResizeObserver === 'undefined') return;
-  const content = resolveDomEl(msgContentEl, '.aao-msg-content');
-  const list = resolveMsgListEl();
-  if (!content && !list) return;
-  msgResizeObserver = new ResizeObserver(() => {
-    if (!autoFollow.value || userDraggingUp) return;
-    if (!drawerOpen.value || aiRuntime.orbMode !== 'chat') return;
-    applyScrollToBottom(false);
-  });
-  if (content) msgResizeObserver.observe(content);
-  if (list) msgResizeObserver.observe(list);
-}
-
-function disconnectMsgResizeObserver() {
-  if (msgResizeObserver) {
-    msgResizeObserver.disconnect();
-    msgResizeObserver = null;
   }
 }
 
@@ -2176,7 +1624,7 @@ function unmountDrawerAnim() {
   }
   unbindHandleListeners();
   unbindMaskAndDrawerGuards();
-  disconnectMsgResizeObserver();
+  chatScroll.disconnectResizeObserver();
   drawerDragging.value = false;
   drawerDragHeightPx.value = null;
   drawerDragTranslateY.value = 0;
@@ -2186,130 +1634,6 @@ function unmountDrawerAnim() {
     drawerUnmountTimer = null;
     if (!drawerOpen.value) drawerMounted.value = false;
   }, 210);
-}
-
-function resolveMsgListEl(): HTMLElement | null {
-  const raw = msgListEl.value as unknown as { $el?: unknown } | null;
-  if (raw instanceof HTMLElement) return raw;
-  if (raw?.$el instanceof HTMLElement) return raw.$el;
-  if (typeof document !== 'undefined') {
-    return document.querySelector('.aao-msg-list') as HTMLElement | null;
-  }
-  return null;
-}
-
-function applyScrollToBottom(smooth = false) {
-  const el = resolveMsgListEl();
-  if (!el) return;
-  if (smooth && typeof el.scrollTo === 'function') {
-    smoothScrollLockUntil = Date.now() + 450;
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-  } else {
-    el.scrollTop = el.scrollHeight;
-  }
-}
-
-function onTapScrollBottom() {
-  const now = Date.now();
-  if (now - lastScrollBottomTapAt < 260) return;
-  lastScrollBottomTapAt = now;
-  userDraggingUp = false;
-  autoFollow.value = true;
-  applyScrollToBottom(true);
-}
-
-function onMsgListScroll() {
-  const el = resolveMsgListEl();
-  if (!el) return;
-  if (Date.now() < smoothScrollLockUntil) return;
-  const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-  if (userDraggingUp || dist > 48) {
-    autoFollow.value = false;
-  } else if (dist <= 24 && !userDraggingUp) {
-    autoFollow.value = true;
-  }
-}
-
-function scrollToBottom(force = false, smooth = false) {
-  if (force) {
-    userDraggingUp = false;
-    autoFollow.value = true;
-  }
-  if (!force && (!aiRuntime.orbOpen || aiRuntime.orbMode !== 'chat')) return;
-  if (!autoFollow.value || userDraggingUp) return;
-  nextTick(() => {
-    if (!autoFollow.value || userDraggingUp) return;
-    applyScrollToBottom(smooth);
-    if (!smooth && typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-      window.requestAnimationFrame(() => {
-        if (!autoFollow.value || userDraggingUp) return;
-        applyScrollToBottom(false);
-      });
-    }
-  });
-}
-
-/* ── 零 v-html 安全分段解析 ── */
-function parseInlineSegments(line: string): TextSeg[] {
-  const segs: TextSeg[] = [];
-  const pattern = /(\*\*[^*]+\*\*|`[^`]+`)/g;
-  let last = 0;
-  let match: RegExpExecArray | null = pattern.exec(line);
-  while (match !== null) {
-    if (match.index > last) {
-      segs.push({ kind: 'text', text: line.slice(last, match.index) });
-    }
-    const token = match[0];
-    if (token.startsWith('**') && token.endsWith('**')) {
-      segs.push({ kind: 'bold', text: token.slice(2, -2) });
-    } else if (token.startsWith('`') && token.endsWith('`')) {
-      segs.push({ kind: 'code', text: token.slice(1, -1) });
-    }
-    last = match.index + token.length;
-    match = pattern.exec(line);
-  }
-  if (last < line.length) {
-    segs.push({ kind: 'text', text: line.slice(last) });
-  }
-  return segs.length ? segs : [{ kind: 'text', text: line }];
-}
-
-function parseMessageBlocks(raw: string): ParsedBlock[] {
-  const text = String(raw || '');
-  if (!text) return [];
-  const blocks: ParsedBlock[] = [];
-  const lines = text.split(/\r?\n/);
-  let inCode = false;
-  let codeLines: string[] = [];
-
-  for (const line of lines) {
-    if (/^\s*```/.test(line)) {
-      if (inCode) {
-        blocks.push({ kind: 'code', text: codeLines.join('\n') });
-        codeLines = [];
-        inCode = false;
-      } else {
-        inCode = true;
-      }
-      continue;
-    }
-    if (inCode) {
-      codeLines.push(line);
-      continue;
-    }
-    const trimmed = line.trim();
-    if (!trimmed) {
-      if (blocks.length > 0 && blocks[blocks.length - 1].kind !== 'empty') {
-        blocks.push({ kind: 'empty' });
-      }
-      continue;
-    }
-    blocks.push({ kind: 'line', segments: parseInlineSegments(line) });
-  }
-  if (inCode && codeLines.length > 0) {
-    blocks.push({ kind: 'code', text: codeLines.join('\n') });
-  }
-  return blocks;
 }
 
 /* ── 兼容旧页面通过 aiContext.openOrbWithPrompt() 唤起悬浮球 ── */
@@ -2323,7 +1647,6 @@ watch(
   }
 );
 
-/* ── 消费并立即发送外部注入的 pendingDraft（如阅读页「问 AI 精讲」或查词卡片） ── */
 function triggerPendingDraft() {
   const draft = aiRuntime.consumePendingDraft();
   if (!draft) return;
@@ -2340,13 +1663,11 @@ function triggerPendingDraft() {
   inputText.value = draft;
   if (hasAnyEngine.value) {
     void nextTick(() => {
-      // 若旧请求仍在运行/卡住，先停止旧请求再立刻发送新精讲请求，确保绝不失灵
       void onSend(true);
     });
   }
 }
 
-/* ── 独立监听 pendingDraft：无论抽屉已开、停在小剧场还是关闭状态，均立即响应 ── */
 watch(
   () => aiRuntime.pendingDraft,
   (draft) => {
@@ -2356,7 +1677,6 @@ watch(
   { immediate: true }
 );
 
-/* ── 监听 aiRuntime.orbOpen：打开即清对应未读 ── */
 watch(
   () => aiRuntime.orbOpen,
   (isOpen) => {
@@ -2389,12 +1709,14 @@ watch(
   (mode) => {
     if (aiRuntime.orbOpen && mode === 'chat') {
       scrollToBottom(true);
-      void nextTick(() => bindMsgResizeObserver());
+      void nextTick(() => {
+        bindMaskAndDrawerGuards();
+        bindMsgResizeObserver();
+      });
     }
   }
 );
 
-/* ── 实时自动滚底（严格受 autoFollow 门控，含回执/来源/追问高度变化） ── */
 watch(
   () => {
     const last = aiRuntime.messages[aiRuntime.messages.length - 1];
@@ -2407,7 +1729,6 @@ watch(
   }
 );
 
-/* ── 返回键拦截栈（内嵌菜单/会话浮层 430 优先于半屏抽屉 420）+ 底层滚动锁 ── */
 useBackOverlay(
   () => drawerOpen.value && (sessionSheetOpen.value || imageMenuOpen.value),
   () => {
@@ -2423,7 +1744,6 @@ useBackOverlay(
 );
 useScrollLock(() => drawerOpen.value, 'aao-drawer');
 
-/* ── 隐身/显身切换时重绑拖动手势 ── */
 watch(
   () => settings.aiOrbEnabled && aiRuntime.orbVisibleToUser,
   async (visible) => {
@@ -2445,7 +1765,7 @@ onMounted(async () => {
   restorePosition();
   if (typeof window !== 'undefined') {
     window.addEventListener('resize', onViewportResize);
-    window.addEventListener('paste', onPasteEvent);
+    window.addEventListener('paste', chatShared.onPasteEvent);
     window.addEventListener('keyboardchange', onOrbKeyboardChange);
   }
   if (settings.aiOrbEnabled && aiRuntime.orbVisibleToUser) {
@@ -2455,20 +1775,15 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
-  // 绝不中断后台对话或小剧场任务，仅停止本地 TTS、释放事件绑定并清理未发出的孤立图片
   stopSpeaking();
   unbindPointerListeners();
   unbindHandleListeners();
   unbindMaskAndDrawerGuards();
-  disconnectMsgResizeObserver();
-  if (pendingImages.value.length > 0) {
-    const orphanIds = pendingImages.value.map((item) => item.imageId);
-    pendingImages.value = [];
-    void deleteImages(orphanIds);
-  }
+  chatScroll.disconnectResizeObserver();
+  chatShared.cleanupOrphanImages();
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', onViewportResize);
-    window.removeEventListener('paste', onPasteEvent);
+    window.removeEventListener('paste', chatShared.onPasteEvent);
     window.removeEventListener('keyboardchange', onOrbKeyboardChange);
   }
   if (drawerUnmountTimer !== null) clearTimeout(drawerUnmountTimer);
@@ -2497,17 +1812,9 @@ onBeforeUnmount(() => {
   opacity: 1;
   will-change: transform, opacity;
 }
-.aao-orb-anchor.is-dragging {
-  z-index: 125;
-  cursor: grabbing;
-}
-.aao-orb-anchor.is-snapping {
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.32, 1);
-}
-.aao-orb-anchor.is-hidden {
-  opacity: 0;
-  pointer-events: none;
-}
+.aao-orb-anchor.is-dragging { z-index: 125; cursor: grabbing; }
+.aao-orb-anchor.is-snapping { transition: transform 240ms cubic-bezier(0.22, 1, 0.32, 1); }
+.aao-orb-anchor.is-hidden { opacity: 0; pointer-events: none; }
 
 .aao-orb-body {
   position: relative;
@@ -2520,59 +1827,21 @@ onBeforeUnmount(() => {
   color: var(--accent-contrast);
   border: 1px solid rgba(255, 255, 255, 0.42);
   background: var(--accent-gradient);
-  box-shadow:
-    0 8px 22px -6px var(--glow),
-    0 6px 16px -8px var(--shadow-dark),
-    inset 0 1px 0 rgba(255, 255, 255, 0.46);
+  box-shadow: 0 8px 22px -6px var(--glow), 0 6px 16px -8px var(--shadow-dark), inset 0 1px 0 rgba(255, 255, 255, 0.46);
   transform: scale(1);
   transition: transform 140ms ease;
   will-change: transform;
 }
-.aao-orb-anchor.is-dragging .aao-orb-body {
-  transform: scale(0.92);
-}
-.aao-orb-body.is-busy .aao-orb-ring {
-  animation: aao-ring-pulse 1.3s ease-in-out infinite;
-}
+.aao-orb-anchor.is-dragging .aao-orb-body { transform: scale(0.92); }
+.aao-orb-body.is-busy .aao-orb-ring { animation: aao-ring-pulse 1.3s ease-in-out infinite; }
+.aao-orb-ring { position: absolute; inset: -4px; border-radius: 50%; border: 1.5px solid rgba(var(--accent-rgb), 0.56); opacity: 0; pointer-events: none; will-change: transform, opacity; }
+@keyframes aao-ring-pulse { 0% { transform: scale(0.95); opacity: 0.8; } 100% { transform: scale(1.28); opacity: 0; } }
+.aao-orb-icon { pointer-events: none; }
+.aao-orb-dot { position: absolute; top: 2px; right: 2px; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid #ffffff; pointer-events: none; }
+.aao-orb-dot.is-unread { background: #ef4444; }
+.aao-orb-dot.is-running { background: #f59e0b; animation: aao-dot-blink 1.1s ease-in-out infinite; }
 
-.aao-orb-ring {
-  position: absolute;
-  inset: -4px;
-  border-radius: 50%;
-  border: 1.5px solid rgba(var(--accent-rgb), 0.56);
-  opacity: 0;
-  pointer-events: none;
-  will-change: transform, opacity;
-}
-
-@keyframes aao-ring-pulse {
-  0% { transform: scale(0.95); opacity: 0.8; }
-  100% { transform: scale(1.28); opacity: 0; }
-}
-
-.aao-orb-icon {
-  pointer-events: none;
-}
-
-.aao-orb-dot {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  border: 1.5px solid #ffffff;
-  pointer-events: none;
-}
-.aao-orb-dot.is-unread {
-  background: #ef4444;
-}
-.aao-orb-dot.is-running {
-  background: #f59e0b;
-  animation: aao-dot-blink 1.1s ease-in-out infinite;
-}
-
-/* ── 半屏透视玻璃抽屉：z-index 420；抽屉自身用 GPU transform 平滑锚定软键盘顶边 ── */
+/* ── 半屏透视玻璃抽屉：z-index 420 ── */
 .aao-drawer-mask {
   position: fixed;
   inset: 0;
@@ -2587,9 +1856,7 @@ onBeforeUnmount(() => {
   transition: opacity 190ms ease;
   will-change: opacity;
 }
-.aao-drawer-mask.is-open {
-  opacity: 1;
-}
+.aao-drawer-mask.is-open { opacity: 1; }
 
 .aao-drawer {
   width: 100%;
@@ -2615,296 +1882,56 @@ onBeforeUnmount(() => {
   transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 190ms ease, height 220ms cubic-bezier(0.22, 1, 0.32, 1);
   will-change: transform, opacity;
 }
-.aao-drawer.is-open {
-  transform: translate3d(0, calc(-1 * var(--keyboard-height, 0px)), 0);
-  opacity: 1;
-}
-.aao-drawer.is-handle-dragging {
-  transition: none;
-}
+.aao-drawer.is-open { transform: translate3d(0, calc(-1 * var(--keyboard-height, 0px)), 0); opacity: 1; }
+.aao-drawer.is-handle-dragging { transition: none; }
 
-.aao-handle-bar {
-  width: 100%;
-  height: 40px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  cursor: ns-resize;
-}
-.aao-handle {
-  width: 72rpx;
-  height: 8rpx;
-  border-radius: 999rpx;
-  background: var(--line);
-  pointer-events: none;
-}
+.aao-handle-bar { width: 100%; height: 40px; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; touch-action: none; user-select: none; -webkit-user-select: none; cursor: ns-resize; }
+.aao-handle { width: 72rpx; height: 8rpx; border-radius: 999rpx; background: var(--line); pointer-events: none; }
 
-.aao-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10rpx;
-  padding-bottom: 12rpx;
-  border-bottom: 1rpx solid var(--line);
-  flex: 0 0 auto;
-}
-
-.aao-head-left {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8rpx;
-}
-
-.aao-mode-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8rpx;
-}
-
-.aao-mode-switch {
-  display: inline-flex;
-  padding: 3rpx;
-  border-radius: 999rpx;
-  background: var(--surface-soft);
-  border: 1rpx solid var(--line);
-  gap: 2rpx;
-}
-.aao-mode-btn {
-  position: relative;
-  margin: 0;
-  padding: 5rpx 16rpx;
-  border: 0;
-  border-radius: 999rpx;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 21rpx;
-  font-weight: 720;
-  line-height: 1.25;
-  display: inline-flex;
-  align-items: center;
-  gap: 6rpx;
-}
+.aao-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10rpx; padding-bottom: 12rpx; border-bottom: 1rpx solid var(--line); flex: 0 0 auto; }
+.aao-head-left { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8rpx; }
+.aao-mode-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8rpx; }
+.aao-mode-switch { display: inline-flex; padding: 3rpx; border-radius: 999rpx; background: var(--surface-soft); border: 1rpx solid var(--line); gap: 2rpx; }
+.aao-mode-btn { position: relative; margin: 0; padding: 5rpx 16rpx; border: 0; border-radius: 999rpx; background: transparent; color: var(--text-secondary); font-size: 21rpx; font-weight: 720; line-height: 1.25; display: inline-flex; align-items: center; gap: 6rpx; }
 .aao-mode-btn::after { border: 0; }
-.aao-mode-btn.on {
-  background: var(--accent-gradient);
-  color: var(--accent-contrast);
-}
-.aao-mode-unread-dot {
-  width: 8rpx;
-  height: 8rpx;
-  border-radius: 50%;
-  background: #22c55e;
-}
-
-.aao-badge-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8rpx;
-}
-
-.aao-ctx-badge {
-  padding: 4rpx 14rpx;
-  border-radius: 999rpx;
-  background: rgba(var(--accent-rgb), 0.16);
-  color: var(--accent-ink);
-  font-size: 20rpx;
-  font-weight: 740;
-  max-width: 300rpx;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.aao-ctx-badge.is-pure {
-  background: var(--surface-soft);
-  border: 1rpx solid var(--line);
-  color: var(--text-secondary);
-}
-
-.aao-tool-badge {
-  padding: 4rpx 12rpx;
-  border-radius: 999rpx;
-  background: rgba(22, 136, 95, 0.14);
-  color: var(--success);
-  font-size: 19rpx;
-  font-weight: 720;
-}
-.aao-tool-badge.is-lite {
-  background: var(--surface-soft);
-  color: var(--text-secondary);
-}
-
-.aao-engine-row {
-  display: inline-flex;
-  align-self: flex-start;
-  gap: 4rpx;
-  padding: 2rpx;
-  border-radius: 999rpx;
-  background: var(--surface-soft);
-  border: 1rpx solid var(--line);
-}
-.aao-engine-pill {
-  margin: 0;
-  padding: 3rpx 14rpx;
-  border: 0;
-  border-radius: 999rpx;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 19rpx;
-  font-weight: 680;
-  line-height: 1.3;
-}
+.aao-mode-btn.on { background: var(--accent-gradient); color: var(--accent-contrast); }
+.aao-mode-unread-dot { width: 8rpx; height: 8rpx; border-radius: 50%; background: #22c55e; }
+.aao-badge-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8rpx; }
+.aao-ctx-badge { padding: 4rpx 14rpx; border-radius: 999rpx; background: rgba(var(--accent-rgb), 0.16); color: var(--accent-ink); font-size: 20rpx; font-weight: 740; max-width: 300rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aao-ctx-badge.is-pure { background: var(--surface-soft); border: 1rpx solid var(--line); color: var(--text-secondary); }
+.aao-tool-badge { padding: 4rpx 12rpx; border-radius: 999rpx; background: rgba(22, 136, 95, 0.14); color: var(--success); font-size: 19rpx; font-weight: 720; }
+.aao-tool-badge.is-lite { background: var(--surface-soft); color: var(--text-secondary); }
+.aao-engine-row { display: inline-flex; align-self: flex-start; gap: 4rpx; padding: 2rpx; border-radius: 999rpx; background: var(--surface-soft); border: 1rpx solid var(--line); }
+.aao-engine-pill { margin: 0; padding: 3rpx 14rpx; border: 0; border-radius: 999rpx; background: transparent; color: var(--text-secondary); font-size: 19rpx; font-weight: 680; line-height: 1.3; }
 .aao-engine-pill::after { border: 0; }
-.aao-engine-pill.on {
-  background: var(--accent-gradient);
-  color: var(--accent-contrast);
-}
-
-.aao-engine-hint {
-  color: var(--text-secondary);
-  font-size: 19rpx;
-}
-
-.aao-head-actions {
-  display: flex;
-  align-items: center;
-  gap: 8rpx;
-  flex: 0 0 auto;
-}
-
-.aao-icon-btn {
-  width: 52rpx;
-  height: 52rpx;
-  margin: 0;
-  padding: 0;
-  border-radius: 16rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  color: var(--text-secondary);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: transform 120ms ease;
-}
+.aao-engine-pill.on { background: var(--accent-gradient); color: var(--accent-contrast); }
+.aao-engine-hint { color: var(--text-secondary); font-size: 19rpx; }
+.aao-head-actions { display: flex; align-items: center; gap: 8rpx; flex: 0 0 auto; }
+.aao-icon-btn { width: 52rpx; height: 52rpx; margin: 0; padding: 0; border-radius: 16rpx; border: 1rpx solid var(--line); background: var(--surface-soft); color: var(--text-secondary); display: flex; align-items: center; justify-content: center; transition: transform 120ms ease; }
 .aao-icon-btn::after { border: 0; }
 .aao-icon-btn:active { transform: scale(0.92); }
 .aao-icon-btn[disabled] { opacity: 0.4; }
-.aao-expand-btn {
-  width: auto;
-  padding: 0 14rpx;
-}
-.aao-expand-text {
-  font-size: 20rpx;
-  font-weight: 720;
-  white-space: nowrap;
-}
+.aao-expand-btn { width: auto; padding: 0 14rpx; }
+.aao-expand-text { font-size: 20rpx; font-weight: 720; white-space: nowrap; }
 
-.aao-quick-row {
-  display: flex;
-  align-items: center;
-  gap: 8rpx;
-  overflow-x: auto;
-  padding: 12rpx 0 8rpx;
-  flex: 0 0 auto;
-  -webkit-overflow-scrolling: touch;
-}
-.aao-quick-chip {
-  flex: 0 0 auto;
-  margin: 0;
-  padding: 7rpx 16rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  color: var(--text);
-  font-size: 20rpx;
-  font-weight: 660;
-  line-height: 1.25;
-  transition: transform 120ms ease;
-}
+.aao-quick-row { display: flex; align-items: center; gap: 8rpx; overflow-x: auto; padding: 12rpx 0 8rpx; flex: 0 0 auto; -webkit-overflow-scrolling: touch; }
+.aao-quick-chip { flex: 0 0 auto; margin: 0; padding: 7rpx 16rpx; border-radius: 999rpx; border: 1rpx solid var(--line); background: var(--surface-soft); color: var(--text); font-size: 20rpx; font-weight: 660; line-height: 1.25; transition: transform 120ms ease; }
 .aao-quick-chip::after { border: 0; }
 .aao-quick-chip:active { transform: scale(0.95); }
 .aao-quick-chip[disabled] { opacity: 0.45; }
 
-.aao-exam-banner {
-  flex: 0 0 auto;
-  width: 100%;
-  margin: 10rpx 0 2rpx;
-  padding: 10rpx 14rpx;
-  border-radius: 14rpx;
-  border: 1rpx solid rgba(245, 158, 11, 0.36);
-  background: rgba(245, 158, 11, 0.12);
-  color: var(--text);
-  display: flex;
-  align-items: center;
-  gap: 8rpx;
-  line-height: 1.3;
-  transition: transform 120ms ease, opacity 120ms ease;
-}
+.aao-exam-banner { flex: 0 0 auto; width: 100%; margin: 10rpx 0 2rpx; padding: 10rpx 14rpx; border-radius: 14rpx; border: 1rpx solid rgba(245, 158, 11, 0.36); background: rgba(245, 158, 11, 0.12); color: var(--text); display: flex; align-items: center; gap: 8rpx; line-height: 1.3; transition: transform 120ms ease, opacity 120ms ease; }
 .aao-exam-banner::after { border: 0; }
 .aao-exam-banner:active { transform: scale(0.985); opacity: 0.86; }
-.aao-exam-banner.is-ready {
-  border-color: rgba(239, 68, 68, 0.38);
-  background: rgba(239, 68, 68, 0.10);
-}
-.aao-exam-dot {
-  flex: 0 0 auto;
-  width: 11rpx;
-  height: 11rpx;
-  border-radius: 50%;
-}
-.aao-exam-dot.is-unread {
-  background: #ef4444;
-}
-.aao-exam-dot.is-running {
-  background: #f59e0b;
-  animation: aao-dot-blink 1.1s ease-in-out infinite;
-}
-.aao-exam-banner-text {
-  flex: 1;
-  min-width: 0;
-  text-align: left;
-  font-size: 19rpx;
-  font-weight: 700;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.aao-exam-banner-go {
-  flex: 0 0 auto;
-  color: var(--accent-ink);
-  font-size: 18rpx;
-  font-weight: 740;
-}
+.aao-exam-banner.is-ready { border-color: rgba(239, 68, 68, 0.38); background: rgba(239, 68, 68, 0.10); }
+.aao-exam-dot { flex: 0 0 auto; width: 11rpx; height: 11rpx; border-radius: 50%; }
+.aao-exam-dot.is-unread { background: #ef4444; }
+.aao-exam-dot.is-running { background: #f59e0b; animation: aao-dot-blink 1.1s ease-in-out infinite; }
+.aao-exam-banner-text { flex: 1; min-width: 0; text-align: left; font-size: 19rpx; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aao-exam-banner-go { flex: 0 0 auto; color: var(--accent-ink); font-size: 18rpx; font-weight: 740; }
 
-.aao-msg-stage {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-.aao-msg-list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior-y: contain;
-  -webkit-overflow-scrolling: touch;
-  padding: 8rpx 2rpx 16rpx;
-}
-.aao-msg-content {
-  min-height: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 12rpx;
-}
+.aao-msg-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+.aao-msg-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; padding: 8rpx 2rpx 16rpx; }
 .aao-scroll-bottom-pill {
   position: absolute;
   right: 12rpx;
@@ -2925,1046 +1952,110 @@ onBeforeUnmount(() => {
 .aao-scroll-bottom-pill::after { border: 0; }
 .aao-scroll-bottom-pill:active { transform: scale(0.94); }
 
-.aao-empty {
-  margin: auto 0;
-  padding: 36rpx 24rpx;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 8rpx;
-}
-.aao-empty-icon {
-  width: 56rpx;
-  height: 56rpx;
-  border-radius: 18rpx;
-  background: rgba(var(--accent-rgb), 0.14);
-  color: var(--accent-ink);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.aao-empty-title {
-  color: var(--text);
-  font-size: 25rpx;
-  font-weight: 740;
-}
-.aao-empty-sub {
-  color: var(--text-secondary);
-  font-size: 21rpx;
-  line-height: 1.5;
-  max-width: 520rpx;
-}
+.aao-empty { margin: auto 0; padding: 36rpx 24rpx; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8rpx; }
+.aao-empty-icon { width: 56rpx; height: 56rpx; border-radius: 18rpx; background: rgba(var(--accent-rgb), 0.14); color: var(--accent-ink); display: flex; align-items: center; justify-content: center; }
+.aao-empty-title { color: var(--text); font-size: 25rpx; font-weight: 740; }
+.aao-empty-sub { color: var(--text-secondary); font-size: 21rpx; line-height: 1.5; max-width: 520rpx; }
 
-.aao-msg-item {
-  display: flex;
-  flex-direction: column;
-  gap: 7rpx;
-}
-.aao-msg-item.is-older-msg {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 96px;
-}
-.aao-msg-item.is-user {
-  align-items: flex-end;
-}
-.aao-msg-item.is-assistant {
-  align-items: flex-start;
-}
-
-.aao-msg-ctx-tag {
-  padding: 2rpx 10rpx;
-  border-radius: 999rpx;
-  background: var(--surface-soft);
-  border: 1rpx solid var(--line);
-  color: var(--text-secondary);
-  font-size: 17rpx;
-  font-weight: 660;
-}
-
-.aao-bubble {
-  max-width: 88%;
-  padding: 14rpx 18rpx;
-  border-radius: 22rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  color: var(--text);
-}
-.aao-msg-item.is-user .aao-bubble {
-  border-color: transparent;
-  background: var(--accent-gradient);
-  color: var(--accent-contrast);
-  border-bottom-right-radius: 8rpx;
-}
-.aao-msg-item.is-assistant .aao-bubble {
-  border-bottom-left-radius: 8rpx;
-}
-.aao-bubble.is-error {
-  border-color: rgba(215, 76, 100, 0.36);
-  background: rgba(215, 76, 100, 0.10);
-  color: var(--danger);
-}
-
-.aao-thinking {
-  display: flex;
-  align-items: center;
-  gap: 7rpx;
-}
-.aao-thinking-text {
-  color: var(--text-secondary);
-  font-size: 22rpx;
-}
-.aao-dot {
-  width: 8rpx;
-  height: 8rpx;
-  border-radius: 50%;
-  background: var(--accent-ink);
-  opacity: 0.35;
-  animation: aao-dot-blink 1.2s ease-in-out infinite;
-}
+.aao-thinking { display: flex; align-items: center; gap: 7rpx; }
+.aao-thinking-text { color: var(--text-secondary); font-size: 22rpx; }
+.aao-dot { width: 8rpx; height: 8rpx; border-radius: 50%; background: var(--accent-ink); opacity: 0.35; animation: aao-dot-blink 1.2s ease-in-out infinite; }
 .aao-dot-2 { animation-delay: 0.2s; }
 .aao-dot-3 { animation-delay: 0.4s; }
-@keyframes aao-dot-blink {
-  0%, 100% { opacity: 0.25; transform: scale(0.85); }
-  50% { opacity: 1; transform: scale(1.1); }
-}
+@keyframes aao-dot-blink { 0%, 100% { opacity: 0.25; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.1); } }
+.aao-cursor { margin-left: 3rpx; color: var(--accent-ink); animation: aao-cursor-blink 0.85s ease-in-out infinite; }
+@keyframes aao-cursor-blink { 0%, 100% { opacity: 0.28; } 50% { opacity: 1; } }
 
-.aao-rich-body {
-  display: flex;
-  flex-direction: column;
-  gap: 4rpx;
-}
-.aao-line {
-  font-size: 24rpx;
-  line-height: 1.62;
-  word-break: break-word;
-}
-.aao-line-gap { height: 8rpx; }
-.aao-seg-bold { font-weight: 760; }
-.aao-seg-code {
-  padding: 1rpx 8rpx;
-  border-radius: 6rpx;
-  background: rgba(var(--accent-rgb), 0.14);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 22rpx;
-}
-.aao-code-block {
-  margin: 4rpx 0;
-  padding: 10rpx 14rpx;
-  border-radius: 12rpx;
-  background: rgba(15, 23, 42, 0.08);
-  border: 1rpx solid var(--line);
-  overflow-x: auto;
-}
-.aao-code-text {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 21rpx;
-  line-height: 1.48;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.aao-cursor {
-  margin-left: 3rpx;
-  color: var(--accent-ink);
-  animation: aao-cursor-blink 0.85s ease-in-out infinite;
-}
-@keyframes aao-cursor-blink {
-  0%, 100% { opacity: 0.28; }
-  50% { opacity: 1; }
-}
-
-/* ── 回复操作栏（收藏 / 朗读 / 复制） ── */
-.aao-msg-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8rpx;
-}
-.aao-msg-act-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4rpx;
-  margin: 0;
-  padding: 4rpx 12rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface);
-  color: var(--text-secondary);
-  font-size: 18rpx;
-  font-weight: 660;
-  line-height: 1.3;
-}
+.aao-msg-act-btn { display: inline-flex; align-items: center; gap: 4rpx; margin: 0; padding: 4rpx 12rpx; border-radius: 999rpx; border: 1rpx solid var(--line); background: var(--surface); color: var(--text-secondary); font-size: 18rpx; font-weight: 660; line-height: 1.3; }
 .aao-msg-act-btn::after { border: 0; }
 .aao-msg-act-btn:active { transform: scale(0.95); }
-.aao-msg-act-btn.is-fav {
-  border-color: rgba(245, 166, 35, 0.52);
-  background: rgba(245, 166, 35, 0.14);
-  color: #b77505;
-}
-.aao-msg-act-btn.is-active {
-  border-color: rgba(var(--accent-rgb), 0.45);
-  background: rgba(var(--accent-rgb), 0.14);
-  color: var(--accent-ink);
-}
-
-/* ── 截断一键续写 ── */
-.aao-continue-row {
-  max-width: 88%;
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8rpx 12rpx;
-  padding: 6rpx 12rpx;
-  border-radius: 14rpx;
-  border: 1rpx solid rgba(217, 142, 20, 0.34);
-  background: rgba(245, 179, 54, 0.12);
-}
-.aao-continue-hint {
-  color: #9e5d06;
-  font-size: 19rpx;
-  font-weight: 660;
-}
-.aao-continue-btn {
-  margin: 0;
-  padding: 5rpx 16rpx;
-  border: 0;
-  border-radius: 999rpx;
-  background: var(--accent-gradient);
-  color: var(--accent-contrast);
-  font-size: 19rpx;
-  font-weight: 720;
-  line-height: 1.3;
-}
-.aao-continue-btn::after { border: 0; }
-
-/* ── AI 工具回执卡 ── */
-.aao-receipt-card {
-  max-width: 88%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12rpx;
-  padding: 10rpx 14rpx;
-  border-radius: 16rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface);
-}
-.aao-receipt-card.is-write {
-  border-color: rgba(22, 136, 95, 0.34);
-  background: rgba(22, 136, 95, 0.10);
-}
-.aao-receipt-card.is-fail {
-  border-color: rgba(215, 76, 100, 0.34);
-  background: rgba(215, 76, 100, 0.08);
-}
-.aao-receipt-card.is-undone {
-  opacity: 0.68;
-  border-color: var(--line);
-  background: var(--surface-soft);
-}
-.aao-receipt-card.is-clickable {
-  cursor: pointer;
-}
-.aao-receipt-card.is-clickable:active {
-  transform: scale(0.985);
-}
-.aao-receipt-jump {
-  color: var(--success);
-  font-size: 22rpx;
-  font-weight: 760;
-  margin-left: 2rpx;
-  opacity: 0.85;
-}
-.aao-receipt-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6rpx;
-}
-.aao-receipt-icon {
-  color: var(--accent-ink);
-  flex: 0 0 auto;
-}
-.aao-receipt-tag {
-  padding: 1rpx 8rpx;
-  border-radius: 6rpx;
-  background: var(--surface-soft);
-  color: var(--text-secondary);
-  font-size: 18rpx;
-  font-weight: 740;
-}
-.aao-receipt-card.is-write .aao-receipt-tag {
-  background: rgba(22, 136, 95, 0.20);
-  color: var(--success);
-}
-.aao-receipt-card.is-fail .aao-receipt-tag {
-  background: rgba(215, 76, 100, 0.18);
-  color: var(--danger);
-}
-.aao-receipt-text {
-  color: var(--text);
-  font-size: 20rpx;
-  line-height: 1.4;
-}
-.aao-undo-btn {
-  flex: 0 0 auto;
-  margin: 0;
-  padding: 6rpx 16rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid rgba(22, 136, 95, 0.42);
-  background: var(--surface);
-  color: var(--success);
-  font-size: 20rpx;
-  font-weight: 720;
-  line-height: 1.25;
-}
-.aao-undo-btn::after { border: 0; }
-.aao-undo-btn[disabled] {
-  opacity: 0.52;
-  border-color: var(--line);
-  color: var(--text-secondary);
-}
+.aao-msg-act-btn.is-fav { border-color: rgba(245, 166, 35, 0.52); background: rgba(245, 166, 35, 0.14); color: #b77505; }
+.aao-msg-act-btn.is-active { border-color: rgba(var(--accent-rgb), 0.45); background: rgba(var(--accent-rgb), 0.14); color: var(--accent-ink); }
 
 /* ── 内嵌小剧场样式 ── */
-.aao-story-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior-y: contain;
-  -webkit-overflow-scrolling: touch;
-  padding: 10rpx 2rpx 12rpx;
-  display: flex;
-  flex-direction: column;
-  gap: 12rpx;
-}
-.aao-story-style-row {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8rpx;
-}
-.aao-story-style-pill {
-  margin: 0;
-  padding: 10rpx 4rpx;
-  border-radius: 14rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  color: var(--text-secondary);
-  font-size: 20rpx;
-  font-weight: 700;
-  line-height: 1.2;
-}
+.aao-story-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; padding: 10rpx 2rpx 12rpx; display: flex; flex-direction: column; gap: 12rpx; }
+.aao-story-style-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8rpx; }
+.aao-story-style-pill { margin: 0; padding: 10rpx 4rpx; border-radius: 14rpx; border: 1rpx solid var(--line); background: var(--surface-soft); color: var(--text-secondary); font-size: 20rpx; font-weight: 700; line-height: 1.2; }
 .aao-story-style-pill::after { border: 0; }
-.aao-story-style-pill.on {
-  border-color: rgba(var(--accent-rgb), 0.48);
-  background: rgba(var(--accent-rgb), 0.16);
-  color: var(--accent-ink);
-}
-.aao-story-words-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8rpx;
-}
-.aao-story-label {
-  color: var(--text);
-  font-size: 21rpx;
-  font-weight: 720;
-}
-.aao-story-swap {
-  display: inline-flex;
-  align-items: center;
-  gap: 4rpx;
-  margin: 0;
-  padding: 5rpx 12rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  color: var(--accent-ink);
-  font-size: 19rpx;
-  font-weight: 660;
-}
+.aao-story-style-pill.on { border-color: rgba(var(--accent-rgb), 0.48); background: rgba(var(--accent-rgb), 0.16); color: var(--accent-ink); }
+.aao-story-words-head { display: flex; align-items: center; justify-content: space-between; gap: 8rpx; }
+.aao-story-label { color: var(--text); font-size: 21rpx; font-weight: 720; }
+.aao-story-swap { display: inline-flex; align-items: center; gap: 4rpx; margin: 0; padding: 5rpx 12rpx; border-radius: 999rpx; border: 1rpx solid var(--line); background: var(--surface-soft); color: var(--accent-ink); font-size: 19rpx; font-weight: 660; }
 .aao-story-swap::after { border: 0; }
-.aao-story-word-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8rpx;
-}
-.aao-story-word-chip {
-  margin: 0;
-  padding: 5rpx 14rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface);
-  color: var(--text);
-  font-size: 21rpx;
-  font-weight: 660;
-}
+.aao-story-word-bar { display: flex; flex-wrap: wrap; gap: 8rpx; }
+.aao-story-word-chip { margin: 0; padding: 5rpx 14rpx; border-radius: 999rpx; border: 1rpx solid var(--line); background: var(--surface); color: var(--text); font-size: 21rpx; font-weight: 660; }
 .aao-story-word-chip::after { border: 0; }
-.aao-story-word-chip.is-selected {
-  border-color: rgba(var(--accent-rgb), 0.5);
-  background: rgba(var(--accent-rgb), 0.16);
-  color: var(--accent-ink);
-}
-.aao-story-err {
-  padding: 10rpx 14rpx;
-  border-radius: 14rpx;
-  border: 1rpx solid rgba(215, 76, 100, 0.34);
-  background: rgba(215, 76, 100, 0.10);
-}
-.aao-story-err-text {
-  color: var(--danger);
-  font-size: 20rpx;
-}
-.aao-story-card {
-  padding: 16rpx;
-  border-radius: 18rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  display: flex;
-  flex-direction: column;
-  gap: 10rpx;
-}
-.aao-story-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8rpx;
-}
-.aao-story-style-tag {
-  padding: 3rpx 10rpx;
-  border-radius: 999rpx;
-  background: rgba(var(--accent-rgb), 0.14);
-  color: var(--accent-ink);
-  font-size: 18rpx;
-  font-weight: 720;
-}
-.aao-story-streaming {
-  color: var(--accent-ink);
-  font-size: 19rpx;
-  font-weight: 680;
-}
-.aao-story-card-acts {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6rpx;
-}
-.aao-story-body {
-  color: var(--text);
-  font-size: 23rpx;
-  line-height: 1.75;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.aao-inline-word {
-  display: inline;
-  margin: 0 2rpx;
-  padding: 0 6rpx;
-  border: 0;
-  border-radius: 8rpx;
-  background: rgba(var(--accent-rgb), 0.16);
-  color: var(--accent-ink);
-  font-size: 23rpx;
-  font-weight: 720;
-  line-height: 1.4;
-}
+.aao-story-word-chip.is-selected { border-color: rgba(var(--accent-rgb), 0.5); background: rgba(var(--accent-rgb), 0.16); color: var(--accent-ink); }
+.aao-story-err { padding: 10rpx 14rpx; border-radius: 14rpx; border: 1rpx solid rgba(215, 76, 100, 0.34); background: rgba(215, 76, 100, 0.10); }
+.aao-story-err-text { color: var(--danger); font-size: 20rpx; }
+.aao-story-card { padding: 16rpx; border-radius: 18rpx; border: 1rpx solid var(--line); background: var(--surface-soft); display: flex; flex-direction: column; gap: 10rpx; }
+.aao-story-card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8rpx; }
+.aao-story-style-tag { padding: 3rpx 10rpx; border-radius: 999rpx; background: rgba(var(--accent-rgb), 0.14); color: var(--accent-ink); font-size: 18rpx; font-weight: 720; }
+.aao-story-streaming { color: var(--accent-ink); font-size: 19rpx; font-weight: 680; }
+.aao-story-card-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 6rpx; }
+.aao-story-body { color: var(--text); font-size: 23rpx; line-height: 1.75; white-space: pre-wrap; word-break: break-word; }
+.aao-inline-word { display: inline; margin: 0 2rpx; padding: 0 6rpx; border: 0; border-radius: 8rpx; background: rgba(var(--accent-rgb), 0.16); color: var(--accent-ink); font-size: 23rpx; font-weight: 720; line-height: 1.4; }
 .aao-inline-word::after { border: 0; }
-.aao-inline-word.is-active {
-  background: var(--accent-gradient);
-  color: var(--accent-contrast);
-}
-.aao-inline-text {
-  color: var(--text);
-}
-.aao-story-empty {
-  padding: 24rpx 16rpx;
-}
-.aao-story-detail-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8rpx;
-}
-.aao-story-detail-card {
-  padding: 12rpx 14rpx;
-  border-radius: 16rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface);
-  display: flex;
-  flex-direction: column;
-  gap: 4rpx;
-}
-.aao-story-detail-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8rpx;
-}
-.aao-story-detail-info {
-  display: flex;
-  align-items: baseline;
-  gap: 8rpx;
-}
-.aao-story-detail-word {
-  color: var(--text);
-  font-size: 24rpx;
-  font-weight: 760;
-}
-.aao-story-detail-ph {
-  color: var(--text-secondary);
-  font-size: 19rpx;
-}
-.aao-story-detail-btns {
-  display: flex;
-  gap: 6rpx;
-}
-.aao-story-detail-mean {
-  color: var(--text);
-  font-size: 20rpx;
-  line-height: 1.45;
-}
-.aao-story-rare {
-  color: #b77505;
-  font-size: 18rpx;
-  line-height: 1.4;
-}
-.aao-story-history {
-  display: flex;
-  flex-direction: column;
-  gap: 8rpx;
-}
-.aao-hist-item {
-  padding: 10rpx 12rpx;
-  border-radius: 14rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface);
-}
-.aao-hist-head {
-  display: flex;
-  align-items: center;
-  gap: 8rpx;
-}
-.aao-hist-preview {
-  flex: 1;
-  min-width: 0;
-  color: var(--text-secondary);
-  font-size: 19rpx;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.aao-hist-body {
-  margin-top: 8rpx;
-  display: flex;
-  flex-direction: column;
-  gap: 8rpx;
-}
-.aao-hist-full {
-  color: var(--text);
-  font-size: 21rpx;
-  line-height: 1.65;
-  white-space: pre-wrap;
-}
-.aao-story-footer {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-  padding-top: 10rpx;
-  border-top: 1rpx solid var(--line);
-  flex: 0 0 auto;
-}
-.aao-story-sec-btn,
-.aao-story-main-btn {
-  margin: 0;
-  padding: 14rpx 18rpx;
-  border-radius: 18rpx;
-  font-size: 22rpx;
-  font-weight: 720;
-  line-height: 1.2;
-}
-.aao-story-sec-btn::after,
-.aao-story-main-btn::after { border: 0; }
-.aao-story-sec-btn {
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  color: var(--text);
-}
-.aao-story-main-btn {
-  flex: 1;
-  border: 0;
-  background: var(--accent-gradient);
-  color: var(--accent-contrast);
-}
-.aao-story-main-btn.is-stop {
-  background: rgba(215, 76, 100, 0.16);
-  border: 1rpx solid rgba(215, 76, 100, 0.42);
-  color: var(--danger);
-}
-.aao-story-sec-btn[disabled],
-.aao-story-main-btn[disabled] {
-  opacity: 0.45;
-}
-
-/* ── 输入栏 ── */
-.aao-compose-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8rpx;
-  padding: 6rpx 0 4rpx;
-  flex: 0 0 auto;
-}
-.aao-web-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6rpx;
-  margin: 0;
-  padding: 5rpx 14rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  color: var(--text-secondary);
-  font-size: 18rpx;
-  font-weight: 680;
-  line-height: 1.3;
-  transition: transform 120ms ease, opacity 140ms ease;
-}
-.aao-web-pill::after { border: 0; }
-.aao-web-pill:active { transform: scale(0.95); }
-.aao-web-pill.is-on {
-  border-color: rgba(var(--accent-rgb), 0.5);
-  background: rgba(var(--accent-rgb), 0.16);
-  color: var(--accent-ink);
-}
-.aao-web-pill.is-unready {
-  opacity: 0.76;
-}
-.aao-web-dot {
-  width: 9rpx;
-  height: 9rpx;
-  border-radius: 50%;
-  background: var(--text-secondary);
-  opacity: 0.45;
-}
-.aao-web-pill.is-on .aao-web-dot {
-  background: #22c55e;
-  opacity: 1;
-}
-.aao-web-state {
-  font-size: 16rpx;
-  opacity: 0.85;
-}
-.aao-stop-pill {
-  margin: 0;
-  padding: 5rpx 16rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid rgba(215, 76, 100, 0.42);
-  background: rgba(215, 76, 100, 0.12);
-  color: var(--danger);
-  font-size: 18rpx;
-  font-weight: 720;
-  line-height: 1.3;
-}
-.aao-stop-pill::after { border: 0; }
-.aao-retry-btn {
-  margin: 0;
-  padding: 5rpx 18rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid rgba(var(--accent-rgb), 0.46);
-  background: rgba(var(--accent-rgb), 0.14);
-  color: var(--accent-ink);
-  font-size: 19rpx;
-  font-weight: 720;
-  line-height: 1.3;
-}
-.aao-retry-btn::after { border: 0; }
-.aao-retry-btn[disabled] { opacity: 0.45; }
-.aao-sources-box {
-  max-width: 92%;
-  padding: 10rpx 12rpx;
-  border-radius: 14rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface);
-  display: flex;
-  flex-direction: column;
-  gap: 6rpx;
-}
-.aao-sources-head {
-  color: var(--text-secondary);
-  font-size: 17rpx;
-  font-weight: 720;
-}
-.aao-sources-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6rpx;
-}
-.aao-source-chip {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2rpx;
-  max-width: 100%;
-  margin: 0;
-  padding: 6rpx 12rpx;
-  border-radius: 10rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  color: var(--text);
-  text-align: left;
-  line-height: 1.3;
-}
-.aao-source-chip::after { border: 0; }
-.aao-source-chip:active { opacity: 0.8; }
-.aao-source-title {
-  font-size: 18rpx;
-  font-weight: 660;
-  max-width: 340rpx;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.aao-source-host {
-  font-size: 15rpx;
-  color: var(--accent-ink);
-  opacity: 0.88;
-}
-.aao-input-bar {
-  width: 100%;
-  overflow: visible;
-  display: flex;
-  align-items: flex-end;
-  gap: 10rpx;
-  padding-top: 10rpx;
-  border-top: 1rpx solid var(--line);
-  flex: 0 0 auto;
-}
-.aao-input {
-  width: 0;
-  min-width: 0;
-  flex: 1 1 0%;
-  min-height: 70rpx;
-  max-height: 180rpx;
-  padding: 14rpx 18rpx;
-  box-sizing: border-box;
-  border-radius: 20rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  color: var(--text);
-  font-size: 24rpx;
-  line-height: 1.42;
-}
-.aao-send-btn {
-  flex: 0 0 auto;
-  width: 70rpx;
-  height: 70rpx;
-  margin: 0;
-  padding: 0;
-  border-radius: 20rpx;
-  border: 0;
-  background: var(--accent-gradient);
-  color: var(--accent-contrast);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: transform 120ms ease, opacity 120ms ease;
-}
-.aao-send-btn::after { border: 0; }
-.aao-send-btn:active { transform: scale(0.94); }
-.aao-send-btn[disabled] { opacity: 0.42; }
-.aao-send-btn.is-stop {
-  background: rgba(215, 76, 100, 0.16);
-  border: 1rpx solid rgba(215, 76, 100, 0.40);
-}
-.aao-stop-square {
-  width: 20rpx;
-  height: 20rpx;
-  border-radius: 5rpx;
-  background: var(--danger);
-}
+.aao-inline-word.is-active { background: var(--accent-gradient); color: var(--accent-contrast); }
+.aao-inline-text { color: var(--text); }
+.aao-story-empty { padding: 24rpx 16rpx; }
+.aao-story-detail-list { display: flex; flex-direction: column; gap: 8rpx; }
+.aao-story-detail-card { padding: 12rpx 14rpx; border-radius: 16rpx; border: 1rpx solid var(--line); background: var(--surface); display: flex; flex-direction: column; gap: 4rpx; }
+.aao-story-detail-top { display: flex; align-items: center; justify-content: space-between; gap: 8rpx; }
+.aao-story-detail-info { display: flex; align-items: baseline; gap: 8rpx; }
+.aao-story-detail-word { color: var(--text); font-size: 24rpx; font-weight: 760; }
+.aao-story-detail-ph { color: var(--text-secondary); font-size: 19rpx; }
+.aao-story-detail-btns { display: flex; gap: 6rpx; }
+.aao-story-detail-mean { color: var(--text); font-size: 20rpx; line-height: 1.45; }
+.aao-story-rare { color: #b77505; font-size: 18rpx; line-height: 1.4; }
+.aao-story-history { display: flex; flex-direction: column; gap: 8rpx; }
+.aao-hist-item { padding: 10rpx 12rpx; border-radius: 14rpx; border: 1rpx solid var(--line); background: var(--surface); }
+.aao-hist-head { display: flex; align-items: center; gap: 8rpx; }
+.aao-hist-preview { flex: 1; min-width: 0; color: var(--text-secondary); font-size: 19rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aao-hist-body { margin-top: 8rpx; display: flex; flex-direction: column; gap: 8rpx; }
+.aao-hist-full { color: var(--text); font-size: 21rpx; line-height: 1.65; white-space: pre-wrap; }
+.aao-story-footer { display: flex; align-items: center; gap: 10rpx; padding-top: 10rpx; border-top: 1rpx solid var(--line); flex: 0 0 auto; }
+.aao-story-sec-btn, .aao-story-main-btn { margin: 0; padding: 14rpx 18rpx; border-radius: 18rpx; font-size: 22rpx; font-weight: 720; line-height: 1.2; }
+.aao-story-sec-btn::after, .aao-story-main-btn::after { border: 0; }
+.aao-story-sec-btn { border: 1rpx solid var(--line); background: var(--surface-soft); color: var(--text); }
+.aao-story-main-btn { flex: 1; border: 0; background: var(--accent-gradient); color: var(--accent-contrast); }
+.aao-story-main-btn.is-stop { background: rgba(215, 76, 100, 0.16); border: 1rpx solid rgba(215, 76, 100, 0.42); color: var(--danger); }
+.aao-story-sec-btn[disabled], .aao-story-main-btn[disabled] { opacity: 0.45; }
 
 /* ── 悬浮球多会话切换条与浮层 ── */
-.aao-session-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8rpx;
-  padding: 10rpx 0 4rpx;
-  flex: 0 0 auto;
-}
-.aao-session-trigger {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  padding: 6rpx 12rpx;
-  border-radius: 12rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  color: var(--text);
-  display: inline-flex;
-  align-items: center;
-  gap: 6rpx;
-  line-height: 1.3;
-}
+.aao-session-bar { display: flex; align-items: center; justify-content: space-between; gap: 8rpx; padding: 10rpx 0 4rpx; flex: 0 0 auto; }
+.aao-session-trigger { flex: 1; min-width: 0; margin: 0; padding: 6rpx 12rpx; border-radius: 12rpx; border: 1rpx solid var(--line); background: var(--surface-soft); color: var(--text); display: inline-flex; align-items: center; gap: 6rpx; line-height: 1.3; }
 .aao-session-trigger::after { border: 0; }
-.aao-session-title {
-  font-size: 20rpx;
-  font-weight: 720;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.aao-session-count {
-  flex: 0 0 auto;
-  padding: 1rpx 8rpx;
-  border-radius: 999rpx;
-  background: rgba(var(--accent-rgb), 0.14);
-  color: var(--accent-ink);
-  font-size: 16rpx;
-  font-weight: 720;
-}
-.aao-session-run-tag {
-  flex: 0 0 auto;
-  padding: 1rpx 8rpx;
-  border-radius: 999rpx;
-  background: rgba(245, 158, 11, 0.16);
-  color: #b77505;
-  font-size: 16rpx;
-  font-weight: 700;
-}
-.aao-session-dot {
-  flex: 0 0 auto;
-  width: 10rpx;
-  height: 10rpx;
-  border-radius: 50%;
-  background: #22c55e;
-}
-.aao-session-new {
-  flex: 0 0 auto;
-  margin: 0;
-  padding: 6rpx 14rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid rgba(var(--accent-rgb), 0.42);
-  background: rgba(var(--accent-rgb), 0.14);
-  color: var(--accent-ink);
-  font-size: 18rpx;
-  font-weight: 720;
-  line-height: 1.25;
-  display: inline-flex;
-  align-items: center;
-  gap: 4rpx;
-}
+.aao-session-title { font-size: 20rpx; font-weight: 720; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aao-session-count { flex: 0 0 auto; padding: 1rpx 8rpx; border-radius: 999rpx; background: rgba(var(--accent-rgb), 0.14); color: var(--accent-ink); font-size: 16rpx; font-weight: 720; }
+.aao-session-run-tag { flex: 0 0 auto; padding: 1rpx 8rpx; border-radius: 999rpx; background: rgba(245, 158, 11, 0.16); color: #b77505; font-size: 16rpx; font-weight: 700; }
+.aao-session-dot { flex: 0 0 auto; width: 10rpx; height: 10rpx; border-radius: 50%; background: #22c55e; }
+.aao-session-new { flex: 0 0 auto; margin: 0; padding: 6rpx 14rpx; border-radius: 999rpx; border: 1rpx solid rgba(var(--accent-rgb), 0.42); background: rgba(var(--accent-rgb), 0.14); color: var(--accent-ink); font-size: 18rpx; font-weight: 720; line-height: 1.25; display: inline-flex; align-items: center; gap: 4rpx; }
 .aao-session-new::after { border: 0; }
 .aao-session-new:active { transform: scale(0.95); }
 
-.aao-session-sheet {
-  flex: 0 0 auto;
-  max-height: 36vh;
-  margin: 4rpx 0 6rpx;
-  padding: 12rpx;
-  border-radius: 18rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface);
-  display: flex;
-  flex-direction: column;
-  gap: 8rpx;
-  overflow: hidden;
-}
-.aao-ss-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8rpx;
-}
-.aao-ss-title {
-  color: var(--text);
-  font-size: 20rpx;
-  font-weight: 740;
-}
-.aao-ss-close {
-  margin: 0;
-  padding: 2rpx 12rpx;
-  border: 0;
-  background: transparent;
-  color: var(--accent-ink);
-  font-size: 19rpx;
-  font-weight: 700;
-}
+.aao-session-sheet { flex: 0 0 auto; max-height: 36vh; margin: 4rpx 0 6rpx; padding: 12rpx; border-radius: 18rpx; border: 1rpx solid var(--line); background: var(--surface); display: flex; flex-direction: column; gap: 8rpx; overflow: hidden; }
+.aao-ss-head { display: flex; align-items: center; justify-content: space-between; gap: 8rpx; }
+.aao-ss-title { color: var(--text); font-size: 20rpx; font-weight: 740; }
+.aao-ss-close { margin: 0; padding: 2rpx 12rpx; border: 0; background: transparent; color: var(--accent-ink); font-size: 19rpx; font-weight: 700; }
 .aao-ss-close::after { border: 0; }
-.aao-ss-list {
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 8rpx;
-}
-.aao-ss-item {
-  padding: 10rpx 12rpx;
-  border-radius: 14rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  display: flex;
-  flex-direction: column;
-  gap: 6rpx;
-}
-.aao-ss-item.is-active {
-  border-color: rgba(var(--accent-rgb), 0.48);
-  background: rgba(var(--accent-rgb), 0.12);
-}
-.aao-ss-row {
-  display: flex;
-  align-items: center;
-  gap: 6rpx;
-}
+.aao-ss-list { overflow-y: auto; display: flex; flex-direction: column; gap: 8rpx; }
+.aao-ss-item { padding: 10rpx 12rpx; border-radius: 14rpx; border: 1rpx solid var(--line); background: var(--surface-soft); display: flex; flex-direction: column; gap: 6rpx; }
+.aao-ss-item.is-active { border-color: rgba(var(--accent-rgb), 0.48); background: rgba(var(--accent-rgb), 0.12); }
+.aao-ss-row { display: flex; align-items: center; gap: 6rpx; }
 .aao-ss-pin { font-size: 18rpx; flex: 0 0 auto; }
-.aao-ss-name {
-  flex: 1;
-  min-width: 0;
-  color: var(--text);
-  font-size: 21rpx;
-  font-weight: 720;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.aao-ss-running {
-  flex: 0 0 auto;
-  padding: 1rpx 8rpx;
-  border-radius: 999rpx;
-  background: rgba(245, 158, 11, 0.18);
-  color: #b77505;
-  font-size: 16rpx;
-  font-weight: 700;
-}
-.aao-ss-unread {
-  flex: 0 0 auto;
-  width: 11rpx;
-  height: 11rpx;
-  border-radius: 50%;
-  background: #22c55e;
-}
-.aao-ss-bottom {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8rpx;
-}
-.aao-ss-meta {
-  color: var(--text-secondary);
-  font-size: 17rpx;
-}
-.aao-ss-acts {
-  display: flex;
-  align-items: center;
-  gap: 6rpx;
-}
-.aao-ss-rename {
-  display: flex;
-  align-items: center;
-  gap: 6rpx;
-}
-.aao-ss-input {
-  flex: 1;
-  min-width: 0;
-  height: 48rpx;
-  padding: 0 10rpx;
-  border-radius: 10rpx;
-  border: 1rpx solid rgba(var(--accent-rgb), 0.48);
-  background: var(--surface);
-  color: var(--text);
-  font-size: 20rpx;
-}
-.aao-ss-mini {
-  margin: 0;
-  padding: 3rpx 10rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface);
-  color: var(--text-secondary);
-  font-size: 17rpx;
-  font-weight: 680;
-  line-height: 1.3;
-}
+.aao-ss-name { flex: 1; min-width: 0; color: var(--text); font-size: 21rpx; font-weight: 720; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aao-ss-running { flex: 0 0 auto; padding: 1rpx 8rpx; border-radius: 999rpx; background: rgba(245, 158, 11, 0.18); color: #b77505; font-size: 16rpx; font-weight: 700; }
+.aao-ss-unread { flex: 0 0 auto; width: 11rpx; height: 11rpx; border-radius: 50%; background: #22c55e; }
+.aao-ss-bottom { display: flex; align-items: center; justify-content: space-between; gap: 8rpx; }
+.aao-ss-meta { color: var(--text-secondary); font-size: 17rpx; }
+.aao-ss-acts { display: flex; align-items: center; gap: 6rpx; }
+.aao-ss-rename { display: flex; align-items: center; gap: 6rpx; }
+.aao-ss-input { flex: 1; min-width: 0; height: 48rpx; padding: 0 10rpx; border-radius: 10rpx; border: 1rpx solid rgba(var(--accent-rgb), 0.48); background: var(--surface); color: var(--text); font-size: 20rpx; }
+.aao-ss-mini { margin: 0; padding: 3rpx 10rpx; border-radius: 999rpx; border: 1rpx solid var(--line); background: var(--surface); color: var(--text-secondary); font-size: 17rpx; font-weight: 680; line-height: 1.3; }
 .aao-ss-mini::after { border: 0; }
-.aao-ss-mini.is-primary {
-  border-color: rgba(var(--accent-rgb), 0.48);
-  background: rgba(var(--accent-rgb), 0.16);
-  color: var(--accent-ink);
-}
-.aao-ss-mini.is-danger {
-  border-color: rgba(215, 76, 100, 0.36);
-  color: var(--danger);
-}
-
-/* ── 悬浮球图片选择按钮与转录导入 ── */
-.aao-img-menu {
-  display: flex;
-  align-items: center;
-  gap: 8rpx;
-  padding: 4rpx 0 6rpx;
-  flex: 0 0 auto;
-}
-.aao-img-menu-btn {
-  margin: 0;
-  padding: 6rpx 14rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  color: var(--text);
-  font-size: 19rpx;
-  font-weight: 680;
-  line-height: 1.3;
-}
-.aao-img-menu-btn::after { border: 0; }
-.aao-img-btn {
-  position: relative;
-  overflow: visible;
-  flex: 0 0 auto;
-  width: 64rpx;
-  height: 64rpx;
-  margin: 0 0 3rpx 0;
-  padding: 0;
-  border-radius: 18rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  color: var(--text-secondary);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: transform 120ms ease, opacity 120ms ease;
-}
-.aao-img-btn::after { border: 0; }
-.aao-img-btn:active { transform: scale(0.94); }
-.aao-img-btn.is-has {
-  border-color: rgba(var(--accent-rgb), 0.5);
-  background: rgba(var(--accent-rgb), 0.14);
-  color: var(--accent-ink);
-}
-.aao-img-btn.is-off {
-  opacity: 0.54;
-}
-.aao-img-count {
-  position: absolute;
-  top: -6rpx;
-  right: -6rpx;
-  min-width: 24rpx;
-  height: 24rpx;
-  padding: 0 5rpx;
-  border-radius: 999rpx;
-  background: var(--accent);
-  color: var(--accent-contrast);
-  font-size: 15rpx;
-  font-weight: 760;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.aao-msg-act-btn.is-import {
-  border-color: rgba(56, 178, 172, 0.48);
-  background: rgba(56, 178, 172, 0.14);
-  color: #1f8a84;
-}
+.aao-ss-mini.is-primary { border-color: rgba(var(--accent-rgb), 0.48); background: rgba(var(--accent-rgb), 0.16); color: var(--accent-ink); }
+.aao-ss-mini.is-danger { border-color: rgba(215, 76, 100, 0.36); color: var(--danger); }
 
 @media (prefers-reduced-motion: reduce) {
   .aao-orb-anchor.is-snapping,
@@ -3996,24 +2087,6 @@ html[data-theme="dark"] .ai-agent-orb-root .aao-drawer-mask,
 html.has-photo.photo-dark .ai-agent-orb-root .aao-drawer-mask {
   background: rgba(4, 9, 16, 0.36);
 }
-html[data-theme="dark"] .ai-agent-orb-root .aao-code-block,
-html.has-photo.photo-dark .ai-agent-orb-root .aao-code-block {
-  background: rgba(255, 255, 255, 0.06);
-}
-html[data-theme="dark"] .ai-agent-orb-root .aao-bubble.is-error,
-html.has-photo.photo-dark .ai-agent-orb-root .aao-bubble.is-error {
-  background: rgba(255, 130, 149, 0.14);
-  border-color: rgba(255, 130, 149, 0.36);
-}
-html[data-theme="dark"] .ai-agent-orb-root .aao-continue-row,
-html.has-photo.photo-dark .ai-agent-orb-root .aao-continue-row {
-  border-color: rgba(245, 189, 86, 0.36);
-  background: rgba(245, 189, 86, 0.14);
-}
-html[data-theme="dark"] .ai-agent-orb-root .aao-continue-hint,
-html.has-photo.photo-dark .ai-agent-orb-root .aao-continue-hint {
-  color: #fcd88f;
-}
 html[data-theme="dark"] .ai-agent-orb-root .aao-msg-act-btn.is-fav,
 html.has-photo.photo-dark .ai-agent-orb-root .aao-msg-act-btn.is-fav {
   border-color: rgba(245, 189, 86, 0.52);
@@ -4027,12 +2100,6 @@ html.has-photo.photo-dark .ai-agent-orb-root .aao-session-run-tag,
 html[data-theme="dark"] .ai-agent-orb-root .aao-ss-running,
 html.has-photo.photo-dark .ai-agent-orb-root .aao-ss-running {
   color: #fcd88f;
-}
-html[data-theme="dark"] .ai-agent-orb-root .aao-msg-act-btn.is-import,
-html.has-photo.photo-dark .ai-agent-orb-root .aao-msg-act-btn.is-import {
-  border-color: rgba(86, 212, 206, 0.48);
-  background: rgba(56, 178, 172, 0.22);
-  color: #8ceae5;
 }
 html.glass-liquid .ai-agent-orb-root .aao-drawer {
   border-color: var(--glass-edge);
