@@ -1,52 +1,28 @@
 import { defineStore } from 'pinia';
-import { getRareMeaning } from '@/data/rareMeanings';
-import {
-  customWordTierLabel,
-  findAnyWordByText,
-  findCoreWordByText,
-  findCustomWordByText,
-  formatWordLocation,
-  isCustomWord,
-  wordById
-} from '@/utils/wordLookup';
+import { wordById } from '@/utils/wordLookup';
 import { useAiContextStore } from '@/stores/aiContext';
 import { useExamStore } from '@/stores/exam';
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
+import { getVisionStatus, isValidApiKey } from '@/utils/ai';
 import {
-  getVisionStatus,
-  isUnsupportedReasoningParamError,
-  isValidApiKey,
-  stripReasoningEffortParams
-} from '@/utils/ai';
-import {
-  buildAgentRequestBody,
-  buildAgentSystemPrompt,
-  executeAiToolCall,
   getActiveAiTools,
-  parseToolCallsFromResponse,
-  runToolFollowUp,
   sanitizeAssistantOutput,
-  type AgentMessage,
-  type AiToolRuntime
+  type AgentMessage
 } from '@/utils/aiAgentTools';
-import { canUseWebSearch, searchWebGeneral } from '@/utils/webSearch';
-import type { AiToolId } from '@/utils/aiComplexity';
+import { canUseWebSearch } from '@/utils/webSearch';
 import {
   CHAT_CONTEXT,
   CHAT_KEEP,
   FOLLOWUP_PROMPT,
   buildContinuePrompt,
-  describeHttpError,
   formatTurnContentForApi,
   parseFollowUps,
   readChat,
   readSystemPrompt,
   requestFollowUps,
-  resolveEndpoint,
   saveChat,
-  translateNetworkError,
   type ChatTurn
 } from '@/utils/chat';
 import {
@@ -54,25 +30,17 @@ import {
   CHAT_SESSIONS_STORAGE_KEY,
   MAX_CHAT_ATTACHMENTS,
   containsBase64Image,
-  sanitizeChatImageRefs,
-  type ChatImageRef,
-  type ChatSessionMeta
+  sanitizeChatImageRefs
 } from '@/utils/chatContracts';
-import {
-  cancelCloudStream,
-  streamAgentRequest,
-  streamChat,
-  type StreamAgentResult
-} from '@/utils/cloudStream';
-import { lookupCoreWord } from '@/utils/examPlugins/readingPartA';
+import { cancelCloudStream, streamChat } from '@/utils/cloudStream';
 import { localDateKey } from '@/utils/heatmap';
-import { deleteImages, getImageDataUrl } from '@/utils/imageStore';
+import { deleteImages } from '@/utils/imageStore';
 import {
   generate as localGenerate,
   generateStream as localGenerateStream,
   runLocalExclusive
 } from '@/utils/localModel';
-import type { CustomWordItem, WordItem } from '@/utils/quiz';
+import type { WordItem } from '@/utils/quiz';
 import { appendStoryRecord, deleteStoryRecord, getStoryHistory } from '@/utils/storage';
 import {
   buildStoryPrompt,
@@ -82,883 +50,67 @@ import {
   type StoryStyle
 } from '@/utils/storyTheater';
 
-export type AiOrbMode = 'chat' | 'story';
-export type AiChatPhase = 'idle' | 'thinking' | 'tool' | 'streaming';
+import {
+  CLOUD_FOLLOWUP_TIMEOUT_MS,
+  DEFAULT_SESSION_TITLE,
+  MAX_SESSIONS_KEEP,
+  MAX_SESSION_TITLE_LEN,
+  STALE_CHAT_LOCK_MS,
+  type AiChatPhase,
+  type AiChatReceiptItem,
+  type AiChatSession,
+  type AiOrbMode,
+  type AiRuntimeMessage,
+  type AiRuntimeSource,
+  type SendMessageOptions,
+  type SessionRunState
+} from './aiRuntime/types';
+import {
+  collectReferencedImageIds,
+  collectSessionImageIds,
+  createBlankSession,
+  createEmptyRunState,
+  deriveAutoTitle,
+  loadImageDataUrlsMap,
+  makeId,
+  runtimeMessagesToTurns,
+  sanitizeRuntimeMessageForStorage,
+  sanitizeStoredSessions,
+  sortSessions,
+  stripBase64FromText,
+  turnsToRuntimeMessages
+} from './aiRuntime/sessions';
+import {
+  abortSessionFetch,
+  clearSessionSeqs,
+  consumeActiveCloudStream,
+  createThrottledContentWriter,
+  getSessionFollowUpSeq,
+  getSessionRunSeq,
+  markCloudStreamActive,
+  nextSessionFollowUpSeq,
+  nextSessionRunSeq,
+  unmarkCloudStreamActive
+} from './aiRuntime/streamChannel';
+import { applyUndoReceiptPayload } from './aiRuntime/toolRuntime';
+import {
+  runCloudAgentChat,
+  runCloudMinimalChat,
+  runLocalModelChat
+} from './aiRuntime/chatExecutor';
 
-export interface AiChatReceiptItem {
-  id: string;
-  toolId: AiToolId;
-  group: 'read' | 'write';
-  ok: boolean;
-  summary: string;
-  blocked?: boolean;
-  undoLabel?: string;
-  undoPayload?: Record<string, unknown>;
-  undone?: boolean;
-  /** 可点击跳转定位的目标词条元信息（如 add_custom_word / favorite_word / lookup_word_location） */
-  targetWord?: string;
-  targetWordId?: number;
-  targetTier?: 'extended' | 'beyond';
-}
+export type {
+  AiChatPhase,
+  AiChatReceiptItem,
+  AiChatSession,
+  AiOrbMode,
+  AiRuntimeMessage,
+  AiRuntimeSource,
+  SendMessageOptions,
+  SessionRunState
+};
 
-export interface AiRuntimeSource {
-  title: string;
-  url?: string;
-  snippet?: string;
-}
-
-export interface AiRuntimeMessage {
-  id: string;
-  role: 'user' | 'assistant';
-  content: string;
-  at: number;
-  pending?: boolean;
-  failed?: boolean;
-  truncated?: boolean;
-  followUps?: string[];
-  receipts?: AiChatReceiptItem[];
-  sources?: AiRuntimeSource[];
-  contextLabel?: string;
-  model?: string;
-  /** 仅存轻量 ChatImageRef，严禁含 Base64 / dataUrl */
-  images?: ChatImageRef[];
-}
-
-export interface AiChatSession extends ChatSessionMeta {
-  id: string;
-  title: string;
-  autoTitled?: boolean;
-  pinned?: boolean;
-  createdAt: number;
-  updatedAt: number;
-  unread: boolean;
-  messages: AiRuntimeMessage[];
-}
-
-export interface SessionRunState {
-  phase: AiChatPhase;
-  sending: boolean;
-  activeToolName: string;
-  statusText: string;
-  lastError: string;
-  startedAt: number;
-}
-
-export interface SendMessageOptions {
-  engine?: 'cloud' | 'local';
-  source?: 'panel' | 'orb';
-  /** 超时硬熔断（毫秒），省略时默认 JSON 45s / 流式 95s（带图默认 120s） */
-  timeoutMs?: number;
-  /** 若目标会话已有旧请求卡住/运行中，先中止旧请求再立刻发起新提问 */
-  forceInterrupt?: boolean;
-  /** 随本条用户消息发送的轻量图片引用（原图已存 IndexedDB） */
-  images?: ChatImageRef[];
-  /** 指定目标会话 ID，省略时默认当前激活会话 */
-  sessionId?: string;
-}
-
-const DEFAULT_SESSION_TITLE = '新话题';
-const MAX_SESSION_TITLE_LEN = 40;
-const AUTO_TITLE_MAX_LEN = 18;
-const MAX_SESSIONS_KEEP = 60;
-const CLOUD_JSON_TIMEOUT_MS = 45000;
-const CLOUD_VISION_JSON_TIMEOUT_MS = 90000;
-const CLOUD_FOLLOWUP_TIMEOUT_MS = 55000;
-const STALE_CHAT_LOCK_MS = 120000;
-const STREAM_RENDER_THROTTLE_MS = 40;
-const MAX_TOOLS_PER_ROUND = 12;
-const DATA_IMAGE_URI_GLOBAL_RE = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gi;
-
-interface ThrottledContentWriter {
-  push: (text: string) => void;
-  flush: () => void;
-  dispose: () => void;
-}
-
-/** 32~50ms 批处理节流写回：首字零延迟落地，后续高频 token 按 40ms 合批，结束/出错时立即 flush */
-function createThrottledContentWriter(
-  apply: (text: string) => void,
-  intervalMs = STREAM_RENDER_THROTTLE_MS
-): ThrottledContentWriter {
-  let latest: string | null = null;
-  let lastAppliedAt = 0;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let disposed = false;
-
-  const flushNow = () => {
-    if (timer !== null) {
-      clearTimeout(timer);
-      timer = null;
-    }
-    if (disposed || latest === null) return;
-    const text = latest;
-    latest = null;
-    lastAppliedAt = Date.now();
-    apply(text);
-  };
-
-  return {
-    push(text: string) {
-      if (disposed) return;
-      latest = text;
-      const elapsed = Date.now() - lastAppliedAt;
-      if (lastAppliedAt === 0 || elapsed >= intervalMs) {
-        flushNow();
-        return;
-      }
-      if (timer === null) {
-        timer = setTimeout(flushNow, Math.max(16, intervalMs - elapsed));
-      }
-    },
-    flush() {
-      flushNow();
-    },
-    dispose() {
-      disposed = true;
-      latest = null;
-      if (timer !== null) {
-        clearTimeout(timer);
-        timer = null;
-      }
-    }
-  };
-}
-
-/** 按 sessionId 严格隔离的运行序列号、追问序列号与中止控制器（禁止全局单变量互相踩踏） */
-const sessionRunSeqMap = new Map<string, number>();
-const sessionFollowUpSeqMap = new Map<string, number>();
-const sessionAbortMap = new Map<string, AbortController>();
-const activeCloudStreamSessions = new Set<string>();
 let storyRunSeq = 0;
-
-function nextSessionRunSeq(sessionId: string): number {
-  const next = (sessionRunSeqMap.get(sessionId) ?? 0) + 1;
-  sessionRunSeqMap.set(sessionId, next);
-  return next;
-}
-
-function getSessionRunSeq(sessionId: string): number {
-  return sessionRunSeqMap.get(sessionId) ?? 0;
-}
-
-function nextSessionFollowUpSeq(sessionId: string): number {
-  const next = (sessionFollowUpSeqMap.get(sessionId) ?? 0) + 1;
-  sessionFollowUpSeqMap.set(sessionId, next);
-  return next;
-}
-
-function getSessionFollowUpSeq(sessionId: string): number {
-  return sessionFollowUpSeqMap.get(sessionId) ?? 0;
-}
-
-function abortSessionFetch(sessionId: string): void {
-  const controller = sessionAbortMap.get(sessionId);
-  if (controller) {
-    sessionAbortMap.delete(sessionId);
-    try {
-      controller.abort();
-    } catch {
-      // 忽略已中止异常
-    }
-  }
-}
-
-function createEmptyRunState(): SessionRunState {
-  return {
-    phase: 'idle',
-    sending: false,
-    activeToolName: '',
-    statusText: '',
-    lastError: '',
-    startedAt: 0
-  };
-}
-
-function makeId(prefix: string): string {
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-}
-
-function stripBase64FromText(text: string): string {
-  if (!text || !containsBase64Image(text)) return text;
-  return text.replace(DATA_IMAGE_URI_GLOBAL_RE, '[图片]');
-}
-
-function deriveAutoTitle(prompt: string, images?: ChatImageRef[]): string {
-  const cleaned = stripBase64FromText(String(prompt ?? ''))
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (cleaned) {
-    return cleaned.slice(0, AUTO_TITLE_MAX_LEN);
-  }
-  const firstLabel = images?.[0]?.label?.trim();
-  if (firstLabel) {
-    return stripBase64FromText(firstLabel).slice(0, AUTO_TITLE_MAX_LEN) || '识图对话';
-  }
-  return '识图对话';
-}
-
-function createBlankSession(title?: string, now = Date.now()): AiChatSession {
-  const trimmed = typeof title === 'string'
-    ? stripBase64FromText(title).replace(/\s+/g, ' ').trim().slice(0, MAX_SESSION_TITLE_LEN)
-    : '';
-  return {
-    id: makeId('sess'),
-    title: trimmed || DEFAULT_SESSION_TITLE,
-    autoTitled: !trimmed,
-    pinned: false,
-    createdAt: now,
-    updatedAt: now,
-    unread: false,
-    messages: []
-  };
-}
-
-function sanitizeRuntimeMessageForStorage(msg: AiRuntimeMessage): AiRuntimeMessage | null {
-  if (!msg || (msg.role !== 'user' && msg.role !== 'assistant')) return null;
-  if (msg.pending) return null;
-  const content = stripBase64FromText(typeof msg.content === 'string' ? msg.content : '');
-  const images = sanitizeChatImageRefs(msg.images, MAX_CHAT_ATTACHMENTS);
-  if (!content.trim() && images.length === 0) return null;
-
-  const followUps = Array.isArray(msg.followUps)
-    ? msg.followUps
-      .filter((q): q is string => typeof q === 'string' && q.trim().length > 0)
-      .map((q) => stripBase64FromText(q.trim()))
-      .slice(0, 2)
-    : undefined;
-
-  const receipts = Array.isArray(msg.receipts)
-    ? msg.receipts
-      .filter((r) => r && typeof r === 'object' && typeof r.summary === 'string')
-      .map((r) => ({
-        id: typeof r.id === 'string' && r.id ? r.id : makeId('rc'),
-        toolId: r.toolId,
-        group: r.group === 'write' ? 'write' as const : 'read' as const,
-        ok: Boolean(r.ok),
-        summary: stripBase64FromText(r.summary),
-        ...(r.blocked ? { blocked: true } : {}),
-        ...(r.undoLabel ? { undoLabel: stripBase64FromText(r.undoLabel) } : {}),
-        ...(r.undoPayload && !containsBase64Image(r.undoPayload) ? { undoPayload: r.undoPayload } : {}),
-        ...(r.undone ? { undone: true } : {}),
-        ...(typeof r.targetWord === 'string' && r.targetWord.trim()
-          ? { targetWord: stripBase64FromText(r.targetWord.trim()) }
-          : {}),
-        ...(Number.isFinite(Number(r.targetWordId)) && Number(r.targetWordId) > 0
-          ? { targetWordId: Math.floor(Number(r.targetWordId)) }
-          : {}),
-        ...(r.targetTier === 'extended' || r.targetTier === 'beyond'
-          ? { targetTier: r.targetTier }
-          : {})
-      }))
-    : undefined;
-
-  const sources = Array.isArray(msg.sources)
-    ? msg.sources
-      .filter((s) => s && typeof s === 'object' && (s.title || s.url))
-      .map((s) => ({
-        title: stripBase64FromText(String(s.title ?? '')),
-        ...(typeof s.url === 'string' && s.url ? { url: stripBase64FromText(s.url) } : {}),
-        ...(typeof s.snippet === 'string' && s.snippet ? { snippet: stripBase64FromText(s.snippet) } : {})
-      }))
-      .slice(0, 8)
-    : undefined;
-
-  return {
-    id: typeof msg.id === 'string' && msg.id.trim() ? msg.id.trim() : makeId(msg.role === 'user' ? 'u' : 'a'),
-    role: msg.role,
-    content,
-    at: Number.isFinite(Number(msg.at)) && Number(msg.at) >= 0 ? Math.floor(Number(msg.at)) : 0,
-    ...(msg.failed ? { failed: true } : {}),
-    ...(msg.truncated ? { truncated: true } : {}),
-    ...(followUps && followUps.length ? { followUps } : {}),
-    ...(receipts && receipts.length ? { receipts } : {}),
-    ...(sources && sources.length ? { sources } : {}),
-    ...(typeof msg.contextLabel === 'string' && msg.contextLabel.trim()
-      ? { contextLabel: stripBase64FromText(msg.contextLabel.trim()) }
-      : {}),
-    ...(typeof msg.model === 'string' && msg.model.trim()
-      ? { model: stripBase64FromText(msg.model.trim()) }
-      : {}),
-    ...(images.length > 0 ? { images } : {})
-  };
-}
-
-function sanitizeStoredSessions(raw: unknown): AiChatSession[] {
-  if (!Array.isArray(raw)) return [];
-  const seen = new Set<string>();
-  const out: AiChatSession[] = [];
-  const fallbackNow = Date.now();
-
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') continue;
-    const obj = item as Partial<AiChatSession>;
-    const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim().slice(0, 80) : makeId('sess');
-    if (seen.has(id)) continue;
-    seen.add(id);
-
-    const rawMsgs = Array.isArray(obj.messages) ? obj.messages : [];
-    const cleanMsgs: AiRuntimeMessage[] = [];
-    for (const m of rawMsgs) {
-      const cleaned = sanitizeRuntimeMessageForStorage(m as AiRuntimeMessage);
-      if (cleaned) cleanMsgs.push(cleaned);
-    }
-    const slicedMsgs = cleanMsgs.slice(-CHAT_KEEP);
-    while (slicedMsgs.length && slicedMsgs[0].role !== 'user') slicedMsgs.shift();
-
-    const createdAt = Number.isFinite(Number(obj.createdAt)) && Number(obj.createdAt) >= 0
-      ? Math.floor(Number(obj.createdAt))
-      : (slicedMsgs[0]?.at || fallbackNow);
-    const updatedAt = Number.isFinite(Number(obj.updatedAt)) && Number(obj.updatedAt) >= 0
-      ? Math.floor(Number(obj.updatedAt))
-      : (slicedMsgs[slicedMsgs.length - 1]?.at || createdAt);
-
-    const rawTitle = typeof obj.title === 'string'
-      ? stripBase64FromText(obj.title).replace(/\s+/g, ' ').trim().slice(0, MAX_SESSION_TITLE_LEN)
-      : '';
-
-    out.push({
-      id,
-      title: rawTitle || DEFAULT_SESSION_TITLE,
-      autoTitled: obj.autoTitled !== false,
-      pinned: obj.pinned === true,
-      createdAt,
-      updatedAt,
-      unread: obj.unread === true,
-      messages: slicedMsgs
-    });
-
-    if (out.length >= MAX_SESSIONS_KEEP) break;
-  }
-
-  return out;
-}
-
-function turnsToRuntimeMessages(turns: ChatTurn[]): AiRuntimeMessage[] {
-  const result: AiRuntimeMessage[] = [];
-  for (let idx = 0; idx < turns.length; idx += 1) {
-    const turn = turns[idx];
-    if (turn.role !== 'user' && turn.role !== 'assistant') continue;
-    const at = Number.isFinite(turn.at) && turn.at >= 0 ? Math.floor(turn.at) : 0;
-    const images = sanitizeChatImageRefs(turn.images, MAX_CHAT_ATTACHMENTS);
-    const content = stripBase64FromText(typeof turn.content === 'string' ? turn.content : '');
-    if (!content.trim() && images.length === 0) continue;
-    result.push({
-      id: `lab_${at}_${idx}_${turn.role}`,
-      role: turn.role,
-      content,
-      at,
-      ...(turn.failed ? { failed: true } : {}),
-      ...(turn.truncated ? { truncated: true } : {}),
-      ...(turn.followUps?.length ? { followUps: [...turn.followUps] } : {}),
-      ...(images.length > 0 ? { images } : {})
-    });
-  }
-  return result;
-}
-
-function runtimeMessagesToTurns(messages: AiRuntimeMessage[]): ChatTurn[] {
-  const turns: ChatTurn[] = [];
-  for (const msg of messages) {
-    if (msg.pending) continue;
-    const content = stripBase64FromText(typeof msg.content === 'string' ? msg.content : '');
-    const images = sanitizeChatImageRefs(msg.images, MAX_CHAT_ATTACHMENTS);
-    if (!content.trim() && images.length === 0) continue;
-    turns.push({
-      role: msg.role,
-      content,
-      at: msg.at,
-      ...(msg.failed ? { failed: true } : {}),
-      ...(msg.truncated ? { truncated: true } : {}),
-      ...(msg.followUps?.length ? { followUps: [...msg.followUps] } : {}),
-      ...(images.length > 0 ? { images } : {})
-    });
-  }
-  const sliced = turns.slice(-CHAT_KEEP);
-  while (sliced.length && sliced[0].role !== 'user') sliced.shift();
-  return sliced;
-}
-
-function collectSessionImageIds(messages: AiRuntimeMessage[]): string[] {
-  const ids = new Set<string>();
-  for (const msg of messages) {
-    if (!Array.isArray(msg.images)) continue;
-    for (const ref of msg.images) {
-      if (ref?.imageId) ids.add(ref.imageId);
-    }
-  }
-  return Array.from(ids);
-}
-
-function collectReferencedImageIds(sessions: AiChatSession[], excludeSessionId?: string): Set<string> {
-  const kept = new Set<string>();
-  for (const sess of sessions) {
-    if (excludeSessionId && sess.id === excludeSessionId) continue;
-    for (const msg of sess.messages) {
-      if (!Array.isArray(msg.images)) continue;
-      for (const ref of msg.images) {
-        if (ref?.imageId) kept.add(ref.imageId);
-      }
-    }
-  }
-  return kept;
-}
-
-async function loadImageDataUrlsMap(turns: ChatTurn[]): Promise<Map<string, string>> {
-  const needed = new Set<string>();
-  for (const turn of turns) {
-    if (!Array.isArray(turn.images)) continue;
-    for (const ref of turn.images) {
-      if (ref?.imageId) needed.add(ref.imageId);
-    }
-  }
-  const map = new Map<string, string>();
-  if (needed.size === 0) return map;
-  const entries = await Promise.all(
-    Array.from(needed).map(async (id) => {
-      try {
-        const url = await getImageDataUrl(id);
-        return [id, url] as const;
-      } catch {
-        return [id, null] as const;
-      }
-    })
-  );
-  for (const [id, url] of entries) {
-    if (typeof url === 'string' && url.trim()) {
-      map.set(id, url.trim());
-    }
-  }
-  return map;
-}
-
-function isFinishReasonLength(payload: unknown): boolean {
-  if (!payload || typeof payload !== 'object') return false;
-  const choices = (payload as Record<string, unknown>).choices;
-  if (!Array.isArray(choices) || !choices.length) return false;
-  const raw = (choices[0] as Record<string, unknown>)?.finish_reason;
-  return typeof raw === 'string' && raw.trim().toLowerCase() === 'length';
-}
-
-interface NativeHttp {
-  post: (options: Record<string, unknown>) => Promise<{ status?: number; data?: unknown }>;
-}
-
-function getNativeHttp(): NativeHttp | null {
-  if (typeof window === 'undefined') return null;
-  const cap = (window as unknown as {
-    Capacitor?: { isNativePlatform?: () => boolean; Plugins?: { CapacitorHttp?: NativeHttp } };
-  })?.Capacitor;
-  if (!cap?.isNativePlatform?.()) return null;
-  return cap.Plugins?.CapacitorHttp ?? null;
-}
-
-async function postCloudJson(
-  sessionId: string,
-  url: string,
-  headers: Record<string, string>,
-  body: Record<string, unknown>,
-  timeoutMs = CLOUD_JSON_TIMEOUT_MS
-): Promise<{ ok: boolean; status?: number; payload?: unknown; error?: string }> {
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  if (controller) {
-    sessionAbortMap.set(sessionId, controller);
-  }
-  let timedOut = false;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-
-  try {
-    const native = getNativeHttp();
-    let status = 0;
-    let rawData: unknown = null;
-    let rawText = '';
-
-    if (native) {
-      // Android CapacitorHttp 不支持 AbortController.signal，用 JS 层 Promise.race 实现硬超时与手动中止
-      const guardPromise = new Promise<never>((_, reject) => {
-        const makeAbortError = (msg: string) => {
-          const e = new Error(msg);
-          e.name = 'AbortError';
-          return e;
-        };
-        timer = setTimeout(() => {
-          timedOut = true;
-          reject(makeAbortError('请求超时，已自动中断，请点击重试。'));
-        }, timeoutMs);
-        if (controller) {
-          controller.signal.addEventListener(
-            'abort',
-            () => {
-              reject(makeAbortError('已停止生成'));
-            },
-            { once: true }
-          );
-        }
-      });
-
-      const res = await Promise.race([
-        native.post({
-          url,
-          headers,
-          data: body,
-          connectTimeout: 15000,
-          readTimeout: timeoutMs
-        }),
-        guardPromise
-      ]);
-      status = Number(res?.status) || 0;
-      rawData = res?.data;
-      rawText = typeof rawData === 'string' ? rawData : JSON.stringify(rawData ?? '');
-    } else {
-      if (controller) {
-        timer = setTimeout(() => {
-          timedOut = true;
-          controller.abort();
-        }, timeoutMs);
-      }
-      const res = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal: controller?.signal
-      });
-      status = res.status;
-      rawText = await res.text();
-    }
-
-    if (status < 200 || status >= 300) {
-      return { ok: false, status, error: describeHttpError(status, rawText) };
-    }
-
-    if (rawData && typeof rawData === 'object') {
-      return { ok: true, status, payload: rawData };
-    }
-    try {
-      return { ok: true, status, payload: JSON.parse(rawText) };
-    } catch {
-      return { ok: true, status, payload: rawText };
-    }
-  } catch (err) {
-    const name = (err as Error)?.name;
-    if (name === 'AbortError') {
-      return {
-        ok: false,
-        error: timedOut ? '请求超时，已自动中断，请点击重试。' : '请求已停止，请按需重试。'
-      };
-    }
-    return {
-      ok: false,
-      error: translateNetworkError((err as Error)?.message ?? String(err), url)
-    };
-  } finally {
-    if (timer !== null) clearTimeout(timer);
-    if (controller && sessionAbortMap.get(sessionId) === controller) {
-      sessionAbortMap.delete(sessionId);
-    }
-  }
-}
-
-function buildToolRuntime(
-  onSources?: (items: AiRuntimeSource[]) => void,
-  options?: { hasImages?: boolean }
-): AiToolRuntime {
-  const progress = useProgressStore();
-  const exam = useExamStore();
-  const lab = useLabStore();
-  const settings = useSettingsStore();
-  const aiContext = useAiContextStore();
-
-  return {
-    getStudySummary: () => {
-      if (!progress.loaded) progress.init();
-      if (!exam.loaded) exam.init();
-      const todayKey = localDateKey();
-      const todayLog = progress.dailyLog[todayKey];
-      const wanted = progress.wantedWords(8).map((w) => ({
-        word: w.word,
-        meaning: w.meaning,
-        wrongCount: progress.wrongCountOf(w.id)
-      }));
-      return {
-        totalWords: progress.total,
-        mastered: progress.mastered,
-        learning: progress.learning,
-        dueCount: progress.dueCount,
-        mistakeCount: progress.mistakes.length,
-        customWordsCount: progress.customWordsCount,
-        extendedWordsCount: progress.extendedWordsCount,
-        beyondWordsCount: progress.beyondWordsCount,
-        todayStudied: todayLog?.studied ?? 0,
-        todayCorrect: todayLog?.correct ?? 0,
-        topWeakWords: wanted,
-        examArchiveCount: exam.archive.length,
-        examWrongCount: exam.wrongQuestions.length
-      };
-    },
-    getCurrentContext: () => {
-      if (settings.aiFeatures.aiCurrentContext === false) {
-        return { disabled: true, note: '用户已关闭当前上下文读取开关。' };
-      }
-      return {
-        context: aiContext.current,
-        summary: aiContext.formatContextSummary()
-      };
-    },
-    lookupWordLocation: ({ word }) => {
-      if (!progress.loaded) progress.init();
-      const hit = findAnyWordByText(word) ?? lookupCoreWord(word);
-      const rare = getRareMeaning(word);
-      if (!hit) {
-        return { found: false, word, message: '未在核心 2192 词库及扩展生词库中找到该词。', rare };
-      }
-      const custom = isCustomWord(hit);
-      const location = formatWordLocation(hit);
-      return {
-        found: true,
-        wordId: hit.id,
-        word: hit.word,
-        phonetic: hit.phonetic,
-        pos: hit.pos,
-        meaning: hit.meaning,
-        unit: hit.unit,
-        lesson: hit.lesson ?? null,
-        isCustom: custom,
-        ...(custom ? { tier: hit.tier ?? 'extended', tierLabel: customWordTierLabel(hit.tier) } : {}),
-        location,
-        wrongCount: progress.wrongCountOf(hit.id),
-        favorite: progress.isWordFavorite(hit.id),
-        note: progress.getWordNote(hit.id) || '',
-        rare
-      };
-    },
-    getExamMistakes: ({ limit = 5 }) => {
-      if (!exam.loaded) exam.init();
-      const cap = Math.max(1, Math.min(15, Math.floor(limit)));
-      return exam.wrongQuestions.slice(0, cap);
-    },
-    webSearch: async ({ query }) => {
-      const res = await searchWebGeneral(query, {
-        networkEnabled: lab.ai.network === true,
-        webSearchEnabled: settings.webSearchEnabled === true,
-        provider: settings.webSearchProvider,
-        apiKey: settings.webSearchKey,
-        endpoint: settings.webSearchEndpoint
-      });
-      if (res.ok && res.snippets.length > 0 && onSources) {
-        onSources(res.snippets.map((item) => ({
-          title: item.title,
-          ...(item.url ? { url: item.url } : {}),
-          ...(item.snippet ? { snippet: item.snippet } : {})
-        })));
-      }
-      return res;
-    },
-    favoriteWord: ({ word, note }) => {
-      if (!progress.loaded) progress.init();
-      const hit = findAnyWordByText(word) ?? lookupCoreWord(word);
-      if (!hit) {
-        throw new Error(`未在核心词库或扩展生词库中找到单词「${word}」`);
-      }
-      const prevFav = progress.isWordFavorite(hit.id);
-      const prevNote = progress.getWordNote(hit.id) || '';
-      progress.setWordFavorite(hit.id, true, note || prevNote || undefined);
-      const custom = isCustomWord(hit);
-      const kindLabel = custom ? customWordTierLabel(hit.tier) : '核心词';
-      return {
-        summary: `已收藏${kindLabel}「${hit.word}」${note ? `（笔记：${note}）` : ''}。`,
-        data: {
-          wordId: hit.id,
-          word: hit.word,
-          unit: hit.unit,
-          lesson: hit.lesson,
-          location: formatWordLocation(hit),
-          isCustom: custom
-        },
-        undoLabel: `撤销收藏「${hit.word}」`,
-        undoPayload: {
-          action: 'unfavorite_word',
-          wordId: hit.id,
-          word: hit.word,
-          prevFav,
-          prevNote
-        }
-      };
-    },
-    addWordMistake: ({ word, reason }) => {
-      if (!progress.loaded) progress.init();
-      const hit = findAnyWordByText(word) ?? lookupCoreWord(word);
-      if (!hit) {
-        throw new Error(`未在核心词库或扩展生词库中找到单词「${word}」`);
-      }
-      const wasPresent = progress.mistakes.some((item) => item.wordId === hit.id);
-      progress.recordMistake(hit.id, 'study');
-      return {
-        summary: `已将「${hit.word}」加入错题本${reason ? `（${reason}）` : ''}。`,
-        data: {
-          wordId: hit.id,
-          word: hit.word,
-          location: formatWordLocation(hit),
-          isCustom: isCustomWord(hit)
-        },
-        undoLabel: `撤回错词「${hit.word}」`,
-        undoPayload: {
-          action: 'remove_word_mistake',
-          wordId: hit.id,
-          word: hit.word,
-          wasPresent
-        }
-      };
-    },
-    addCustomWord: ({ word, meaning, tier, phonetic, pos, example, note, favorite, mistake }) => {
-      if (!progress.loaded) progress.init();
-      const existingCustom = findCustomWordByText(word);
-      const prevFav = existingCustom ? progress.isWordFavorite(existingCustom.id) : false;
-      const prevNote = existingCustom ? (progress.getWordNote(existingCustom.id) || '') : '';
-      const prevMistakePresent = existingCustom
-        ? progress.mistakes.some((item) => item.wordId === existingCustom.id)
-        : false;
-
-      const existingCore = findCoreWordByText(word);
-      const prevCoreFav = existingCore ? progress.isWordFavorite(existingCore.id) : false;
-      const prevCoreNote = existingCore ? (progress.getWordNote(existingCore.id) || '') : '';
-      const prevCoreMistakePresent = existingCore
-        ? progress.mistakes.some((item) => item.wordId === existingCore.id)
-        : false;
-
-      const wantFavorite = favorite === true;
-      const wantMistake = mistake === true;
-      const result = progress.addCustomWord({
-        word,
-        meaning,
-        tier,
-        phonetic,
-        pos,
-        example,
-        note,
-        source: options?.hasImages ? 'ai_scan' : 'ai_chat',
-        favorite: wantFavorite,
-        mistake: wantMistake
-      });
-      const w = result.word;
-      const loc = formatWordLocation(w);
-
-      if (result.status === 'core_hit') {
-        const extras: string[] = [];
-        if (wantFavorite) extras.push('已收藏');
-        if (wantMistake) extras.push('已入错词本');
-        return {
-          summary: `「${w.word}」属于 2192 核心词库（${loc}）${extras.length ? `，${extras.join('、')}` : ''}。`,
-          data: {
-            status: result.status,
-            wordId: w.id,
-            word: w.word,
-            unit: w.unit,
-            lesson: w.lesson,
-            location: loc,
-            isCustom: false,
-            addedFavorite: Boolean(result.addedFavorite),
-            addedMistake: Boolean(result.addedMistake)
-          },
-          undoLabel: `撤销对核心词「${w.word}」的操作`,
-          undoPayload: {
-            action: 'unfavorite_word',
-            wordId: w.id,
-            word: w.word,
-            prevFav: prevCoreFav,
-            prevNote: prevCoreNote,
-            addedMistake: Boolean(result.addedMistake),
-            prevMistakePresent: prevCoreMistakePresent
-          }
-        };
-      }
-
-      const tierTag = customWordTierLabel(w.tier);
-      if (result.status === 'updated' && result.prevSnapshot) {
-        return {
-          summary: `已更新${tierTag}「${w.word}」：${w.meaning}${wantFavorite ? '（已收藏）' : ''}${wantMistake ? '（已入错词本）' : ''}。`,
-          data: {
-            status: result.status,
-            wordId: w.id,
-            word: w.word,
-            tier: w.tier,
-            tierLabel: tierTag,
-            location: loc,
-            isCustom: true
-          },
-          undoLabel: `恢复${tierTag}「${w.word}」更新前内容`,
-          undoPayload: {
-            action: 'restore_custom_word',
-            prevSnapshot: result.prevSnapshot,
-            prevFav,
-            prevNote,
-            prevMistakePresent
-          }
-        };
-      }
-
-      return {
-        summary: `已新增${tierTag}「${w.word}」：${w.meaning}${wantFavorite ? '（已收藏）' : ''}${wantMistake ? '（已入错词本）' : ''}。`,
-        data: {
-          status: result.status,
-          wordId: w.id,
-          word: w.word,
-          tier: w.tier,
-          tierLabel: tierTag,
-          location: loc,
-          isCustom: true
-        },
-        undoLabel: `撤回新增${tierTag}「${w.word}」`,
-        undoPayload: {
-          action: 'delete_custom_word',
-          wordId: w.id,
-          word: w.word,
-          addedFavorite: Boolean(result.addedFavorite),
-          addedMistake: Boolean(result.addedMistake)
-        }
-      };
-    },
-    favoriteQuestion: ({ passageId, questionId }) => {
-      if (!exam.loaded) exam.init();
-      const targetPassageId = passageId || aiContext.current?.passageId || exam.activePassage?.id || '';
-      if (!targetPassageId) {
-        throw new Error('缺少篇章 ID，请先打开一篇阅读真题。');
-      }
-      const record = exam.archive.find((p) => p.id === targetPassageId);
-      const prevFav = Boolean(record?.favoriteQuestionIds?.includes(questionId));
-      exam.setQuestionFavorite(targetPassageId, questionId, true);
-      return {
-        summary: '已收藏当前阅读题目（防存档淘汰）。',
-        data: { passageId: targetPassageId, questionId },
-        undoLabel: '撤销收藏题目',
-        undoPayload: {
-          action: 'unfavorite_question',
-          passageId: targetPassageId,
-          questionId,
-          prevFav
-        }
-      };
-    },
-    favoritePassage: ({ passageId }) => {
-      if (!exam.loaded) exam.init();
-      const targetPassageId = passageId || aiContext.current?.passageId || exam.activePassage?.id || '';
-      if (!targetPassageId) {
-        throw new Error('缺少篇章 ID。');
-      }
-      const record = exam.archive.find((p) => p.id === targetPassageId);
-      const prevFav = Boolean(record?.favorite);
-      exam.setPassageFavorite(targetPassageId, true);
-      return {
-        summary: `已收藏阅读篇章「${record?.title || targetPassageId}」。`,
-        data: { passageId: targetPassageId },
-        undoLabel: '撤销收藏篇章',
-        undoPayload: {
-          action: 'unfavorite_passage',
-          passageId: targetPassageId,
-          prevFav
-        }
-      };
-    }
-  };
-}
 
 export const useAiRuntimeStore = defineStore('aiRuntime', {
   state: () => ({
@@ -977,7 +129,7 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
     activeSessionId: '' as string,
     /** 跨会话独立运行态（按 sessionId 隔离） */
     sessionRunStates: {} as Record<string, SessionRunState>,
-    /** 兼容镜像字段：同步当前激活会话的运行态，允许旧测试/调用方读取或写入 */
+    /** 兼容镜像字段：同步当前激活会话的运行态 */
     chatRunning: false,
     preferredEngine: 'cloud' as 'cloud' | 'local',
     storyOpen: false,
@@ -998,20 +150,11 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
     initialized: false
   }),
   getters: {
-    /** 置顶优先，其次按 updatedAt 倒序 */
-    sortedSessions: (state): AiChatSession[] => {
-      return [...state.sessions].sort((a, b) => {
-        const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
-        if (pinDiff !== 0) return pinDiff;
-        if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt;
-        return b.createdAt - a.createdAt;
-      });
-    },
+    sortedSessions: (state): AiChatSession[] => sortSessions(state.sessions),
     activeSession: (state): AiChatSession | null => {
       if (!state.sessions.length) return null;
       return state.sessions.find((s) => s.id === state.activeSessionId) ?? state.sessions[0] ?? null;
     },
-    /** 兼容视图：始终映射到当前激活会话消息列表 */
     messages(): AiRuntimeMessage[] {
       return this.activeSession?.messages ?? [];
     },
@@ -1019,7 +162,6 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       const sid = this.activeSession?.id || state.activeSessionId;
       return (sid && state.sessionRunStates[sid]) ? state.sessionRunStates[sid] : createEmptyRunState();
     },
-    /** 兼容视图：始终映射到当前激活会话运行态 */
     phase(): AiChatPhase {
       return this.activeRunState.phase;
     },
@@ -1038,7 +180,6 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
     chatStatusText(): string {
       return this.activeRunState.statusText;
     },
-    /** 所有会话未读汇总（含后台完成的新回复与兼容 unreadChatCount，供悬浮球右上角绿点使用） */
     totalUnreadCount: (state): number => {
       let count = 0;
       for (const s of state.sessions) {
@@ -1046,7 +187,6 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       }
       return Math.max(count, Math.max(0, Number(state.unreadChatCount) || 0));
     },
-    /** 后台正在生成的会话总数 */
     runningSessionCount: (state): number => {
       let count = 0;
       for (const run of Object.values(state.sessionRunStates)) {
@@ -1096,7 +236,6 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
     }
   },
   actions: {
-    /** 确保指定 sessionId 拥有独立运行态槽位 */
     ensureRunState(sessionId: string): SessionRunState {
       if (!this.sessionRunStates[sessionId]) {
         this.sessionRunStates[sessionId] = createEmptyRunState();
@@ -1119,7 +258,6 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       if (!targetId) return this.sessions[0] ?? null;
       return this.sessions.find((s) => s.id === targetId) ?? null;
     },
-    /** 幂等初始化：优先读多会话槽，若不存在则无损迁移旧 ky_v1_chat；同步加载小剧场历史 */
     init() {
       if (this.initialized) return;
       const lab = useLabStore();
@@ -1192,11 +330,9 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
         this.syncActiveSessionToLab();
       }
     },
-    /** 兼容旧调用入口 */
     initFromLab() {
       this.init();
     },
-    /** 将多会话安全落盘到 CHAT_SESSIONS_STORAGE_KEY（严禁任何 Base64 落盘），并回写激活会话兼容视图 */
     persistSessions() {
       const cleanSessions: AiChatSession[] = [];
       for (const sess of this.sessions.slice(0, MAX_SESSIONS_KEEP)) {
@@ -1230,7 +366,6 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
 
       this.syncActiveSessionToLab();
     },
-    /** 将当前激活会话回写 lab.chat（兼容视图，零 Base64） */
     syncActiveSessionToLab() {
       const lab = useLabStore();
       lab.init();
@@ -1249,7 +384,6 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
         saveChat(turns);
       }
     },
-    /** 兼容旧调用名称 */
     syncMessagesToLab() {
       this.persistSessions();
     },
@@ -1260,7 +394,6 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       const created = createBlankSession(title, Date.now());
       this.sessions.unshift(created);
       if (this.sessions.length > MAX_SESSIONS_KEEP) {
-        // 优先保留置顶和运行中会话
         const dropIdx = [...this.sessions]
           .reverse()
           .findIndex((s) => s.id !== created.id && !s.pinned && !this.isSessionRunning(s.id));
@@ -1327,8 +460,7 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
 
       this.sessions.splice(idx, 1);
       delete this.sessionRunStates[sessionId];
-      sessionRunSeqMap.delete(sessionId);
-      sessionFollowUpSeqMap.delete(sessionId);
+      clearSessionSeqs(sessionId);
 
       if (candidateImageIds.length > 0) {
         const stillReferenced = collectReferencedImageIds(this.sessions);
@@ -1409,7 +541,6 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
         this.persistSessions();
       }
     },
-    /** 打开悬浮球并立即按 mode 清除对应未读 */
     openOrb(mode?: AiOrbMode, prompt?: string) {
       this.init();
       if (mode === 'chat' || mode === 'story') {
@@ -1425,7 +556,6 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
         this.unreadStoryCount = 0;
       }
     },
-    /** 仅隐藏 UI，绝不中断任何后台任务 */
     closeOrb() {
       this.orbOpen = false;
     },
@@ -1437,7 +567,6 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
         this.unreadStoryCount = 0;
       }
     },
-    /** 进入/离开 AI Tab；仅当 fullScreenChatVisible 为 true 时才清空当前会话未读 */
     setFullScreenAiActive(active: boolean, options?: { chatVisible?: boolean }) {
       this.fullScreenAiActive = active;
       if (!active) {
@@ -1450,7 +579,6 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
         this.clearActiveSessionUnread();
       }
     },
-    /** 精确标记全屏聊天界面是否可见（仅 tab === 1 && AiPanel view === 'chat' 时为 true） */
     setFullScreenChatVisible(visible: boolean) {
       this.fullScreenChatVisible = Boolean(visible);
       if (this.fullScreenChatVisible) {
@@ -1547,14 +675,12 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       this.storyMinimized = false;
       this.unreadStoryCount = 0;
     },
-    /** 最小化到悬浮球，不中止生成 */
     minimizeStoryToOrb() {
       this.storyOpen = false;
       this.storyGlobalOpen = false;
       this.storyMinimized = true;
       this.openOrb('story');
     },
-    /** 隐藏弹窗，若仍在生成中自动转后台运行不中断 */
     closeStoryModal() {
       this.storyOpen = false;
       this.storyGlobalOpen = false;
@@ -1563,7 +689,6 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       }
     },
 
-    /** 仅中止指定/当前会话的运行中请求，绝不影响其他后台并发会话 */
     cancelActiveRequest(sessionId?: string) {
       const sid = sessionId || this.activeSessionId;
       if (!sid) return;
@@ -1573,8 +698,7 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       nextSessionFollowUpSeq(sid);
       abortSessionFetch(sid);
 
-      const hadNativeStream = activeCloudStreamSessions.has(sid);
-      activeCloudStreamSessions.delete(sid);
+      const hadNativeStream = consumeActiveCloudStream(sid);
       if (wasRunning && hadNativeStream) {
         void cancelCloudStream(sid);
       }
@@ -1601,11 +725,9 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       }
       this.persistSessions();
     },
-    /** 兼容旧方法名 */
     stopChat(sessionId?: string) {
       this.cancelActiveRequest(sessionId);
     },
-    /** 判定某会话完成回复时是否应点亮未读 */
     recordSessionUnreadIfNotViewing(sessionId: string) {
       const session = this.findSession(sessionId);
       if (!session) return;
@@ -1614,13 +736,11 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       session.unread = !viewingThisSession;
       this.syncUnreadChatCount();
     },
-    /** 兼容旧调用名称：后台完成对话时按当前是否正在查看聊天视图更新未读 */
     recordChatUnreadIfHidden(sessionId?: string) {
       this.init();
       this.recordSessionUnreadIfNotViewing(sessionId || this.activeSessionId);
       this.persistSessions();
     },
-    /** 在完成一次后台小剧场任务时判断是否点亮未读绿点 */
     recordStoryUnreadIfHidden() {
       const viewingStory = this.storyOpen || (this.orbOpen && this.orbMode === 'story');
       if (viewingStory) {
@@ -1740,7 +860,6 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
         ...(attachedImages.length > 0 ? { images: attachedImages } : {})
       };
 
-      // 多模态识图前置门控：携带图片但当前模型/配置不支持识图时，绝不发送无效图片导致 400
       if (attachedImages.length > 0 && !visionStatus.supported) {
         const reason = visionStatus.reason || '当前模型不支持多模态识图，请切换支持识图的云端模型（如 Gemini / GPT-4o / Claude / Qwen-VL）或在配置中开启识图能力。';
         session.messages.push(userMsg, {
@@ -1781,7 +900,6 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       const currentRun = nextSessionRunSeq(targetSessionId);
       nextSessionFollowUpSeq(targetSessionId);
 
-      // 历史对话（发给模型前先清洗助手气泡；保留图片引用用于多模态/降级组装）
       const historyTurns: ChatTurn[] = session.messages
         .filter((m) => !m.pending && !m.failed && (m.content.trim().length > 0 || (m.images && m.images.length > 0)))
         .slice(-CHAT_CONTEXT)
@@ -1817,9 +935,7 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       session.updatedAt = Date.now();
       session.unread = false;
 
-      // 通过数组末尾元素拿到响应式代理引用
       const targetMsg = session.messages[session.messages.length - 1];
-
       const mergeSources = (incoming: AiRuntimeSource[]) => {
         if (!incoming.length) return;
         const existing = Array.isArray(targetMsg.sources) ? [...targetMsg.sources] : [];
@@ -1842,19 +958,14 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       this.syncCompatRunState();
 
       const visionEnabled = engine === 'cloud' && visionStatus.supported;
-      // 仅在内存加载图片 dataUrl（请求结束后随局部变量释放，绝不落盘）
       const imageDataUrls = visionEnabled
         ? await loadImageDataUrlsMap(allContextTurns)
         : new Map<string, string>();
       if (currentRun !== getSessionRunSeq(targetSessionId)) return false;
 
-      const multimodalOpts = {
-        visionEnabled,
-        imageDataUrls
-      };
       const apiMessages: AgentMessage[] = allContextTurns.map((turn) => ({
         role: turn.role,
-        content: formatTurnContentForApi(turn, multimodalOpts)
+        content: formatTurnContentForApi(turn, { visionEnabled, imageDataUrls })
       }));
 
       const basePrompt = lab.systemPrompt || readSystemPrompt();
@@ -1869,535 +980,40 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       const maxTokens = options?.source === 'orb'
         ? settings.resolvedCloudMaxTokens('orb')
         : settings.resolvedCloudMaxTokens('chat');
-      const hasImagesInRequest = imageDataUrls.size > 0;
-      const followUpTimeoutMs = options?.timeoutMs ?? CLOUD_FOLLOWUP_TIMEOUT_MS;
-      const streamTimeoutMs = options?.timeoutMs;
+
+      const execCtx = {
+        targetSessionId,
+        currentRun,
+        targetMsg,
+        runState,
+        cloudConfig,
+        allContextTurns,
+        apiMessages,
+        basePrompt,
+        contextText,
+        aiFeatures: settings.aiFeatures,
+        webSearchReady,
+        visionEnabled,
+        imageDataUrls,
+        maxTokens,
+        resolvedLocalPredict: settings.resolvedLocalPredict,
+        streamTimeoutMs: options?.timeoutMs,
+        followUpTimeoutMs: options?.timeoutMs ?? CLOUD_FOLLOWUP_TIMEOUT_MS,
+        activeToolsCount: activeTools.length,
+        mergeSources,
+        markAiOk: () => lab.markAiOk(),
+        markAiFail: (msg: string) => lab.markAiFail(msg)
+      };
+
       let succeeded = false;
       let shouldGenerateFollowUps = false;
-
-      const sendJsonWithReasoningFallback = async (
-        url: string,
-        headers: Record<string, string>,
-        body: Record<string, unknown>,
-        timeoutMs: number
-      ) => {
-        const res = await postCloudJson(targetSessionId, url, headers, body, timeoutMs);
-        if (
-          !res.ok
-          && ('reasoning_effort' in body || 'thinking' in body)
-          && isUnsupportedReasoningParamError(res.status ?? 0, res.error ?? '')
-        ) {
-          return postCloudJson(targetSessionId, url, headers, stripReasoningEffortParams(body), timeoutMs);
-        }
-        return res;
-      };
-
-      const runStreamingAgentTurn = async (
-        body: Record<string, unknown>,
-        timeoutMs?: number
-      ): Promise<StreamAgentResult> => {
-        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        if (controller) {
-          sessionAbortMap.set(targetSessionId, controller);
-        }
-        activeCloudStreamSessions.add(targetSessionId);
-        const writer = createThrottledContentWriter((text) => {
-          if (currentRun !== getSessionRunSeq(targetSessionId)) return;
-          targetMsg.content = text;
-        });
-        try {
-          return await streamAgentRequest(
-            cloudConfig,
-            body,
-            {
-              onChunk: (_piece, full) => {
-                if (currentRun !== getSessionRunSeq(targetSessionId)) return;
-                runState.phase = 'streaming';
-                runState.activeToolName = '';
-                runState.statusText = '正在回复…';
-                const clean = sanitizeAssistantOutput(full);
-                if (clean) writer.push(clean);
-              },
-              onToolCallStart: () => {
-                if (currentRun !== getSessionRunSeq(targetSessionId)) return;
-                runState.phase = 'tool';
-                runState.statusText = '准备调用工具…';
-              }
-            },
-            {
-              requestId: targetSessionId,
-              ...(timeoutMs ? { timeoutMs } : {}),
-              ...(controller ? { signal: controller.signal } : {})
-            }
-          );
-        } finally {
-          writer.flush();
-          writer.dispose();
-          activeCloudStreamSessions.delete(targetSessionId);
-          if (controller && sessionAbortMap.get(targetSessionId) === controller) {
-            sessionAbortMap.delete(targetSessionId);
-          }
-        }
-      };
-
-      const parseStreamAgentOutcome = (res: StreamAgentResult) =>
-        parseToolCallsFromResponse({
-          choices: [{
-            finish_reason: res.finishReason ?? (res.truncated ? 'length' : 'stop'),
-            message: {
-              role: 'assistant',
-              content: res.text || '',
-              ...(res.toolCalls && res.toolCalls.length > 0 ? { tool_calls: res.toolCalls } : {})
-            }
-          }]
-        });
-
       try {
-        // ── 分支 A：云端 + 零工具极简（严格不发 tools 与工具说明；原生支持多模态流式 + 40ms 批处理节流） ──
-        if (engine === 'cloud' && cloudOk && activeTools.length === 0) {
-          const sysPrompt = buildAgentSystemPrompt(basePrompt, settings.aiFeatures, contextText, {
-            protocol: 'openai',
-            webSearchReady,
-            hasImages: hasImagesInRequest
-          });
-          activeCloudStreamSessions.add(targetSessionId);
-          const writer = createThrottledContentWriter((text) => {
-            if (currentRun !== getSessionRunSeq(targetSessionId)) return;
-            targetMsg.content = text;
-          });
-          let res: Awaited<ReturnType<typeof streamChat>>;
-          try {
-            res = await streamChat(
-              cloudConfig,
-              allContextTurns,
-              sysPrompt,
-              (_piece, full) => {
-                if (currentRun !== getSessionRunSeq(targetSessionId)) return;
-                runState.phase = 'streaming';
-                runState.activeToolName = '';
-                runState.statusText = '正在回复…';
-                writer.push(sanitizeAssistantOutput(full));
-              },
-              {
-                maxTokens,
-                requestId: targetSessionId,
-                visionEnabled,
-                ...(imageDataUrls.size > 0 ? { imageDataUrls } : {}),
-                ...(streamTimeoutMs ? { timeoutMs: streamTimeoutMs } : {})
-              }
-            );
-          } finally {
-            writer.flush();
-            writer.dispose();
-            activeCloudStreamSessions.delete(targetSessionId);
-          }
-          if (currentRun !== getSessionRunSeq(targetSessionId)) return false;
-          const cleanText = sanitizeAssistantOutput(res.text || targetMsg.content || '');
-          if (!res.ok && !cleanText) {
-            targetMsg.failed = true;
-            targetMsg.content = res.error || '云端请求失败，请检查网络或配置。';
-            runState.lastError = targetMsg.content;
-            lab.markAiFail('');
-          } else {
-            targetMsg.content = cleanText || '模型返回了空内容，请点击重试。';
-            targetMsg.failed = !cleanText;
-            targetMsg.truncated = res.truncated === true;
-            if (cleanText) {
-              lab.markAiOk();
-              succeeded = true;
-              shouldGenerateFollowUps = !targetMsg.truncated;
-            } else {
-              runState.lastError = targetMsg.content;
-            }
-          }
-          return succeeded;
-        }
-
-        // ── 分支 B：云端 + 已启用工具（全线真流式 streamAgentRequest + 4 轮工具循环 + 仅 400/422 或空正文降级 streamFallback） ──
-        if (engine === 'cloud' && cloudOk) {
-          const endpoint = resolveEndpoint(cloudConfig);
-          if (!endpoint) {
-            targetMsg.failed = true;
-            targetMsg.content = '还没配置好：请确认联网总开关已打开、接口地址与 Key 有效。';
-            runState.lastError = targetMsg.content;
-            return false;
-          }
-
-          const reqBody = buildAgentRequestBody({
-            messages: apiMessages,
-            model: cloudConfig.model,
-            features: settings.aiFeatures,
-            systemPrompt: basePrompt,
-            contextText,
-            stream: true,
-            protocol: 'openai',
-            webSearchReady,
-            hasImages: hasImagesInRequest,
-            reasoningEffort: cloudConfig.reasoningEffort,
-            apiBase: cloudConfig.apiBase
-          });
-          reqBody.max_tokens = maxTokens;
-
-          const firstRes = await runStreamingAgentTurn(reqBody, streamTimeoutMs);
-          if (currentRun !== getSessionRunSeq(targetSessionId)) return false;
-          if (!firstRes.ok && !firstRes.text && !(firstRes.toolCalls && firstRes.toolCalls.length)) {
-            targetMsg.failed = true;
-            targetMsg.content = firstRes.error || '云端请求失败，请稍后重试。';
-            runState.lastError = targetMsg.content;
-            lab.markAiFail('');
-            return false;
-          }
-
-          const parsed = parseStreamAgentOutcome(firstRes);
-          if (parsed.toolCalls.length === 0) {
-            const cleanReply = sanitizeAssistantOutput(parsed.content || firstRes.text || targetMsg.content || '');
-            targetMsg.content = cleanReply || '模型返回了空内容，请换个问法或点击重试。';
-            targetMsg.failed = !cleanReply;
-            targetMsg.truncated = firstRes.truncated === true;
-            if (cleanReply) {
-              lab.markAiOk();
-              succeeded = true;
-              shouldGenerateFollowUps = !targetMsg.truncated;
-            } else {
-              runState.lastError = targetMsg.content;
-            }
-            return succeeded;
-          }
-
-          // 多轮工具执行（最多 4 轮，单轮工具上限统一为 12）
-          const MAX_TOOL_ROUNDS = 4;
-          const runtime = buildToolRuntime(mergeSources, { hasImages: hasImagesInRequest });
-          const uiReceipts: AiChatReceiptItem[] = [];
-          let latestParsed = parsed;
-          let conversationMessages: AgentMessage[] = [...apiMessages];
-          let lastRoundCalls = parsed.toolCalls.slice(0, MAX_TOOLS_PER_ROUND);
-          let lastRoundReceipts: Array<Awaited<ReturnType<typeof executeAiToolCall>>> = [];
-          let lastRoundAssistantContent = sanitizeAssistantOutput(parsed.content || '');
-          let lastStreamStatus: number | undefined;
-          let lastStreamError = '';
-          let finishedInLoop = false;
-          let finalLoopText = '';
-          let finalLoopTruncated = false;
-
-          for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
-            const roundCalls = latestParsed.toolCalls.slice(0, MAX_TOOLS_PER_ROUND);
-            if (!roundCalls.length) break;
-
-            runState.phase = 'tool';
-            runState.statusText = round > 0 ? `正在执行第 ${round + 1} 轮工具…` : '正在执行工具…';
-            const roundReceipts: Array<Awaited<ReturnType<typeof executeAiToolCall>>> = [];
-            for (const call of roundCalls) {
-              runState.activeToolName = call.name;
-              const rc = await executeAiToolCall(
-                { name: call.name, arguments: call.arguments },
-                settings.aiFeatures,
-                runtime
-              );
-              roundReceipts.push(rc);
-              const rcData = rc.data && typeof rc.data === 'object' ? (rc.data as Record<string, unknown>) : null;
-              const rcUndo = rc.undoPayload && typeof rc.undoPayload === 'object' ? rc.undoPayload : null;
-              const targetWordRaw = typeof rcData?.word === 'string'
-                ? rcData.word.trim()
-                : (typeof rcUndo?.word === 'string' ? rcUndo.word.trim() : '');
-              const targetWordIdRaw = Number(rcData?.wordId ?? rcUndo?.wordId);
-              const targetTierRaw = rcData?.tier === 'extended' || rcData?.tier === 'beyond' ? rcData.tier : undefined;
-              uiReceipts.push({
-                id: makeId('rc'),
-                toolId: rc.toolId,
-                group: rc.group,
-                ok: rc.ok,
-                summary: rc.summary,
-                ...(rc.blocked ? { blocked: true } : {}),
-                ...(rc.undoLabel ? { undoLabel: rc.undoLabel } : {}),
-                ...(rc.undoPayload ? { undoPayload: rc.undoPayload } : {}),
-                ...(targetWordRaw ? { targetWord: targetWordRaw } : {}),
-                ...(Number.isFinite(targetWordIdRaw) && targetWordIdRaw > 0 ? { targetWordId: Math.floor(targetWordIdRaw) } : {}),
-                ...(targetTierRaw ? { targetTier: targetTierRaw } : {}),
-                undone: false
-              });
-              if (currentRun !== getSessionRunSeq(targetSessionId)) return false;
-              targetMsg.receipts = [...uiReceipts];
-            }
-
-            lastRoundCalls = roundCalls;
-            lastRoundReceipts = roundReceipts;
-            lastRoundAssistantContent = sanitizeAssistantOutput(latestParsed.content || '');
-
-            runState.phase = 'thinking';
-            runState.activeToolName = '';
-            runState.statusText = '正在整理分析…';
-            const openaiCalls = roundCalls.map((c, idx) => ({
-              id: c.id || `call_${round}_${idx}`,
-              type: 'function',
-              function: {
-                name: c.name,
-                arguments: typeof c.rawArguments === 'string' && c.rawArguments.trim()
-                  ? c.rawArguments
-                  : JSON.stringify(c.arguments || {})
-              }
-            }));
-            const toolReplyMessages: AgentMessage[] = roundCalls.map((call, idx) => {
-              const rc = roundReceipts[idx];
-              return {
-                role: 'tool',
-                tool_call_id: call.id || `call_${round}_${idx}`,
-                name: call.name,
-                content: JSON.stringify({
-                  ok: rc?.ok ?? false,
-                  summary: rc?.summary ?? '',
-                  ...(rc?.data !== undefined ? { data: rc.data } : {}),
-                  ...(rc?.error ? { error: rc.error } : {})
-                })
-              };
-            });
-            const nextMessages: AgentMessage[] = [
-              ...conversationMessages,
-              {
-                role: 'assistant',
-                content: lastRoundAssistantContent || null,
-                tool_calls: openaiCalls
-              },
-              ...toolReplyMessages
-            ];
-            const nextBody = buildAgentRequestBody({
-              messages: nextMessages,
-              model: cloudConfig.model,
-              features: settings.aiFeatures,
-              systemPrompt: basePrompt,
-              contextText,
-              stream: true,
-              protocol: 'openai',
-              webSearchReady,
-              hasImages: hasImagesInRequest,
-              reasoningEffort: cloudConfig.reasoningEffort,
-              apiBase: cloudConfig.apiBase
-            });
-            nextBody.max_tokens = maxTokens;
-            // 最后一轮禁止再发起工具调用，直接流式输出最终总结
-            if (round === MAX_TOOL_ROUNDS - 1) {
-              delete nextBody.tools;
-              delete nextBody.tool_choice;
-            }
-
-            const nextRes = await runStreamingAgentTurn(nextBody, streamTimeoutMs ?? followUpTimeoutMs);
-            if (currentRun !== getSessionRunSeq(targetSessionId)) return false;
-
-            if (!nextRes.ok && !nextRes.text && !(nextRes.toolCalls && nextRes.toolCalls.length)) {
-              lastStreamStatus = nextRes.status;
-              lastStreamError = nextRes.error || '';
-              break;
-            }
-
-            const nextParsed = parseStreamAgentOutcome(nextRes);
-            if (round < MAX_TOOL_ROUNDS - 1 && nextParsed.toolCalls.length > 0) {
-              conversationMessages = nextMessages;
-              latestParsed = nextParsed;
-              continue;
-            }
-
-            const cleanFinal = sanitizeAssistantOutput(nextParsed.content || nextRes.text || '');
-            if (cleanFinal) {
-              finalLoopText = cleanFinal;
-              finalLoopTruncated = nextRes.truncated === true;
-              finishedInLoop = true;
-            } else {
-              lastStreamStatus = nextRes.status;
-              lastStreamError = nextRes.error || '汇总流式返回空内容';
-            }
-            break;
-          }
-
-          if (finishedInLoop) {
-            targetMsg.content = finalLoopText;
-            targetMsg.truncated = finalLoopTruncated;
-            lab.markAiOk();
-            succeeded = true;
-            shouldGenerateFollowUps = !targetMsg.truncated;
-            return succeeded;
-          }
-
-          // 仅当服务端拒收流式 role: 'tool'（HTTP 400/422）或返回空文本/异常时，降级走 runToolFollowUp（仅配对当轮调用与当轮回执）
-          runState.phase = 'thinking';
-          runState.activeToolName = '';
-          runState.statusText = '正在整理分析…';
-          const rejectedToolRole = lastStreamStatus === 400 || lastStreamStatus === 422;
-          const outcome = await runToolFollowUp(
-            {
-              apiMessages: conversationMessages,
-              assistantContent: lastRoundAssistantContent,
-              toolCalls: lastRoundCalls,
-              receipts: lastRoundReceipts,
-              model: cloudConfig.model,
-              features: settings.aiFeatures,
-              systemPrompt: basePrompt,
-              contextText,
-              maxTokens,
-              reasoningEffort: cloudConfig.reasoningEffort,
-              apiBase: cloudConfig.apiBase
-            },
-            {
-              isCancelled: () => currentRun !== getSessionRunSeq(targetSessionId),
-              postStandardFollowUp: (body) => {
-                if (rejectedToolRole) {
-                  return Promise.resolve({
-                    ok: false,
-                    status: lastStreamStatus,
-                    error: lastStreamError || '服务端不支持流式 role: tool，自动切流式降级总结'
-                  });
-                }
-                return sendJsonWithReasoningFallback(endpoint.url, endpoint.headers, body, followUpTimeoutMs);
-              },
-              streamFallback: async (messages, fallbackSys) => {
-                activeCloudStreamSessions.add(targetSessionId);
-                const writer = createThrottledContentWriter((text) => {
-                  if (currentRun !== getSessionRunSeq(targetSessionId)) return;
-                  targetMsg.content = text;
-                });
-                try {
-                  return await streamChat(
-                    cloudConfig,
-                    messages.map((m) => ({
-                      role: m.role,
-                      content: m.content,
-                      at: Date.now()
-                    })),
-                    fallbackSys,
-                    (_piece, full) => {
-                      if (currentRun !== getSessionRunSeq(targetSessionId)) return;
-                      runState.phase = 'streaming';
-                      runState.activeToolName = '';
-                      runState.statusText = '正在回复…';
-                      writer.push(sanitizeAssistantOutput(full));
-                    },
-                    { maxTokens, requestId: targetSessionId, ...(streamTimeoutMs ? { timeoutMs: streamTimeoutMs } : {}) }
-                  );
-                } finally {
-                  writer.flush();
-                  writer.dispose();
-                  activeCloudStreamSessions.delete(targetSessionId);
-                }
-              }
-            }
-          );
-
-          if (currentRun !== getSessionRunSeq(targetSessionId)) return false;
-          const cleanOutcome = sanitizeAssistantOutput(outcome.content || '');
-          targetMsg.content = cleanOutcome || '工具已执行，但汇总回复为空，请点击重试。';
-          targetMsg.truncated = outcome.truncated;
-          if (outcome.ok && cleanOutcome) {
-            lab.markAiOk();
-            succeeded = true;
-            shouldGenerateFollowUps = !targetMsg.truncated;
-          } else {
-            targetMsg.failed = !cleanOutcome;
-            if (targetMsg.failed) runState.lastError = targetMsg.content;
-            lab.markAiFail('');
-          }
-          return succeeded;
-        }
-
-        // ── 分支 C：本地 GGUF 模型（严守 runLocalExclusive；带图历史自动降级为纯文本占位） ──
-        if (localOk) {
-          const sysPrompt = buildAgentSystemPrompt(basePrompt, settings.aiFeatures, contextText, {
-            protocol: 'text',
-            webSearchReady,
-            hasImages: false
-          });
-          const flatPrompt = [
-            sysPrompt,
-            ...allContextTurns.map((turn) => {
-              const textContent = formatTurnContentForApi(turn, { visionEnabled: false });
-              return `${turn.role === 'user' ? '用户' : '助教'}：${typeof textContent === 'string' ? textContent : ''}`;
-            }),
-            '助教：'
-          ].join('\n\n');
-
-          const localWriter = createThrottledContentWriter((text) => {
-            if (currentRun !== getSessionRunSeq(targetSessionId)) return;
-            targetMsg.content = text;
-          });
-          let res: Awaited<ReturnType<typeof localGenerateStream>>;
-          try {
-            res = await runLocalExclusive(() =>
-              localGenerateStream(
-                flatPrompt,
-                (_piece, full) => {
-                  if (currentRun !== getSessionRunSeq(targetSessionId)) return;
-                  runState.phase = 'streaming';
-                  runState.activeToolName = '';
-                  runState.statusText = '本地生成中…';
-                  localWriter.push(sanitizeAssistantOutput(full));
-                },
-                { maxTokens: settings.resolvedLocalPredict }
-              )
-            );
-          } finally {
-            localWriter.flush();
-            localWriter.dispose();
-          }
-          if (currentRun !== getSessionRunSeq(targetSessionId)) return false;
-
-          const finalText = (res.text || targetMsg.content || '').trim();
-          if (!res.ok && !finalText) {
-            targetMsg.failed = true;
-            targetMsg.content = res.error || '本地模型推理失败，请重试。';
-            runState.lastError = targetMsg.content;
-            return false;
-          }
-
-          if (activeTools.length > 0) {
-            const parsed = parseToolCallsFromResponse(finalText);
-            if (parsed.toolCalls.length > 0) {
-              runState.phase = 'tool';
-              runState.statusText = '正在执行工具…';
-              const runtime = buildToolRuntime(mergeSources, { hasImages: false });
-              const uiReceipts: AiChatReceiptItem[] = [];
-              for (const call of parsed.toolCalls.slice(0, MAX_TOOLS_PER_ROUND)) {
-                runState.activeToolName = call.name;
-                const rc = await executeAiToolCall(
-                  { name: call.name, arguments: call.arguments },
-                  settings.aiFeatures,
-                  runtime
-                );
-                const rcData = rc.data && typeof rc.data === 'object' ? (rc.data as Record<string, unknown>) : null;
-                const rcUndo = rc.undoPayload && typeof rc.undoPayload === 'object' ? rc.undoPayload : null;
-                const targetWordRaw = typeof rcData?.word === 'string'
-                  ? rcData.word.trim()
-                  : (typeof rcUndo?.word === 'string' ? rcUndo.word.trim() : '');
-                const targetWordIdRaw = Number(rcData?.wordId ?? rcUndo?.wordId);
-                const targetTierRaw = rcData?.tier === 'extended' || rcData?.tier === 'beyond' ? rcData.tier : undefined;
-                uiReceipts.push({
-                  id: makeId('rc'),
-                  toolId: rc.toolId,
-                  group: rc.group,
-                  ok: rc.ok,
-                  summary: rc.summary,
-                  ...(rc.blocked ? { blocked: true } : {}),
-                  ...(rc.undoLabel ? { undoLabel: rc.undoLabel } : {}),
-                  ...(rc.undoPayload ? { undoPayload: rc.undoPayload } : {}),
-                  ...(targetWordRaw ? { targetWord: targetWordRaw } : {}),
-                  ...(Number.isFinite(targetWordIdRaw) && targetWordIdRaw > 0 ? { targetWordId: Math.floor(targetWordIdRaw) } : {}),
-                  ...(targetTierRaw ? { targetTier: targetTierRaw } : {}),
-                  undone: false
-                });
-              }
-              if (currentRun !== getSessionRunSeq(targetSessionId)) return false;
-              targetMsg.receipts = uiReceipts;
-              targetMsg.content = sanitizeAssistantOutput(parsed.content) || uiReceipts.map((r) => r.summary).join('\n');
-              targetMsg.truncated = false;
-              succeeded = true;
-              return true;
-            }
-          }
-
-          targetMsg.content = sanitizeAssistantOutput(finalText) || finalText;
-          targetMsg.truncated = res.truncated === true;
-          succeeded = true;
-          shouldGenerateFollowUps = !targetMsg.truncated;
-          return true;
-        }
-
-        return false;
+        const result = (engine === 'cloud' && cloudOk)
+          ? (activeTools.length === 0 ? await runCloudMinimalChat(execCtx) : await runCloudAgentChat(execCtx))
+          : (localOk ? await runLocalModelChat(execCtx) : { succeeded: false, shouldGenerateFollowUps: false });
+        succeeded = result.succeeded;
+        shouldGenerateFollowUps = result.shouldGenerateFollowUps;
+        return succeeded;
       } catch (err) {
         if (currentRun !== getSessionRunSeq(targetSessionId)) return false;
         targetMsg.failed = true;
@@ -2487,7 +1103,7 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       let succeeded = false;
       try {
         if (engine === 'cloud' && cloudOk) {
-          activeCloudStreamSessions.add(session.id);
+          markCloudStreamActive(session.id);
           const writer = createThrottledContentWriter((text) => {
             if (currentRun !== getSessionRunSeq(session.id)) return;
             msg.content = text;
@@ -2511,7 +1127,7 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
           } finally {
             writer.flush();
             writer.dispose();
-            activeCloudStreamSessions.delete(session.id);
+            unmarkCloudStreamActive(session.id);
           }
           if (currentRun !== getSessionRunSeq(session.id)) return false;
           const cleanResText = sanitizeAssistantOutput(res.text || '');
@@ -2627,66 +1243,8 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       const rc = msg?.receipts?.find((r) => r.id === receiptId);
       if (!rc || rc.undone || !rc.undoPayload) return false;
 
-      const progress = useProgressStore();
-      const exam = useExamStore();
-      const payload = rc.undoPayload;
-      const action = String(payload.action || '');
-
       try {
-        if (action === 'unfavorite_word') {
-          const wordId = Number(payload.wordId)
-            || findAnyWordByText(String(payload.word || ''))?.id
-            || lookupCoreWord(String(payload.word || ''))?.id;
-          if (wordId) {
-            const prevFav = Boolean(payload.prevFav);
-            const prevNote = typeof payload.prevNote === 'string' ? payload.prevNote : '';
-            progress.setWordFavorite(wordId, prevFav, prevNote || undefined);
-            if (prevFav) progress.setWordNote(wordId, prevNote);
-            if (payload.addedMistake && !payload.prevMistakePresent) {
-              progress.removeMistake(wordId);
-            }
-          }
-        } else if (action === 'remove_word_mistake') {
-          const wordId = Number(payload.wordId)
-            || findAnyWordByText(String(payload.word || ''))?.id
-            || lookupCoreWord(String(payload.word || ''))?.id;
-          if (wordId && !payload.wasPresent) {
-            progress.removeMistake(wordId);
-          }
-        } else if (action === 'delete_custom_word' || action === 'remove_custom_word') {
-          const wordId = Number(payload.wordId) || findCustomWordByText(String(payload.word || ''))?.id;
-          if (wordId) {
-            progress.removeCustomWord(wordId);
-          }
-        } else if (action === 'restore_custom_word') {
-          const prevSnapshot = payload.prevSnapshot as CustomWordItem | undefined;
-          if (prevSnapshot && typeof prevSnapshot === 'object' && Number(prevSnapshot.id) > 0) {
-            progress.restoreCustomWordSnapshot(prevSnapshot);
-            const wordId = Number(prevSnapshot.id);
-            const prevFav = Boolean(payload.prevFav);
-            const prevNote = typeof payload.prevNote === 'string' ? payload.prevNote : '';
-            progress.setWordFavorite(wordId, prevFav, prevNote || undefined);
-            if (prevFav) progress.setWordNote(wordId, prevNote);
-            const prevMistakePresent = Boolean(payload.prevMistakePresent);
-            const currentlyMistake = progress.mistakes.some((item) => item.wordId === wordId);
-            if (!prevMistakePresent && currentlyMistake) {
-              progress.removeMistake(wordId);
-            } else if (prevMistakePresent && !currentlyMistake) {
-              progress.recordMistake(wordId, 'study');
-            }
-          }
-        } else if (action === 'unfavorite_question') {
-          const passageId = String(payload.passageId || '');
-          const questionId = String(payload.questionId || '');
-          if (passageId && questionId) {
-            exam.setQuestionFavorite(passageId, questionId, Boolean(payload.prevFav));
-          }
-        } else if (action === 'unfavorite_passage') {
-          const passageId = String(payload.passageId || '');
-          if (passageId) {
-            exam.setPassageFavorite(passageId, Boolean(payload.prevFav));
-          }
-        }
+        applyUndoReceiptPayload(rc.undoPayload);
         rc.undone = true;
         this.persistSessions();
         uni.showToast({ title: '已撤销该操作', icon: 'success' });
