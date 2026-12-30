@@ -212,6 +212,7 @@
             maxlength="120"
             placeholder="例如：近未来城市算法审计 / 传统博物馆数字化转型"
             aria-label="世界观"
+            @input="form.fromRandomRoll = false"
           />
 
           <text class="ecm-label ecm-label-gap">主角 / 切入对象（选填）</text>
@@ -221,6 +222,7 @@
             maxlength="60"
             placeholder="例如：公共政策研究员林然 / 策展人周明"
             aria-label="主角"
+            @input="form.fromRandomRoll = false"
           />
 
           <text class="ecm-label ecm-label-gap">核心冲突 / 情节梗概（选填）</text>
@@ -267,6 +269,13 @@
                 @click="clearSelectedLoreCards"
               >
                 <text>清空</text>
+              </button>
+              <button
+                v-if="autoWebLoreCount > 0"
+                class="ecm-lore-expand-btn is-clean"
+                @click="onCleanAutoWebLoreCards"
+              >
+                <text>清理旧缓存({{ autoWebLoreCount }})</text>
               </button>
               <button
                 class="ecm-lore-expand-btn is-create"
@@ -406,7 +415,7 @@
                 </view>
               </view>
             </view>
-            <text v-else class="ecm-preset-empty">还没有本地设定卡。点击右上角「+ 新建」，或在联网查设开启时自动收录。</text>
+            <text v-else class="ecm-preset-empty">还没有自定义角色卡。点击右上角「+ 新建」手动添加；随机摇梗仅作当次临时设定，不会混入角色卡库。</text>
           </view>
         </view>
       </view>
@@ -437,6 +446,7 @@ import {
   DEFAULT_EXAM_CUSTOM_CONFIG,
   findLoreCardByKeyword,
   formatLoreContextBlock,
+  isRandomSeedKeyword,
   pickNextRandomScenario,
   RANDOM_SCENARIO_SEEDS,
   resolveSelectedLoreCards,
@@ -559,11 +569,22 @@ const loreBudgetRatio = computed(() => {
   return Math.min(1, Math.max(0, loreBudgetPreview.value.totalChars / max));
 });
 
+const autoWebLoreCount = computed(() =>
+  exam.loreCards.filter((card) => card.source === 'web').length
+);
+
+const isTempRandomForm = computed(() => {
+  if (form.fromRandomRoll === true) return true;
+  const kws = [form.protagonist, form.worldview].map((s) => String(s ?? '').trim()).filter(Boolean);
+  return kws.length > 0 && kws.every((k) => isRandomSeedKeyword(k));
+});
+
 const unmatchedKeywords = computed<string[]>(() => {
+  if (isTempRandomForm.value) return [];
   const out: string[] = [];
   for (const raw of [form.protagonist, form.worldview]) {
     const kw = String(raw ?? '').trim();
-    if (kw.length < 2) continue;
+    if (kw.length < 2 || isRandomSeedKeyword(kw)) continue;
     if (findLoreCardByKeyword(effectiveLoreCards.value, kw)) continue;
     if (findLoreCardByKeyword(exam.loreCards, kw)) continue;
     if (!out.includes(kw)) out.push(kw);
@@ -583,15 +604,18 @@ const webSearchReady = computed(() =>
 );
 
 const unmatchedWebHint = computed(() => {
+  if (isTempRandomForm.value) {
+    return '当前为「随机摇梗」临时题材，仅本次出题生效，不会自动联网或写入你的角色卡库。';
+  }
   if (unmatchedKeywords.value.length === 0) return '';
   const joined = unmatchedKeywords.value.map((k) => `「${k}」`).join('、');
   if (webSearchReady.value) {
-    return `输入框中的 ${joined} 未命中本地卡，生成时将自动联网补全并缓存。`;
+    return `输入框中的 ${joined} 仅作本次临时联网参考，不会自动混入自定义角色卡库（如需长期复用请点「+ 新建」）。`;
   }
   if (settings.aiFeatures.webSearchLore !== true) {
-    return `输入框中的 ${joined} 未命中本地卡（联网查设已关闭，可手动新建设定卡）。`;
+    return `输入框中的 ${joined} 未命中自定义角色卡（可点「+ 新建」长期保存）。`;
   }
-  return `输入框中的 ${joined} 未命中本地卡（开启联网总开关与搜索 API 后可自动查设）。`;
+  return `输入框中的 ${joined} 未命中自定义角色卡（可点「+ 新建」长期保存，或开启联网查设作当次临时参考）。`;
 });
 
 const loreStatus = computed<{ kind: 'hit' | 'ready' | 'warn'; tag: string; text: string }>(() => {
@@ -599,43 +623,37 @@ const loreStatus = computed<{ kind: 'hit' | 'ready' | 'warn'; tag: string; text:
     const hasUnmatched = unmatchedKeywords.value.length > 0;
     return {
       kind: 'hit',
-      tag: hasUnmatched ? '已选多卡 · 混合' : '多卡缓存已就绪',
+      tag: hasUnmatched ? '已选角色卡 · 混合' : '自定义角色卡就绪',
       text: hasUnmatched
-        ? `已备妥 ${effectiveLoreCards.value.length} 张本地设定卡，其余关键词按联网配置补全。`
-        : `已备妥 ${effectiveLoreCards.value.length} 张本地设定卡，本次出题零联网消耗。`
+        ? `已选用 ${effectiveLoreCards.value.length} 张自定义角色卡，其余输入仅作本次临时参考。`
+        : `已选用 ${effectiveLoreCards.value.length} 张自定义角色卡，本次出题零联网消耗。`
+    };
+  }
+  if (isTempRandomForm.value) {
+    return {
+      kind: 'ready',
+      tag: '临时随机设定',
+      text: '随机摇出的方向仅本次出题有效，绝不污染你的自定义角色卡库。'
     };
   }
   if (!form.protagonist.trim() && !form.worldview.trim()) {
-    return webSearchReady.value
-      ? {
-        kind: 'ready',
-        tag: '联网查设就绪',
-        text: '可多选下方本地设定卡，或在主角/世界观填入关键词自动联网查设。'
-      }
-      : {
-        kind: 'warn',
-        tag: '可选多卡设定',
-        text: '可勾选下方本地设定卡，或开启联网总开关与搜索 API 自动补全角色背景。'
-      };
+    return {
+      kind: 'ready',
+      tag: '自定义角色卡库',
+      text: '此处仅保存你手动新建的角色设定；勾选下方卡片即可注入出题上下文。'
+    };
   }
   if (webSearchReady.value) {
     return {
       kind: 'ready',
-      tag: '联网查设就绪',
-      text: '本地暂无匹配卡；生成时将自动联网查设并缓存到本地。'
-    };
-  }
-  if (settings.aiFeatures.webSearchLore !== true) {
-    return {
-      kind: 'warn',
-      tag: '查设已关闭',
-      text: '当前预设未开启「角色/世界观联网查设」，可在设置开启或手动添加本地设定卡。'
+      tag: '临时联网参考',
+      text: '将仅作本次临时联网参考，不会自动写入你的角色卡库。'
     };
   }
   return {
     kind: 'warn',
-    tag: '未开联网查设',
-    text: '需先开启联网总开关与搜索 API 才能自动查设，也可点击右侧手动添加设定卡。'
+    tag: '仅本次生效',
+    text: '当前设定仅用于本次出题；如需长期保留角色，请点右上角「+ 新建」。'
   };
 });
 
@@ -670,6 +688,7 @@ function applyConfigToForm(cfg?: ExamCustomConfig | null) {
   form.protagonist = source.protagonist || '';
   form.plot = source.plot || '';
   form.embedMistakes = typeof source.embedMistakes === 'boolean' ? source.embedMistakes : true;
+  form.fromRandomRoll = source.fromRandomRoll === true;
   form.selectedLoreCardIds = filterValidLoreIds(source.selectedLoreCardIds);
   form.clozeBlankCount = source.clozeBlankCount === 20 ? 20 : 10;
   form.newTypeSubtype = source.newTypeSubtype === 'matching' ? 'matching' : 'headings';
@@ -687,6 +706,7 @@ function snapshotForm(): ExamCustomConfig {
     protagonist: form.protagonist.trim(),
     plot: form.plot.trim(),
     embedMistakes: form.embedMistakes,
+    ...(isTempRandomForm.value ? { fromRandomRoll: true } : {}),
     ...(cleanedLoreIds.length > 0 ? { selectedLoreCardIds: cleanedLoreIds } : {}),
     ...(form.clozeBlankCount ? { clozeBlankCount: form.clozeBlankCount } : {}),
     ...(form.newTypeSubtype ? { newTypeSubtype: form.newTypeSubtype } : {}),
@@ -720,11 +740,22 @@ function onRandomScenario() {
   }
   recentScenarioKeys.push(key);
   config.embedMistakes = form.embedMistakes;
+  config.fromRandomRoll = true;
   config.selectedLoreCardIds = [];
   applyConfigToForm(config);
+  form.fromRandomRoll = true;
   form.selectedLoreCardIds = [];
   uni.showToast({
-    title: `已摇出新梗（${recentScenarioKeys.length}/${RANDOM_SCENARIO_SEEDS.length}）`,
+    title: `已摇出临时新梗（${recentScenarioKeys.length}/${RANDOM_SCENARIO_SEEDS.length}）`,
+    icon: 'none'
+  });
+}
+
+function onCleanAutoWebLoreCards() {
+  const removed = exam.clearAutoCachedLoreCards();
+  form.selectedLoreCardIds = filterValidLoreIds(form.selectedLoreCardIds);
+  uni.showToast({
+    title: removed > 0 ? `已清理 ${removed} 条旧联网缓存卡` : '暂无旧联网缓存卡',
     icon: 'none'
   });
 }
@@ -1336,6 +1367,11 @@ watch(
 .ecm-lore-expand-btn.is-create {
   border-color: rgba(var(--accent-rgb), 0.34);
   background: rgba(var(--accent-rgb), 0.12);
+}
+.ecm-lore-expand-btn.is-clean {
+  border-color: rgba(215, 76, 100, 0.34);
+  background: rgba(215, 76, 100, 0.10);
+  color: var(--danger);
 }
 .ecm-lore-expand-btn::after { border: 0; }
 

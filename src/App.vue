@@ -403,7 +403,7 @@ html.keyboard-open .composer {
    设置页的 AI 配置弹窗、单词页备份输入框也会弹键盘，但走的是下面的
    keyboard-open 通用规则，不该被压成一屏。 */
 html.keyboard-chat,
-html.keyboard-chat body { overflow: hidden; }
+html.keyboard-chat body { overflow: hidden; overscroll-behavior: none; }
 html.keyboard-chat body {
   position: fixed;
   inset: 0;
@@ -412,43 +412,84 @@ html.keyboard-chat body {
 }
 html.keyboard-chat uni-page-body,
 html.keyboard-chat uni-page { overflow: hidden; }
+/* 全屏 AI 键盘展开态：将整条外层视口链彻底锁死在物理视口 0..100%，
+   严禁外层滚动把底部输入框拖上屏幕顶部；同时去掉 .page 顶内边距，
+   让内部 .ai-page .page-content 从 y=0 通顶铺满（靠内部 padding-top 留出初始顶距），
+   彻底消除状态栏下沿/图标顶边的生硬水平裁切线。 */
+html.keyboard-ai-full,
+html.keyboard-ai-full body,
+html.keyboard-ai-full #app,
+html.keyboard-ai-full uni-app,
+html.keyboard-ai-full uni-page,
+html.keyboard-ai-full uni-page-wrapper,
+html.keyboard-ai-full uni-page-body {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+  touch-action: none;
+}
 html.keyboard-chat .page {
   display: flex;
   flex-direction: column;
-  /* 保持整屏高度，避免键盘弹出时上半屏出现裁切错位与露出底图；
-     内部 .ai-page .page-content 自行保留键盘底部缓冲，输入框下方自然透出聊天内容。 */
-  height: 100vh;
-  max-height: 100vh;
+  height: 100%;
+  max-height: 100%;
   min-height: 0;
   padding-bottom: 0;
   overflow: hidden;
+  overscroll-behavior: none;
+}
+html.keyboard-ai-full .page {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  overscroll-behavior: none !important;
+  touch-action: none;
 }
 /* flex 定值链：每层都要有确定高度，overflow-y:auto 才真的生效 */
-html.keyboard-chat .page.has-nav .tab-track {
+html.keyboard-chat .page .tab-track {
   display: flex;
-  /* 默认 row 只会让子面板在横向 flex，高度仍按内容撑开；
-     必须改成 column，.tab-panel / .ai-page / .page-content 才逐层收到
-     「键盘上方可视高度」，否则滚到底时最后一条仍在输入条下面。 */
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  height: 100%;
+  overflow: hidden;
 }
 html.keyboard-chat .tab-panel.is-on {
   display: flex;
   flex: 1;
   min-height: 0;
   flex-direction: column;
+  overflow: hidden;
   animation: none;
 }
 html.keyboard-chat .ai-page {
+  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
+  height: 100%;
   flex-direction: column;
   padding-bottom: 0;
+  overflow: hidden;
 }
 /* 回弹脚本会给 .page-content 挂 transform；键盘态一律清掉，
    免得 position:fixed 被降级成相对一个会滚的祖先定位。 */
+html.keyboard-chat #app,
+html.keyboard-chat uni-app,
+html.keyboard-chat uni-page,
+html.keyboard-chat uni-page-wrapper,
+html.keyboard-chat uni-page-body,
 html.keyboard-chat .page,
 html.keyboard-chat .tab-track,
 html.keyboard-chat .tab-panel,
@@ -458,18 +499,45 @@ html.keyboard-chat .page-content {
   will-change: auto !important;
   animation: none !important;
 }
-/* 只有聊天内容滚，输入条和弹窗留在外面 */
+/* 只有聊天内容滚，从 y=0 通顶铺满全屏（状态栏后方无硬裁切线），输入条牢牢钉死在软键盘上沿 */
 html.keyboard-chat .ai-page .page-content {
   flex: 1;
   min-height: 0;
+  width: 100%;
+  max-width: none;
+  height: 100%;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  /* 内部保留顶距与水平边距，消息向上滚动时可自然穿过顶部渐变背板直达屏幕最顶像素 */
+  padding-top: calc(var(--pad-t, 28rpx) + 176rpx);
+  padding-left: var(--pad-x, 28rpx);
+  padding-right: var(--pad-x, 28rpx);
   /* 最后一条气泡要能滚到键盘上方的输入条以上，同时保留输入条下微透效果 */
   padding-bottom: calc(250rpx + var(--keyboard-height, 0px));
 }
+html.keyboard-chat .ai-page .page-content > * {
+  max-width: 760px;
+  margin-left: auto;
+  margin-right: auto;
+}
+html.is-tablet.keyboard-chat .ai-page .page-content > * {
+  max-width: 1080px;
+}
+html.is-tablet.is-wide.keyboard-chat .ai-page .page-content > * {
+  max-width: 1180px;
+}
 html.keyboard-chat .ai-page.has-pending-images .page-content {
   padding-bottom: calc(440rpx + var(--keyboard-height, 0px));
+}
+html.keyboard-chat .ai-page .composer,
+html.keyboard-chat .ai-page .ai-head {
+  touch-action: none;
+}
+html.keyboard-chat .ai-page .composer-input {
+  touch-action: pan-y;
 }
 /* AI 配置弹窗与全站输入类弹窗统一避让软键盘 */
 html.keyboard-open .ai-mask {

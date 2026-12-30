@@ -14,6 +14,8 @@ const VAR = '--keyboard-height';
 const OPEN_CLASS = 'keyboard-open';
 /** 只有聊天输入条（全屏 AI 面板或打开的悬浮球抽屉）可见时才锁窗，不误伤设置页/备份框 */
 const CHAT_CLASS = 'keyboard-chat';
+/** 全屏 AI 聊天输入条可见时的专属类：用于通顶无界滚动与外层绝对锁死，不误伤半屏悬浮球背后的首页 */
+const FULL_AI_CLASS = 'keyboard-ai-full';
 /** 小于这个高度多半是地址栏收放或手势条，不是键盘 */
 const MIN_KEYBOARD = 80;
 
@@ -26,10 +28,16 @@ function isElementVisible(el: Element | null): boolean {
   return r.width > 0 && r.height > 0;
 }
 
+/** 全屏 AI 聊天输入条是否可见 */
+function fullAiComposerVisible(): boolean {
+  if (typeof document === 'undefined') return false;
+  return isElementVisible(document.querySelector('.ai-page .composer'));
+}
+
 /** 聊天输入条当前是否真的可见：识别全屏 .ai-page .composer 与打开的 .aao-drawer */
 function chatComposerVisible(): boolean {
   if (typeof document === 'undefined') return false;
-  if (isElementVisible(document.querySelector('.ai-page .composer'))) return true;
+  if (fullAiComposerVisible()) return true;
   if (isElementVisible(document.querySelector('.aao-drawer.is-open'))) return true;
   return false;
 }
@@ -59,8 +67,16 @@ export function useKeyboard(): void {
     const root = document.documentElement;
     root.style.setProperty(VAR, `${shown}px`);
     const open = shown > 0;
+    const isFullAi = open && fullAiComposerVisible();
     root.classList.toggle(OPEN_CLASS, open);
     root.classList.toggle(CHAT_CLASS, open && chatComposerVisible());
+    root.classList.toggle(FULL_AI_CLASS, isFullAi);
+    if (isFullAi) {
+      // 全屏 AI 键盘态严禁根视口或 uni-page-body 产生任何纵向漂移
+      if (window.scrollY !== 0) window.scrollTo(0, 0);
+      const pageBody = document.querySelector<HTMLElement>('uni-page-body');
+      if (pageBody && pageBody.scrollTop !== 0) pageBody.scrollTop = 0;
+    }
 
     if (open !== wasOpen) {
       wasOpen = open;

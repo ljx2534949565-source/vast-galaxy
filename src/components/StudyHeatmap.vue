@@ -30,7 +30,7 @@
         </view>
       </view>
 
-      <view ref="scrollRef" class="hm-scroll" data-horizontal-scroll>
+      <view ref="scrollRef" class="hm-scroll">
         <view class="hm-weeks">
           <view
             v-for="(week, weekIdx) in grid"
@@ -344,7 +344,7 @@ onMounted(() => {
 
 .hm-body {
   display: flex;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 10rpx;
   margin-top: 20rpx;
 }
@@ -353,6 +353,7 @@ onMounted(() => {
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
   gap: var(--hm-gap);
   width: 24rpx;
   padding-top: 4rpx;
@@ -360,11 +361,12 @@ onMounted(() => {
 }
 
 .hm-month-spacer {
+  flex: 0 0 auto;
   height: var(--hm-month-h);
 }
 
 .hm-weekday-label {
-  height: var(--hm-cell);
+  flex: 1 1 0%;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -377,32 +379,21 @@ onMounted(() => {
 .hm-scroll {
   flex: 1;
   min-width: 0;
-  overflow-x: auto;
-  overflow-y: hidden;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior-x: contain;
-  touch-action: pan-x pan-y;
-  scrollbar-width: none;
-}
-
-.hm-scroll::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
+  /* 14 周等比自适应铺满卡片宽度，不制造横向滚动容器，确保左右滑手势顺畅触发首页 Tab 切换 */
+  overflow: hidden;
+  touch-action: pan-y;
 }
 
 .hm-weeks {
-  display: flex;
-  flex-direction: row;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
   gap: var(--hm-gap);
-  width: max-content;
-  min-width: 100%;
-  padding: 4rpx 6rpx 6rpx 4rpx;
+  width: 100%;
+  padding: 4rpx 2rpx 6rpx 2rpx;
 }
 
 .hm-week {
-  flex: 0 0 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--hm-gap);
@@ -411,7 +402,7 @@ onMounted(() => {
 .hm-month-cell {
   position: relative;
   height: var(--hm-month-h);
-  width: var(--hm-cell);
+  width: 100%;
   overflow: visible;
 }
 
@@ -434,10 +425,11 @@ onMounted(() => {
 .hm-cell {
   position: relative;
   display: block;
-  width: var(--hm-cell);
-  height: var(--hm-cell);
-  min-width: var(--hm-cell);
-  min-height: var(--hm-cell);
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  height: auto;
+  min-width: 0;
+  min-height: 0;
   margin: 0;
   padding: 0;
   font-size: 0;

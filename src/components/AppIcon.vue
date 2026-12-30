@@ -7,7 +7,7 @@
     <template v-else-if="name === 'sparkles'"><path d="m12 3 1.4 4.1L17.5 8.5l-4.1 1.4L12 14l-1.4-4.1-4.1-1.4 4.1-1.4L12 3ZM19 14l.8 2.2L22 17l-2.2.8L19 20l-.8-2.2L16 17l2.2-.8L19 14ZM5 14l.8 2.2L8 17l-2.2.8L5 20l-.8-2.2L2 17l2.2-.8L5 14Z"/></template>
     <template v-else-if="name === 'quiz'"><path d="M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3"/><rect x="9" y="2" width="6" height="5" rx="2"/><path d="m8 14 2 2 5-5M8 20h8"/></template>
     <template v-else-if="name === 'pen'"><path d="m14 5 5 5M4 20l3.5-.7L20 6.8a2.1 2.1 0 0 0-3-3L4.7 16.5 4 20Z"/><path d="M13 20h8"/></template>
-    <template v-else-if="name === 'back'"><path d="m15 18-6-6 6-6M9 12h11"/></template>
+    <template v-else-if="name === 'back'"><path d="M19 12H5M11 6l-6 6 6 6"/></template>
     <template v-else-if="name === 'volume'"><path d="M11 5 6 9H3v6h3l5 4V5ZM15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"/></template>
     <template v-else-if="name === 'check'"><path d="m5 12 4 4L19 6"/></template>
     <template v-else-if="name === 'close'"><path d="m6 6 12 12M18 6 6 18"/></template>

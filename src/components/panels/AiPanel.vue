@@ -400,7 +400,11 @@
     </view>
 
     <!-- 输入条：只在二级对话页显示 -->
-    <view v-if="view === 'chat' && status.ready" class="composer">
+    <view
+      v-if="view === 'chat' && status.ready"
+      class="composer"
+      @touchmove="onComposerTouchMove"
+    >
       <!-- 脱离底部时在输入栏上方独立行显示「回到底部 ↓」，几何上永不与下方工具栏重叠且防抢焦点 -->
       <view v-if="!autoFollow && aiRuntime.messages.length > 0" class="composer-float-row">
         <button
@@ -1788,6 +1792,31 @@ async function copyBubble(text: string) {
 
 /** 键盘弹出前用户看到的窗口滚动位置。v3.5.4 起不再一弹键盘就跳到最底部：
  *  点输入框之前在看哪一段，弹出后就把内部容器滚到同一段；收起后把窗口滚回去。 */
+/**
+ * 阻止手指在底部输入栏外壳（工具栏/边框/提示条等非多行文本区域）上下拖动时
+ * 触发安卓 WebView 外层视口平移，杜绝软键盘展开态下输入框被划上屏幕顶部。
+ */
+function onComposerTouchMove(event: TouchEvent) {
+  if (typeof document === 'undefined') return;
+  if (!document.documentElement.classList.contains('keyboard-open')) return;
+  const target = event.target as HTMLElement | null;
+  if (target && (target.tagName === 'TEXTAREA' || target.closest?.('.composer-input'))) {
+    const ta = (target.tagName === 'TEXTAREA' ? target : target.closest('textarea')) as HTMLTextAreaElement | null;
+    if (ta && ta.scrollHeight > ta.clientHeight + 2) return;
+  }
+  if (event.cancelable) event.preventDefault();
+}
+
+function lockOuterScrollInKeyboard() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (!document.documentElement.classList.contains('keyboard-ai-full')) return;
+  if (window.scrollY !== 0) window.scrollTo(0, 0);
+  if (document.documentElement.scrollTop !== 0) document.documentElement.scrollTop = 0;
+  if (document.body.scrollTop !== 0) document.body.scrollTop = 0;
+  const pageBody = document.querySelector<HTMLElement>('uni-page-body');
+  if (pageBody && pageBody.scrollTop !== 0) pageBody.scrollTop = 0;
+}
+
 let restoreScrollY = 0;
 function onKeyboardChange(event: Event) {
   const detail = (event as CustomEvent<{ open?: boolean; chat?: boolean; scrollBefore?: number }>).detail ?? {};
@@ -1795,7 +1824,9 @@ function onKeyboardChange(event: Event) {
     // 只在聊天锁窗切换时接管滚动；设置页弹窗不碰 window，免得把首页滚走
     if (!detail.chat) return;
     restoreScrollY = Math.max(0, Math.round(Number(detail.scrollBefore) || 0));
+    lockOuterScrollInKeyboard();
     requestAnimationFrame(() => {
+      lockOuterScrollInKeyboard();
       const host = chatScrollHost();
       if (host) {
         host.scrollTop = restoreScrollY;
@@ -1823,6 +1854,7 @@ const scrolled = ref(false);
 let scrollTick = 0;
 function readScroll() {
   scrollTick = 0;
+  lockOuterScrollInKeyboard();
   const host = chatScrollHost();
   scrolled.value = host
     ? host.scrollTop > 6

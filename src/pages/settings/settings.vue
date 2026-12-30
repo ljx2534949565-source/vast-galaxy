@@ -496,19 +496,19 @@
       </view>
 
       <view class="setting-block">
-      <view class="section-label">壁纸应援</view>
+      <view class="section-label">学习应援</view>
       <view class="card glass-card fade-up">
         <view class="card-head">
           <view class="card-title-wrap">
-            <view class="card-title">壁纸应援彩蛋</view>
-            <view class="card-copy">连击、破纪录、击破宿敌或连续打卡时弹出轻量应援</view>
+            <view class="card-title">学习应援彩蛋</view>
+            <view class="card-copy">连击、破纪录、击破宿敌或连续打卡时弹出轻量鼓励气泡</view>
           </view>
           <view
             class="toggle"
             :class="{ on: settings.cheerEnabled }"
             role="switch"
             :aria-checked="settings.cheerEnabled"
-            aria-label="壁纸应援彩蛋开关"
+            aria-label="学习应援彩蛋开关"
             @click="toggleCheerEnabled"
           >
             <view class="toggle-knob" />

@@ -402,7 +402,7 @@ const CONSTELLATION_BLUEPRINTS: ReadonlyArray<ConstellationBlueprint> = [
       { dx: -178, dy: -20, r: 1.5, opacity: 0.52 }
     ]
   },
-  // Unit 6 · 苍穹裂谷：双崖对峙 + 跨谷星桥断层
+  // Unit 6 · 苍穹裂谷：双崖对峙晶穹 + 跨谷星桥断层
   {
     offsets: [
       { dx: -118, dy: -96 },
@@ -410,16 +410,17 @@ const CONSTELLATION_BLUEPRINTS: ReadonlyArray<ConstellationBlueprint> = [
       { dx: 122, dy: -74 },
       { dx: 112, dy: 92 }
     ],
-    edges: [[0, 1, -0.16], [1, 2, 0.14], [2, 3, 0.16]],
+    edges: [[0, 1, -0.18], [0, 2, -0.16], [1, 3, 0.16], [2, 3, 0.18]],
     microStars: [
-      { dx: -8, dy: -102, r: 1.8, opacity: 0.62 },
-      { dx: 6, dy: -14, r: 2.3, opacity: 0.80 },
-      { dx: -12, dy: 78, r: 1.8, opacity: 0.62 },
-      { dx: -168, dy: -14, r: 1.6, opacity: 0.56 },
-      { dx: 162, dy: 12, r: 1.6, opacity: 0.56 }
+      { dx: -8, dy: -116, r: 2.3, opacity: 0.84 },
+      { dx: 10, dy: -38, r: 2.0, opacity: 0.78 },
+      { dx: -14, dy: 24, r: 2.4, opacity: 0.88 },
+      { dx: 6, dy: 108, r: 2.1, opacity: 0.80 },
+      { dx: -168, dy: -14, r: 1.8, opacity: 0.68 },
+      { dx: 162, dy: 12, r: 1.8, opacity: 0.68 }
     ]
   },
-  // Unit 7 · 琥珀星云：流金蝶翼辐射展翅
+  // Unit 7 · 琥珀星云：琥珀晶格六芒核心 + 暖金双翼流光环
   {
     offsets: [
       { dx: -136, dy: -78 },
@@ -427,13 +428,14 @@ const CONSTELLATION_BLUEPRINTS: ReadonlyArray<ConstellationBlueprint> = [
       { dx: 136, dy: -68 },
       { dx: 86, dy: 106 }
     ],
-    edges: [[0, 1, 0.22], [1, 2, -0.22], [1, 3, 0.18]],
+    edges: [[0, 1, 0.22], [1, 2, -0.22], [2, 3, 0.22], [1, 3, -0.18]],
     microStars: [
-      { dx: -148, dy: 44, r: 2.0, opacity: 0.72 },
-      { dx: -68, dy: 96, r: 1.8, opacity: 0.64 },
-      { dx: 164, dy: 18, r: 2.2, opacity: 0.78 },
-      { dx: 4, dy: -88, r: 2.0, opacity: 0.72 },
-      { dx: -78, dy: -112, r: 1.5, opacity: 0.55 }
+      { dx: -148, dy: 44, r: 2.2, opacity: 0.82 },
+      { dx: -68, dy: 104, r: 2.0, opacity: 0.74 },
+      { dx: 168, dy: 18, r: 2.4, opacity: 0.86 },
+      { dx: 2, dy: -96, r: 2.3, opacity: 0.84 },
+      { dx: -78, dy: -118, r: 1.8, opacity: 0.68 },
+      { dx: 76, dy: -110, r: 1.8, opacity: 0.68 }
     ]
   },
   // Unit 8 · 织女渡口：双岸高拱鹊桥

@@ -9,6 +9,7 @@ import {
   EXAM_ANTI_THINKING_DUP_RULE,
   extractRecentBlacklist,
   findLoreCardByKeyword,
+  isRandomSeedKeyword,
   isTwoStageExamType,
   mergeExamStage2Enrichment,
   normalizeExamCustomConfig,
@@ -1074,6 +1075,18 @@ export const useExamStore = defineStore('exam', {
       saveLoreCards(next);
       this._pruneStaleLoreIds();
     },
+    /** 一键清理历史版本由自动联网查设写入的旧缓存卡，仅保留用户手动新建的自定义角色卡 */
+    clearAutoCachedLoreCards(): number {
+      const before = this.loreCards.length;
+      const kept = this.loreCards.filter((card) => card.source !== 'web');
+      const removed = before - kept.length;
+      if (removed > 0) {
+        this.loreCards = kept;
+        saveLoreCards(kept);
+        this._pruneStaleLoreIds();
+      }
+      return removed;
+    },
     savePreset(name: string, config: ExamCustomConfig, id?: string): ExamPreset | null {
       const cleanName = name.replace(/\s+/g, ' ').trim().slice(0, 60);
       if (!cleanName) return null;
@@ -1176,7 +1189,10 @@ export const useExamStore = defineStore('exam', {
           maxTotalChars: selectedChannel === 'local' ? 360 : 600
         };
 
-        // 1. 多卡缓存与联网融合：先收集所有已选本地卡 + protagonist/worldview 命中的本地卡（去重保序），仅对未覆盖关键词联网查设
+        // 1. 净化角色设定卡策略：
+        //    - 「角色卡」库仅保存用户主动新建/手动收藏的自定义角色，绝不自动写入随机摇梗或自动联网结果；
+        //    - 随机摇梗（fromRandomRoll 或命中 RANDOM_SCENARIO_SEEDS）仅作当次临时上下文，跳过自动联网与入库；
+        //    - 用户手动输入的非随机关键词若开启联网查设，仅作当次临时参考，绝不自动污染 this.loreCards。
         const loreCards: LoreCard[] = [...resolveSelectedLoreCards(this.loreCards, config)];
         const fetchedLoreCards: LoreCard[] = [];
         const pushCard = (card: LoreCard | null) => {
@@ -1187,9 +1203,11 @@ export const useExamStore = defineStore('exam', {
           }
           loreCards.push(card);
         };
-        const keywords = [config.protagonist, config.worldview]
-          .map((s) => String(s ?? '').trim())
-          .filter((s) => s.length >= 2);
+        const keywords = config.fromRandomRoll === true
+          ? []
+          : [config.protagonist, config.worldview]
+            .map((s) => String(s ?? '').trim())
+            .filter((s) => s.length >= 2 && !isRandomSeedKeyword(s));
         const wsConfig: WebSearchConfig = {
           networkEnabled: lab.ai.network === true,
           webSearchEnabled: settings.webSearchEnabled === true,
@@ -1207,14 +1225,14 @@ export const useExamStore = defineStore('exam', {
           }
           if (!allowWeb) continue;
           try {
-            this.generatingStatus = `正在联网查设「${keyword}」…`;
+            this.generatingStatus = `正在临时联网查设「${keyword}」…`;
             const resolved = await resolveLoreWithCache({ keyword, cards: this.loreCards, config: wsConfig });
-            if (resolved.created && resolved.card) {
-              const saved = this.upsertLoreCard(resolved.card) ?? resolved.card;
-              pushCard(saved);
-              if (!fetchedLoreCards.some((c) => c.id === saved.id)) fetchedLoreCards.push(saved);
-            } else if (resolved.card) {
+            if (resolved.card) {
+              // 仅用于本次出题上下文，严禁自动持久化写入用户自定义角色卡库
               pushCard(resolved.card);
+              if (resolved.created && !fetchedLoreCards.some((c) => c.id === resolved.card!.id)) {
+                fetchedLoreCards.push(resolved.card);
+              }
             }
           } catch {
             // 查设失败优雅降级，不阻断出题

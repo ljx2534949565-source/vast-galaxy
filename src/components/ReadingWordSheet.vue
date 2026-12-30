@@ -404,9 +404,8 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  background: var(--dialog-mask);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  /* 透明轻量遮罩、零背景模糊：点词查义时保持上方英文原文与语境 100% 清晰可见 */
+  background: rgba(8, 16, 30, 0.12);
   animation: rws-mask-in 170ms ease both;
   will-change: opacity;
 }

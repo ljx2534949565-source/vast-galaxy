@@ -121,6 +121,8 @@ export interface ExamCustomConfig {
   protagonist: string;
   plot: string;
   embedMistakes: boolean;
+  /** 标记来自「🎲 随机摇梗」的一次性临时设定，严禁自动联网或缓存入自定义角色卡库 */
+  fromRandomRoll?: boolean;
   selectedLoreCardIds?: string[];
   clozeBlankCount?: 10 | 20;
   newTypeSubtype?: 'headings' | 'matching';
@@ -562,6 +564,23 @@ export const RANDOM_SCENARIO_SEEDS: readonly Omit<ExamCustomConfig, 'embedMistak
   }
 ];
 
+const RANDOM_SEED_KEYWORD_SET: ReadonlySet<string> = (() => {
+  const set = new Set<string>();
+  for (const seed of RANDOM_SCENARIO_SEEDS) {
+    const p = seed.protagonist.trim().toLowerCase();
+    const w = seed.worldview.trim().toLowerCase();
+    if (p) set.add(p);
+    if (w) set.add(w);
+  }
+  return set;
+})();
+
+/** 判断关键词是否属于内置随机摇梗种子（一次性临时题材，绝不写入自定义角色卡库） */
+export function isRandomSeedKeyword(keyword: string): boolean {
+  const clean = String(keyword ?? '').trim().toLowerCase();
+  return clean.length > 0 && RANDOM_SEED_KEYWORD_SET.has(clean);
+}
+
 function cleanText(value: unknown, maxLen = 200): string {
   if (typeof value !== 'string') return '';
   return value.replace(/\s+/g, ' ').trim().slice(0, maxLen);
@@ -611,6 +630,7 @@ export function normalizeExamCustomConfig(value: unknown): ExamCustomConfig {
     protagonist: cleanText(raw.protagonist, 60),
     plot: cleanText(raw.plot, 180),
     embedMistakes: typeof raw.embedMistakes === 'boolean' ? raw.embedMistakes : true,
+    ...(raw.fromRandomRoll === true ? { fromRandomRoll: true } : {}),
     ...(selectedLoreCardIds ? { selectedLoreCardIds } : {}),
     ...(clozeBlankCount ? { clozeBlankCount } : {}),
     ...(newTypeSubtype ? { newTypeSubtype } : {}),

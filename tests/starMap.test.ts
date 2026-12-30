@@ -141,10 +141,10 @@ describe('starMap', () => {
       expect(cluster.accentStars.length).toBeGreaterThanOrEqual(4);
     }
 
-    // Differentiated intra-unit constellation topologies (33 quadratic Bezier edges) + 9 inter-unit cubic S-bridges
+    // Differentiated intra-unit constellation topologies (35 quadratic Bezier edges) + 9 inter-unit cubic S-bridges
     const intra = mapA.links.filter((link) => !link.interUnit);
     const bridges = mapA.links.filter((link) => link.interUnit);
-    expect(intra).toHaveLength(33);
+    expect(intra).toHaveLength(35);
     expect(bridges).toHaveLength(9);
 
     for (const link of intra) {

@@ -481,4 +481,49 @@ describe('exam store 后台状态机、精批未读红点、截断续写与多�
     expect(streamChatMock.mock.calls[0][4]?.maxTokens).toBe(65536);
     expect(streamChatMock.mock.calls[1][4]?.maxTokens).toBe(16384);
   });
+
+  it('角色卡库净化：随机摇梗绝不触发自动联网或写入角色卡库，且支持一键清理旧联网缓存卡', async () => {
+    const exam = useExamStore();
+    const lab = useLabStore();
+    const settings = useSettingsStore();
+    exam.init();
+    lab.init();
+    settings.aiFeatures.webSearchLore = true;
+    lab.setNetwork(true);
+    lab.saveCloudProfile({
+      name: 'Cloud',
+      apiKey: 'sk-test-purify-key-1234',
+      apiBase: 'https://api.example.com/v1',
+      model: 'gpt-4o-mini'
+    });
+
+    // 预置 1 张用户自定义角色卡 + 2 张历史遗留自动联网缓存卡
+    exam.upsertLoreCard({ id: 'manual_1', keyword: '凉宫春日', summary: '自定义角色', source: 'manual' });
+    exam.upsertLoreCard({ id: 'web_old_1', keyword: '旧热点A', summary: '旧联网缓存', source: 'web' });
+    exam.upsertLoreCard({ id: 'web_old_2', keyword: '旧热点B', summary: '旧联网缓存', source: 'web' });
+
+    // 随机摇梗生成的临时设定严禁触发联网查设，也严禁写入 loreCards
+    streamChatMock.mockResolvedValueOnce({
+      ok: true,
+      text: '{"title":"Temp Roll","sourceParagraph":"Transit schedules rely on audits.","referenceTranslation":"公交调度依赖审计。"}',
+      truncated: false
+    });
+    const rollRes = await exam.startBackgroundGenerate({
+      examType: 'translation',
+      config: {
+        ...DEFAULT_EXAM_CUSTOM_CONFIG,
+        protagonist: '公共政策研究员林然',
+        worldview: '大都市公共交通调度与独立算法审计制度',
+        fromRandomRoll: true
+      }
+    });
+    expect(rollRes.status).toBe('done');
+    expect(resolveLoreWithCacheMock).not.toHaveBeenCalled();
+    expect(exam.loreCards).toHaveLength(3);
+
+    // 一键清理历史遗留 web 缓存卡，仅保留用户手动新建的角色卡
+    const removed = exam.clearAutoCachedLoreCards();
+    expect(removed).toBe(2);
+    expect(exam.loreCards.map((c) => c.keyword)).toEqual(['凉宫春日']);
+  });
 });
