@@ -1,6 +1,8 @@
 <template>
   <GlassModal
     :open="open"
+    :title="mode === 'export' ? '导出备份' : '导入备份'"
+    :show-close="true"
     :aria-label="mode === 'export' ? '导出备份' : '导入备份'"
     :z-index="350"
     max-width="700px"
@@ -13,10 +15,6 @@
     back-scope="page"
     @close="emit('close')"
   >
-    <view class="modal-head">
-      <view class="top-title">{{ mode === 'export' ? '导出备份' : '导入备份' }}</view>
-      <button class="icon-button" aria-label="关闭" @click="emit('close')"><AppIcon name="close" :size="21" /></button>
-    </view>
     <view class="modal-tip">
       {{ mode === 'export' ? '已生成 JSON。可复制保存；H5 同时下载文件。' : '粘贴完整 JSON 后导入，现有学习数据将被替换。' }}
     </view>
@@ -34,7 +32,6 @@
 </template>
 
 <script setup lang="ts">
-import AppIcon from '@/components/AppIcon.vue';
 import GlassModal from '@/components/ui/GlassModal.vue';
 
 defineProps<{
@@ -56,7 +53,6 @@ function onInput(ev: { detail?: { value?: string }; target?: { value?: string } 
 </script>
 
 <style scoped>
-.modal-head { display: flex; align-items: center; justify-content: space-between; }
 .modal-tip { margin: 24rpx 0 16rpx; color: var(--text-secondary); font-size: 23rpx; line-height: 1.6; }
 .backup-textarea {
   width: 100%;

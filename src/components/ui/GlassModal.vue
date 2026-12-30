@@ -16,6 +16,17 @@
       @click.stop
     >
       <view v-if="glowBar" class="ui-glass-modal-glow" aria-hidden="true" />
+      <view v-if="title" class="ui-glass-modal-head">
+        <view class="ui-glass-modal-title">{{ title }}</view>
+        <button
+          v-if="showClose"
+          class="icon-button ui-glass-modal-close"
+          :aria-label="closeAriaLabel"
+          @click="requestClose"
+        >
+          <AppIcon name="close" :size="21" />
+        </button>
+      </view>
       <slot />
     </view>
   </view>
@@ -23,12 +34,16 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
+import AppIcon from '@/components/AppIcon.vue';
 import { useBackOverlay, type BackOverlayScope } from '@/utils/backNav';
 import { useScrollLock } from '@/utils/scrollLock';
 
 const props = withDefaults(
   defineProps<{
     open: boolean;
+    title?: string;
+    showClose?: boolean;
+    closeAriaLabel?: string;
     ariaLabel?: string;
     zIndex?: number;
     maxWidth?: string;
@@ -49,6 +64,9 @@ const props = withDefaults(
     interceptBack?: boolean;
   }>(),
   {
+    title: '',
+    showClose: true,
+    closeAriaLabel: '关闭',
     ariaLabel: '弹窗',
     zIndex: 900,
     maxWidth: '660rpx',
@@ -166,6 +184,29 @@ useScrollLock(
   background: var(--accent-track);
   opacity: 0.92;
   pointer-events: none;
+}
+
+.ui-glass-modal-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  flex: 0 0 auto;
+}
+
+.ui-glass-modal-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-size: 36rpx;
+  font-weight: 750;
+  letter-spacing: 1rpx;
+}
+
+.ui-glass-modal-close {
+  flex: 0 0 auto;
+  margin: 0;
 }
 
 @keyframes ui-gm-mask-in {

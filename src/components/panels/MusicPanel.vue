@@ -13,23 +13,6 @@
         </view>
       </view>
 
-      <view class="glass-card music-mood-bar fade-up">
-        <view class="music-mood-meta">
-          <text class="music-mood-title">刷词 BGM 氛围自动切换</text>
-          <text v-if="settings.bgmAutoSwitch" class="music-mood-stats">舒缓 {{ chillCount }} 首 · 燃曲 {{ hypeCount }} 首</text>
-        </view>
-        <button
-          class="music-mood-switch"
-          :class="{ 'is-on': settings.bgmAutoSwitch }"
-          role="switch"
-          :aria-checked="settings.bgmAutoSwitch ? 'true' : 'false'"
-          aria-label="刷词 BGM 氛围自动切换"
-          @click="onToggleBgmAutoSwitch"
-        >
-          <view class="music-mood-knob" />
-        </button>
-      </view>
-
       <view class="glass-card shelf fade-up">
         <!-- 本地曲库与我的歌单是同一卡片的两个平级标签，不再把歌单藏进右上角按钮。 -->
         <view class="shelf-tabs" role="tablist" aria-label="音乐列表">
@@ -385,19 +368,6 @@ const settings = useSettingsStore();
 
 const chillIdSet = computed(() => new Set(settings.bgmChillIds));
 const hypeIdSet = computed(() => new Set(settings.bgmHypeIds));
-const chillCount = computed(() => {
-  const set = chillIdSet.value;
-  return lab.music.tracks.reduce((sum, track) => sum + (set.has(track.id) ? 1 : 0), 0);
-});
-const hypeCount = computed(() => {
-  const set = hypeIdSet.value;
-  return lab.music.tracks.reduce((sum, track) => sum + (set.has(track.id) ? 1 : 0), 0);
-});
-
-function onToggleBgmAutoSwitch() {
-  void playTapFeedback();
-  settings.setBgmAutoSwitch(!settings.bgmAutoSwitch);
-}
 
 function onToggleTrackMood(track: MusicTrack, mood: BgmMood) {
   void playTapFeedback();
@@ -1455,64 +1425,7 @@ html.is-tablet.is-landscape .player-spacer { height: 300rpx; }
 .add-new-here::after { border: 0; }
 .add-new-here:active { background: rgba(var(--accent-rgb), .1); }
 
-/* ── 刷词 BGM 氛围自动切换条 & 曲目舒/燃胶囊 ── */
-.music-mood-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16rpx;
-  margin-bottom: 18rpx;
-  padding: 18rpx 22rpx;
-}
-.music-mood-meta {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4rpx;
-}
-.music-mood-title {
-  color: var(--text);
-  font-size: 23rpx;
-  font-weight: 720;
-  line-height: 1.3;
-}
-.music-mood-stats {
-  color: var(--text-secondary);
-  font-size: 19rpx;
-  line-height: 1.35;
-  font-variant-numeric: tabular-nums;
-}
-.music-mood-switch {
-  flex: none;
-  width: 84rpx;
-  height: 48rpx;
-  margin: 0;
-  padding: 4rpx;
-  box-sizing: border-box;
-  border: 0;
-  border-radius: 999rpx;
-  background: var(--surface-strong);
-  box-shadow: inset 0 0 0 1rpx var(--line);
-  display: flex;
-  align-items: center;
-  transition: background 180ms ease;
-}
-.music-mood-switch::after { border: 0; }
-.music-mood-switch.is-on {
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
-}
-.music-mood-knob {
-  width: 40rpx;
-  height: 40rpx;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 2rpx 6rpx rgba(0, 0, 0, .24);
-  transition: transform 180ms cubic-bezier(.22, 1, .32, 1);
-}
-.music-mood-switch.is-on .music-mood-knob {
-  transform: translateX(36rpx);
-}
+/* ── 曲目舒/燃氛围胶囊（总开关统一收口在设置页「功能」） ── */
 .music-mood-pills {
   flex: none;
   display: flex;
@@ -1570,12 +1483,5 @@ html.has-photo.photo-dark .music-mood-pill.is-hype.is-active {
   color: #ffab84;
   border-color: rgba(255, 171, 132, .5);
   background: rgba(217, 107, 56, .26);
-}
-html.glass-off .music-mood-bar {
-  background: var(--surface-strong);
-  border-color: var(--line);
-}
-html.is-wide .music-mood-bar {
-  padding: 20rpx 30rpx;
 }
 </style>
