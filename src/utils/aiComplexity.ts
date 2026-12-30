@@ -353,7 +353,7 @@ export interface AiOutputLengthSpec {
 }
 
 export const AI_OUTPUT_LENGTH_MIN = 512;
-export const AI_OUTPUT_LENGTH_MAX = 16384;
+export const AI_OUTPUT_LENGTH_MAX = 65536;
 export const DEFAULT_AI_OUTPUT_LENGTH: AiOutputLengthPreset = 'standard';
 export const DEFAULT_AI_MAX_TOKENS = 4096;
 

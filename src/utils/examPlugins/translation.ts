@@ -213,7 +213,8 @@ export function buildTranslationPrompt(options: TranslationPromptOptions = {}): 
     '【命题第一铁律】',
     '- 英文段落必须自然、地道、逻辑连贯，贴近 The Economist / The Atlantic / Harvard Business Review / BBC 社评或人物文化随笔质感，严禁生硬堆砌术语或拼凑怪异比喻。',
     '- 字数严格控制在 140–165 个英文词（约 150 词），由 5–7 个句式错落（含定语从句、状语从句、插入语、被动语态、指代衔接等典型考研翻译考点）的句子构成一个完整语篇段落。',
-    '- 提供信、达、雅且符合考研阅卷采分习惯的中文参考译文 `referenceTranslation`，并提炼 3–5 条关键得分点/难句拆分提示 `keyPoints`。'
+    '- 提供信、达、雅且符合考研阅卷采分习惯的中文参考译文 `referenceTranslation`，并提炼 3–5 条关键得分点/难句拆分提示 `keyPoints`。',
+    '- 思考预算纪律：思考阶段仅做句式结构与埋词规划，严禁在思考中预演完整英文段落、译文或 JSON，直接输出正式 JSON。'
   ];
 
   if (cfg.style || cfg.topic || cfg.worldview || cfg.protagonist || cfg.plot) {

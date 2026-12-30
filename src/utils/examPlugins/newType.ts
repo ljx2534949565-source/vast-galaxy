@@ -112,6 +112,7 @@ export function buildNewTypePrompt(input: NewTypePromptInput): string {
   return [
     `你是一位资深考研英语二命题专家，请命制一篇「阅读新题型 Part B · ${subtypeLabel}」试题。`,
     '核心原则：英文行文自然地道、逻辑严密，干扰项具有真题级迷惑性（局部偷换/过度概括/无中生有）。',
+    '思考预算纪律：思考阶段仅做段落大纲与干扰项逻辑推演，严禁在思考过程中预演完整正文、翻译或 JSON，直接把完整内容写入正式 JSON 输出。',
     `- 子题型要求：${subtypeRule}`,
     `- 篇幅与结构：380–450 词，5 段，论证结构参考「${input.structure.label}」（${input.structure.promptHint}）。`,
     `- 主题：${input.config.topic || '科技伦理与社会治理'}`,

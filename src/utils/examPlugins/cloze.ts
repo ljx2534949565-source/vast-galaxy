@@ -130,6 +130,7 @@ export function buildClozePrompt(input: ClozePromptInput): string {
   return [
     `你是一位资深考研英语二命题专家，请命制一篇高质量「英语知识运用（完形填空）」试题（共 ${blankCount} 个空位）。`,
     '核心原则：英文行文自然、地道、逻辑严密，严禁拼凑违背常识的伪学术隐喻。',
+    '思考预算纪律：思考阶段仅做简洁大纲与空位/干扰项逻辑推演，严禁在思考过程中预演完整正文、翻译或 JSON，直接把完整内容写入正式 JSON 输出。',
     `- 篇幅与段落：${wordRange} 词，3–4 段，论证结构采用「${input.structure.label}」（${input.structure.promptHint}）。`,
     `- 空位规范：正文中使用方括号编号 [1]、[2]、…、[${blankCount}] 内联标记，每个编号严格出现一次且按顺序分布。`,
     `- 考查分布：均衡覆盖词义辨析（cloze_vocab）、逻辑衔接（cloze_logic）与固定搭配（cloze_collocation）。`,

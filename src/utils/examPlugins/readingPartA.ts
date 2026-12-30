@@ -295,6 +295,7 @@ export function buildReadingPartAPrompt(params: BuildReadingPromptParams = {}): 
     '【命题与解析要求】',
     '- 设题共 5 道，尽量覆盖：细节理解（detail）、词义猜测（vocab）、推理判断（inference）、观点态度（attitude）、主旨大意（main_idea）。',
     '- 干扰项需具备考研真题质感（偷换概念、过度推断、以偏概全、正反混淆）。',
+    '- 思考预算纪律：思考阶段仅做简洁大纲与干扰项逻辑推演，严禁在思考过程中预演完整正文、译文或 JSON，直接把完整内容写入正式 JSON 输出。',
     '- 必须提供每段中文参考译文 `translations`（与 `paragraphs` 一一对应）。',
     '- 每道题必须提供 `questionTranslation`（题干中文翻译）、`optionTranslations`（4 条与 `options` 一一对应的中文译文，不要带 A./B./C./D. 前缀），以及精确的 `evidenceParagraph`（0 起算段号）、`evidenceSentence`（原文原句摘录）与中文解析 `explanation`。'
   ];

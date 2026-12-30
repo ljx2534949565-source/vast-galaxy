@@ -203,7 +203,8 @@ export function buildWritingPrompt(options: WritingPromptOptions = {}): string {
       `- 应用文体裁：${genre}（可涵盖建议信、道歉信、推荐信、邀请信、感谢信、咨询信、投诉信、活动通知、招募告示、电子邮件等）。`,
       '- 题干（directions）用标准考研英语二英文写作指令书写，情境真实自然（校园学术交流、国际会议、社会实践、实习求职、社区公益等）。',
       '- 明确列出 2–3 条清晰的写作要点（requirements），并给出 3 步简洁清晰的参考提纲（sampleOutline）。',
-      '- 词数要求：100–120 词，署名统一按真题惯例提示 Li Ming（不得泄露真实姓名）。'
+      '- 词数要求：100–120 词，署名统一按真题惯例提示 Li Ming（不得泄露真实姓名）。',
+      '- 思考预算纪律：思考阶段仅做要点构思，严禁在思考中预演完整题干或 JSON，直接输出正式 JSON。'
     );
     if (cfg.topic || cfg.worldview || cfg.protagonist || cfg.plot) {
       lines.push('', '【定制情境参考】');
@@ -257,7 +258,8 @@ export function buildWritingPrompt(options: WritingPromptOptions = {}): string {
     chartType === 'pie'
       ? '  - 饼图（pie）：提供 4–6 个 categories 与 1 个 series，values 为各占比数值（合计为 100，unit 为 "%"）。'
       : '  - 柱状图/折线图/表格：提供 4–5 个 categories（如年份或调研项）与 1–3 个 series，每个 series 的 values 长度必须与 categories 完全一致且全部为有效数字，标明清晰单位 `unit`。',
-    '- 题干（directions）沿用考研英语二真题英文指令，包含三项写作要求（1) interpret the chart, and 2) give your comments，150–200 words）。'
+    '- 题干（directions）沿用考研英语二真题英文指令，包含三项写作要求（1) interpret the chart, and 2) give your comments，150–200 words）。',
+    '- 思考预算纪律：思考阶段仅做趋势与数据结构规划，严禁在思考中预演完整题干或 JSON，直接输出正式 JSON。'
   );
 
   if (cfg.topic || cfg.style || cfg.worldview || cfg.plot) {

@@ -49,7 +49,7 @@
           <text class="report-pill-text">今日战报</text>
         </button>
       </view>
-      <view class="entry-list">
+      <view v-if="entries.length > 0" class="entry-list">
         <button
           v-for="entry in entries"
           :key="entry.key"
@@ -81,8 +81,8 @@
         </button>
       </view>
       <!-- 扩展生词库 & 熟词僻义攻坚：主界面一键直达 -->
-      <view class="lexicon-special-stack">
-        <view class="custom-lexicon-banner glass-card fade-up" role="button" @click="openCustomWords">
+      <view v-if="homeVis.customLexicon || homeVis.rareMeanings" class="lexicon-special-stack">
+        <view v-if="homeVis.customLexicon" class="custom-lexicon-banner glass-card fade-up" role="button" @click="openCustomWords">
           <view class="custom-banner-icon"><AppIcon name="book" :size="24" /></view>
           <view class="custom-banner-copy">
             <view class="custom-banner-title">
@@ -105,7 +105,7 @@
             <text class="entry-arrow custom-banner-arrow">›</text>
           </view>
         </view>
-        <button class="rare-banner glass-card fade-up" @click="openRarePractice">
+        <button v-if="homeVis.rareMeanings" class="rare-banner glass-card fade-up" @click="openRarePractice">
           <view class="rare-banner-icon"><AppIcon name="sparkles" :size="24" /></view>
           <view class="rare-banner-copy">
             <view class="rare-banner-title">
@@ -117,7 +117,7 @@
           <text class="entry-arrow rare-banner-arrow">›</text>
         </button>
       </view>
-      <button class="radio-entry glass-card fade-up" aria-label="打开听词电台，躺平磨耳朵" @click="openRadio">
+      <button v-if="homeVis.radio" class="radio-entry glass-card fade-up" aria-label="打开听词电台，躺平磨耳朵" @click="openRadio">
         <view class="radio-entry-icon">
           <AppIcon name="music" :size="24" />
         </view>
@@ -131,7 +131,7 @@
         <text class="entry-arrow radio-entry-arrow">›</text>
       </button>
       <view class="galaxy-hub">
-        <button class="starmap-entry glass-card fade-up" :aria-label="`打开浩瀚星河星图，已点亮 ${starSummary.litCount} 共 ${starSummary.totalCount} 颗星`" @click="openStarMap">
+        <button v-if="homeVis.starmap" class="starmap-entry glass-card fade-up" :aria-label="`打开浩瀚星河星图，已点亮 ${starSummary.litCount} 共 ${starSummary.totalCount} 颗星`" @click="openStarMap">
           <view class="starmap-entry-icon">
             <AppIcon name="sparkles" :size="24" />
           </view>
@@ -147,7 +147,7 @@
           </view>
           <text class="entry-arrow starmap-entry-arrow">›</text>
         </button>
-        <button class="emergency-entry glass-card fade-up" aria-label="打开考前保命急救包" @click="openEmergency">
+        <button v-if="homeVis.emergency" class="emergency-entry glass-card fade-up" aria-label="打开考前保命急救包" @click="openEmergency">
           <view class="emergency-entry-icon">
             <AppIcon name="target" :size="24" />
           </view>
@@ -160,7 +160,7 @@
           </view>
           <text class="entry-arrow emergency-entry-arrow">›</text>
         </button>
-        <button class="exam-entry glass-card fade-up" aria-label="打开英语二真题工坊" @click="openExam">
+        <button v-if="homeVis.exam" class="exam-entry glass-card fade-up" aria-label="打开英语二真题工坊" @click="openExam">
           <view class="exam-entry-icon">
             <AppIcon name="book" :size="24" />
           </view>
@@ -185,6 +185,21 @@
           </view>
           <view v-else-if="exam.wrongQuestions.length > 0" class="exam-entry-badge">{{ exam.wrongQuestions.length }}</view>
           <text class="entry-arrow exam-entry-arrow">›</text>
+        </button>
+        <button v-if="homeVis.storyTheater" class="story-entry glass-card fade-up" aria-label="打开魔性串词小剧场" @click="openStoryTheater">
+          <view class="story-entry-icon">
+            <AppIcon name="sparkles" :size="24" />
+          </view>
+          <view class="story-entry-copy">
+            <view class="story-entry-head">
+              <text class="story-entry-title">魔性串词小剧场</text>
+              <text class="story-entry-tag">
+                {{ aiRuntime.storyRunning ? '创作中…' : storyWrongCount > 0 ? `可串 ${storyWrongCount} 错词` : '随机串记' }}
+              </text>
+            </view>
+            <view class="story-entry-desc">把易错词编成上头短剧，点词查义点读</view>
+          </view>
+          <text class="entry-arrow story-entry-arrow">›</text>
         </button>
         <button
           class="favorites-entry is-compact glass-card fade-up"
@@ -376,7 +391,8 @@ import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
 import { useLabStore } from '@/stores/lab';
 import { useExamStore } from '@/stores/exam';
-import { downloadBackup, importBackup } from '@/utils/storage';
+import { useAiRuntimeStore } from '@/stores/aiRuntime';
+import { downloadBackup, importBackup, normalizeHomeEntryVisibility } from '@/utils/storage';
 import { ASTRA_ROUND, CHUNK_SIZE, EPIC_UNITS, SCOPE_MODES, bestOf, doneCount, scopeKey, scopesOf, type ScopeCell, type ScopeMode } from '@/utils/scopes';
 import { computeLessonTemperature, computeUnitTemperature, type MemoryTempInfo } from '@/utils/memoryTemp';
 import { buildDailyReport, computeStreak } from '@/utils/heatmap';
@@ -393,8 +409,26 @@ const store = useProgressStore();
 const settings = useSettingsStore();
 const lab = useLabStore();
 const exam = useExamStore();
+const aiRuntime = useAiRuntimeStore();
 lab.init();
 const rareCount = getRareMeaningWords().length;
+const homeVis = computed(() => normalizeHomeEntryVisibility(settings.homeEntries));
+const storyWrongCount = computed(() => {
+  const ids = new Set<string>();
+  const todayWrong = store.dailyLog[todayKey.value]?.wrongWords;
+  if (todayWrong && typeof todayWrong === 'object') {
+    for (const [id, count] of Object.entries(todayWrong)) {
+      if (Number(count) > 0 && id) ids.add(String(id));
+    }
+  }
+  for (const item of store.mistakes) {
+    if (item && item.wordId != null) ids.add(String(item.wordId));
+  }
+  for (const [id, count] of Object.entries(store.wrongCounts)) {
+    if (Number(count) > 0 && id) ids.add(String(id));
+  }
+  return ids.size;
+});
 const version = APP_VERSION;
 const showBackup = ref(false);
 useBackOverlay(showBackup, () => { showBackup.value = false; }, {
@@ -717,13 +751,14 @@ const entries = computed(() => {
     const days = nextTemp.daysSince && nextTemp.daysSince > 0 ? `冰封 ${nextTemp.daysSince} 天` : '急需解冻';
     newDesc += ` · 🧊 ${days} · 立即解冻`;
   }
+  const vis = homeVis.value;
   return [
     { key: 'review', title: '今日复习', description: '按记忆曲线，巩固到期词汇', icon: 'review', badge: store.dueCount },
     { key: 'new', title: '学新词', description: newDesc, icon: 'book' },
     { key: 'words', title: '看单词', description: '逐词过一遍词义和发音，先看懂再去做题', icon: 'list' },
     { key: 'mistakes', title: '错题本', description: '集中攻克失误 · 悬赏通缉顽固宿敌', icon: 'target', badge: store.mistakes.length },
     { key: 'quiz', title: '快速测验', description: '10 / 20 / 30 题自由挑战', icon: 'quiz' }
-  ];
+  ].filter((item) => vis[item.key as 'review' | 'new' | 'words' | 'mistakes' | 'quiz']);
 });
 
 function openReport() {
@@ -761,6 +796,10 @@ function startCustomPractice() {
 function openRarePractice() {
   void playTapFeedback();
   uni.navigateTo({ url: '/pages/study/study?mode=rare' });
+}
+function openStoryTheater() {
+  void playTapFeedback();
+  aiRuntime.openStoryModal();
 }
 function openSettings() {
   uni.navigateTo({ url: '/pages/settings/settings' });
@@ -1287,6 +1326,13 @@ button.temp-summary-pill:active { transform: scale(.96); }
 .entry-list .entry:nth-child(3) { --fade-delay: 320ms; }
 .entry-list .entry:nth-child(4) { --fade-delay: 360ms; }
 .entry-list .entry:nth-child(5) { --fade-delay: 400ms; }
+.lexicon-special-stack .custom-lexicon-banner { --fade-delay: 405ms; }
+.lexicon-special-stack .rare-banner { --fade-delay: 410ms; }
+.galaxy-hub .starmap-entry { --fade-delay: 415ms; }
+.galaxy-hub .emergency-entry { --fade-delay: 420ms; }
+.galaxy-hub .exam-entry { --fade-delay: 425ms; }
+.galaxy-hub .story-entry { --fade-delay: 430ms; }
+.galaxy-hub .favorites-entry { --fade-delay: 435ms; }
 /* --fade-delay 沿 CSS 变量继承到 StudyHeatmap 根部的 .heatmap-card.glass-card.fade-up，不在外层挂 .fade-up 以免阻断毛玻璃采样 */
 .home-block-heatmap { --fade-delay: 420ms; }
 .home-block-board .lesson-board { --fade-delay: 460ms; }
@@ -2251,5 +2297,73 @@ html.glass-off[data-theme="dark"] .words-panel .rare-banner,
 html.glass-off.has-photo.photo-dark .words-panel .rare-banner {
   background-color: var(--surface-strong);
   background-image: linear-gradient(135deg, rgba(245, 158, 11, .14), transparent 64%);
+}
+
+/* ── 主界面直达：魔性串词小剧场入口卡 ── */
+.words-panel .story-entry {
+  width: 100%;
+  min-height: 118rpx;
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 20rpx 26rpx;
+  text-align: left;
+  border-color: rgba(168, 85, 247, .34);
+  background-image: linear-gradient(135deg, rgba(168, 85, 247, .15), rgba(236, 72, 153, .06) 68%, transparent);
+  transition: transform 140ms ease;
+}
+.words-panel .story-entry::after { border: 0; }
+.words-panel .story-entry:active { transform: scale(.985); }
+.words-panel .story-entry-icon {
+  flex: 0 0 auto;
+  width: 72rpx;
+  height: 72rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 22rpx;
+  background: linear-gradient(145deg, #8b5cf6, #ec4899);
+  color: #ffffff;
+  box-shadow: 6rpx 8rpx 18rpx rgba(168, 85, 247, .30);
+}
+.words-panel .story-entry-copy { flex: 1; min-width: 0; margin-left: 22rpx; }
+.words-panel .story-entry-head { display: flex; align-items: center; gap: 10rpx; min-width: 0; }
+.words-panel .story-entry-title {
+  min-width: 0;
+  font-size: 29rpx;
+  font-weight: 740;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.words-panel .story-entry-tag {
+  flex: 0 0 auto;
+  padding: 3rpx 12rpx;
+  border-radius: 999rpx;
+  background: rgba(168, 85, 247, .16);
+  color: #7c3aed;
+  font-size: 18rpx;
+  font-weight: 740;
+}
+.words-panel .story-entry-desc {
+  margin-top: 6rpx;
+  color: var(--text-secondary);
+  font-size: 22rpx;
+  line-height: 1.4;
+}
+.words-panel .story-entry-arrow { color: #8b5cf6; }
+html[data-theme="dark"] .words-panel .story-entry-tag,
+html.has-photo.photo-dark .words-panel .story-entry-tag {
+  color: #e9d5ff;
+  background: rgba(168, 85, 247, .26);
+}
+html[data-theme="dark"] .words-panel .story-entry-arrow,
+html.has-photo.photo-dark .words-panel .story-entry-arrow { color: #c4b5fd; }
+html.glass-off .words-panel .story-entry,
+html.glass-off[data-theme="dark"] .words-panel .story-entry,
+html.glass-off.has-photo.photo-dark .words-panel .story-entry {
+  background-color: var(--surface-strong);
+  background-image: linear-gradient(135deg, rgba(168, 85, 247, .14), transparent 64%);
 }
 </style>

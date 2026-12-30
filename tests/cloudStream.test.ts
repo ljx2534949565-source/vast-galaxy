@@ -52,7 +52,7 @@ describe('云端 SSE 增量解析', () => {
     expect(noStream.max_tokens).toBe(4096);
     expect(withStream.stream).toBe(true);
     expect(withStream.max_tokens).toBe(8192);
-    expect(clamped.max_tokens).toBe(16384);
+    expect(clamped.max_tokens).toBe(65536);
     expect(withStream.messages[0]).toEqual({ role: 'system', content: 'sys' });
   });
 

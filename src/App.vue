@@ -515,18 +515,20 @@ html.keyboard-open:not(.keyboard-chat) .page {
    backwards 只在动画开始前套第一帧，结束后回到元素本来的样式，不给后续渲染添负担。 */
 .fade-up { animation: fadeUp 420ms cubic-bezier(.4,.2,.2,1) backwards; animation-delay: var(--fade-delay, 0ms); }
 @keyframes fadeUp { from { opacity: 0; transform: translateY(18rpx); } to { opacity: 1; transform: translateY(0); } }
-/* 页面切换：整页从下方轻轻推入。
-   只做 transform，不加 opacity，毛玻璃在移动过程中保持实时采样，不会「先到位、后变玻璃」 */
-uni-page { animation: pageIn 350ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+/* 页面切换：严禁对 uni-page 或包含 BottomNav 等 fixed 元素的 .page 施加 transform 动画！
+   CSS Transforms 规范下，祖先只要在动画期间带有 transform，就会把 position:fixed 子元素
+   降级为相对滚动文档定位，导致从二级页返回已滑动的主界面时底栏瞬移到屏幕中间。
+   此处仅对二级页内部的 .page-content 施加轻推入场；首页返回由 index.vue 仅作用于 .tab-track。 */
+.page:not(.home-index-page) > .page-content { animation: pageIn 320ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
 @keyframes pageIn {
-  from { transform: translate3d(0, 34rpx, 0); }
+  from { transform: translate3d(0, 28rpx, 0); }
   to { transform: translate3d(0, 0, 0); }
 }
 /* 系统级 uni.showModal 在暗色下是白底，文字必须锁深色 */
 .uni-modal__title { color: #1b2432; }
 .uni-modal__bd { color: #57616f; }
 @media (prefers-reduced-motion: reduce) {
-  .fade-up, .feedback-correct, .feedback-wrong, uni-page { animation: none; }
+  .fade-up, .feedback-correct, .feedback-wrong, .page:not(.home-index-page) > .page-content { animation: none; }
   .icon-button, .primary-button, .secondary-button, .choice-button, .grade-button { transition: none; }
 }
 

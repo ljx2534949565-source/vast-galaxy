@@ -48,34 +48,6 @@
          常驻同屏。每张卡片自己管状态、自己带「开始对话」按钮，点谁就进谁的对话。 -->
     <view v-if="view === 'models'" class="page-content model-home">
 
-      <!-- ── 魔性串词小剧场 快捷启动卡 ── -->
-      <view
-        class="glass-card ai-story-card fade-up"
-        role="button"
-        tabindex="0"
-        aria-label="打开魔性串词小剧场"
-        @click="openStoryTheater"
-        @keydown.enter.prevent="openStoryTheater"
-        @keydown.space.prevent="openStoryTheater"
-      >
-        <view class="ai-story-icon">
-          <AppIcon name="sparkles" :size="20" />
-        </view>
-        <view class="ai-story-body">
-          <view class="ai-story-head">
-            <text class="ai-story-title">魔性串词小剧场</text>
-            <text class="ai-story-count" :class="{ 'is-zero': storyWrongCount === 0 }">
-              {{ storyWrongCount > 0 ? `可串 ${storyWrongCount} 个错词` : '暂无错词 · 可随机串记' }}
-            </text>
-          </view>
-          <text class="ai-story-desc">把易错词编成上头短剧，点词查义点读</text>
-        </view>
-        <view class="ai-story-cta">
-          <text>开演</text>
-          <AppIcon name="send" :size="14" />
-        </view>
-      </view>
-
       <!-- ── 上：云端模型卡片 ── -->
       <view class="glass-card provider-card cloud-provider fade-up">
         <view class="provider-head">
@@ -1154,29 +1126,6 @@ function toggleFavoriteReply(msg: AiRuntimeMessage) {
   uni.showToast({ title: added ? '已收藏回复' : '已取消收藏', icon: 'none', duration: 1200 });
 }
 
-const storyWrongCount = computed(() => {
-  const ids = new Set<string>();
-  const todayWrong = progress.dailyLog[localDateKey()]?.wrongWords;
-  if (todayWrong && typeof todayWrong === 'object') {
-    for (const [id, count] of Object.entries(todayWrong)) {
-      if (Number(count) > 0 && id) ids.add(String(id));
-    }
-  }
-  for (const item of progress.mistakes) {
-    if (item && item.wordId != null) ids.add(String(item.wordId));
-  }
-  for (const [id, count] of Object.entries(progress.wrongCounts)) {
-    if (Number(count) > 0 && id) ids.add(String(id));
-  }
-  return ids.size;
-});
-
-function openStoryTheater() {
-  void playTapFeedback();
-  stopSpeaking();
-  aiRuntime.openStoryModal();
-}
-
 /* ── 本地模型：加载 / 开关 / 状态 ── */
 const loadingModel = ref(false);
 const loadError = ref('');
@@ -1991,14 +1940,19 @@ onUnmounted(() => {
   transition: opacity 220ms ease;
 }
 .ai-head.is-solid::before { opacity: 1; }
+/* 全屏对话顶栏恢复顶部由上至下柔和渐隐半透明背板（无底部分界硬线/实色截断），
+   同时保持 opacity: 1 常驻（含软键盘弹出态），绝不退化成透明毛坯房。 */
 .ai-head.is-chat {
-  background: var(--surface);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
-  border-bottom: 1rpx solid var(--line);
-  padding: calc(max(var(--inset-top, 0px), env(safe-area-inset-top, 0px)) + 14rpx) 22rpx 16rpx;
+  background: transparent;
+  border-bottom: 0;
+  padding: calc(max(var(--inset-top, 0px), env(safe-area-inset-top, 0px)) + 14rpx) 22rpx 18rpx;
 }
-.ai-head.is-chat::before { display: none; }
+.ai-head.is-chat::before {
+  display: block;
+  inset: 0 0 -48px 0;
+  background: var(--head-veil);
+  opacity: 1;
+}
 .ai-head .top-title,
 .ai-head .top-subtitle {
   /* 字直接压在壁纸上；一层极轻的光晕让它和照片分得开 */
@@ -2627,92 +2581,7 @@ onUnmounted(() => {
   .bubble { max-width: 82%; }
 }
 
-/* ── 魔性串词小剧场 快捷启动卡 ── */
-.ai-story-card {
-  display: flex;
-  align-items: center;
-  gap: 18rpx;
-  padding: 24rpx 26rpx;
-  cursor: pointer;
-  border-color: rgba(var(--accent-rgb), .28);
-  background: linear-gradient(135deg, rgba(var(--accent-rgb), .12), var(--surface) 64%);
-  transition: transform 120ms ease, opacity 120ms ease;
-}
-.ai-story-card:active {
-  transform: scale(.988);
-  opacity: .92;
-}
-.ai-story-icon {
-  flex: none;
-  width: 68rpx;
-  height: 68rpx;
-  border-radius: 20rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--accent-gradient);
-  color: var(--accent-contrast);
-  box-shadow: 0 8rpx 20rpx var(--glow);
-}
-.ai-story-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6rpx;
-}
-.ai-story-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10rpx;
-}
-.ai-story-title {
-  color: var(--text);
-  font-size: 27rpx;
-  font-weight: 780;
-  line-height: 1.3;
-}
-.ai-story-count {
-  padding: 3rpx 12rpx;
-  border-radius: 999rpx;
-  background: rgba(var(--accent-rgb), .16);
-  color: var(--accent-ink);
-  font-size: 18rpx;
-  font-weight: 700;
-  line-height: 1.35;
-}
-.ai-story-count.is-zero {
-  background: var(--surface-soft);
-  color: var(--text-secondary);
-}
-.ai-story-desc {
-  color: var(--text-secondary);
-  font-size: 20rpx;
-  line-height: 1.45;
-}
-.ai-story-cta {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6rpx;
-  padding: 12rpx 20rpx;
-  border-radius: 999rpx;
-  background: var(--surface-strong);
-  border: 1rpx solid rgba(var(--accent-rgb), .32);
-  color: var(--accent-ink);
-  font-size: 21rpx;
-  font-weight: 750;
-  line-height: 1.2;
-}
-/* ── 英语二真题工坊快捷入口已按 v6.1.2 精简移除 ── */
-.min-orb-line {
-  width: 22rpx;
-  height: 3rpx;
-  border-radius: 999rpx;
-  background: currentColor;
-  display: block;
-}
+/* ── 魔性串词小剧场已迁移至主界面 WordsPanel「今日学习」 ── */
 .bubble-ctx-tag {
   display: inline-block;
   margin-bottom: 6rpx;
@@ -3396,33 +3265,15 @@ onUnmounted(() => {
 </style>
 
 <style>
-html.glass-off .ai-page .ai-head.is-chat {
-  background: var(--surface-strong);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
+html.glass-off .ai-page .ai-head.is-chat::before {
+  background: var(--head-veil);
+  opacity: 1;
 }
 html.is-tablet .ai-page .composer-float-row {
   max-width: 1040px;
 }
 html.is-tablet.is-wide .ai-page .composer-float-row {
   max-width: 1120px;
-}
-html[data-theme="dark"] .ai-story-card,
-html.has-photo.photo-dark .ai-story-card {
-  border-color: rgba(var(--accent-rgb), .4);
-  background: linear-gradient(135deg, rgba(var(--accent-rgb), .22), var(--surface) 66%);
-}
-html[data-theme="dark"] .ai-story-cta,
-html.has-photo.photo-dark .ai-story-cta {
-  background: rgba(var(--accent-rgb), .2);
-  border-color: rgba(var(--accent-rgb), .45);
-}
-html.glass-off .ai-story-card {
-  background: var(--surface-strong);
-  border-color: var(--line);
-}
-html.is-wide .ai-story-card {
-  padding: 28rpx 32rpx;
 }
 html[data-theme="dark"] .ai-page .fav-btn.is-fav,
 html.has-photo.photo-dark .ai-page .fav-btn.is-fav {

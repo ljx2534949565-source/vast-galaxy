@@ -458,6 +458,44 @@
       </view>
 
       <view class="setting-block">
+      <view class="section-label">主界面精简</view>
+      <view class="card glass-card fade-up home-vis-card">
+        <view class="card-head">
+          <view class="card-title-wrap">
+            <view class="card-title">主界面功能条目显示</view>
+            <view class="card-copy">自由开关首页「今日学习」各入口，精简高频常用项</view>
+          </view>
+          <view class="home-vis-meta">
+            <text class="aic-status-badge">{{ homeVisibleCount }}/{{ HOME_ENTRY_META.length }}</text>
+            <button
+              v-if="homeVisibleCount < HOME_ENTRY_META.length"
+              class="home-vis-reset"
+              @click="resetHomeEntries"
+            >恢复全显</button>
+          </view>
+        </view>
+        <view class="home-vis-list">
+          <view
+            v-for="item in HOME_ENTRY_META"
+            :key="item.key"
+            class="aic-item"
+            role="switch"
+            :aria-checked="settings.homeEntries[item.key]"
+            :aria-label="`首页显示${item.label}`"
+            @click="toggleHomeEntry(item.key)"
+          >
+            <view class="aic-row-copy">
+              <text class="aic-row-name">{{ item.label }}</text>
+              <text class="aic-row-sub">{{ item.desc }}</text>
+            </view>
+            <view class="toggle aic-toggle-sm" :class="{ on: settings.homeEntries[item.key] }"><view class="toggle-knob" /></view>
+          </view>
+        </view>
+        <view class="hint">隐藏仅影响主界面卡片展示，不会删除对应学习数据，随时可一键恢复全显并随备份同步。</view>
+      </view>
+      </view>
+
+      <view class="setting-block">
       <view class="section-label">壁纸应援</view>
       <view class="card glass-card fade-up">
         <view class="card-head">
@@ -592,7 +630,7 @@
               <text class="aic-len-tokens">{{ spec.cloudMaxTokens }}</text>
             </button>
           </view>
-          <view class="aic-len-note">标准 / 长文档兼容 Gemini 3/4 等思考链模型，防止正文半路截断</view>
+          <view class="aic-len-note">高思考链模型建议设 16384–65536；若接口不支持超限将自动回落 16384 重试</view>
 
           <view class="aic-len-custom-row">
             <text class="aic-len-custom-label">自定义上限</text>
@@ -960,7 +998,14 @@ import {
   type WebSearchProvider
 } from '@/utils/aiComplexity';
 import { DEFAULT_SEARCH_ENDPOINTS, testWebSearchConnection } from '@/utils/webSearch';
-import { DIM_PRESETS, replaceWallpaperData, wallpaperUsage, type ThemeMode } from '@/utils/storage';
+import {
+  DIM_PRESETS,
+  HOME_ENTRY_META,
+  replaceWallpaperData,
+  wallpaperUsage,
+  type HomeEntryKey,
+  type ThemeMode
+} from '@/utils/storage';
 import {
   ACCENT_THEMES,
   accentThemePalette,
@@ -1385,6 +1430,21 @@ function toggleAutoSpeak() {
 function toggleBgmAutoSwitch() {
   settings.setBgmAutoSwitch(!settings.bgmAutoSwitch);
   void playTapFeedback();
+}
+
+const homeVisibleCount = computed(() =>
+  HOME_ENTRY_META.filter((item) => settings.homeEntries[item.key] !== false).length
+);
+
+function toggleHomeEntry(key: HomeEntryKey) {
+  settings.setHomeEntryVisible(key, settings.homeEntries[key] === false);
+  if (settings.haptic) void playTapFeedback();
+}
+
+function resetHomeEntries() {
+  settings.resetHomeEntryVisibility();
+  if (settings.haptic) void playTapFeedback();
+  uni.showToast({ title: '已恢复主界面全部条目', icon: 'none', duration: 1200 });
 }
 
 function toggleCheerEnabled() {
@@ -2161,6 +2221,31 @@ html[data-theme="dark"] :deep(.uni-slider-thumb) { box-shadow: 0 0 0 6rpx rgba(2
   border: 1rpx solid rgba(217, 85, 109, .38);
   background: rgba(217, 85, 109, .12);
   color: #c84058;
+}
+.home-vis-meta {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8rpx;
+}
+.home-vis-reset {
+  margin: 0;
+  padding: 5rpx 14rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), .34);
+  background: rgba(var(--accent-rgb), .12);
+  color: var(--accent-ink);
+  font-size: 18rpx;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.home-vis-reset::after { border: 0; }
+.home-vis-list {
+  margin-top: 16rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
 }
 /* 用多列而不是 grid：设置项高矮差很多（自定义背景那块特别高），
    grid 会被最高的一项牵着走，右列底下空一大片；多列会自己找平衡点 */

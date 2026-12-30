@@ -1,12 +1,14 @@
 import { defineStore } from 'pinia';
 import {
   clearBackground,
+  defaultHomeEntryVisibility,
   deleteWallpaper as deleteWallpaperRecord,
   getBackground,
   getSettings,
   getPhotoTone,
   getWallpapers,
   initStorage,
+  normalizeHomeEntryVisibility,
   savePhotoTone,
   saveSettings,
   useWallpaper,
@@ -20,6 +22,8 @@ import {
   type BgDim,
   type DimMode,
   type GlassMode,
+  type HomeEntryKey,
+  type HomeEntryVisibility,
   type ThemeMode,
   type WallpaperItem
 } from '@/utils/storage';
@@ -237,7 +241,7 @@ export const useSettingsStore = defineStore('settings', {
     aiFeatures: defaultAiFeatures() as AiFeatureFlags,
     /** AI 输出长度档位：concise / standard / long / custom */
     aiOutputLength: DEFAULT_AI_OUTPUT_LENGTH as AiOutputLengthPreset,
-    /** AI 输出上限 token（512..16384） */
+    /** AI 输出上限 token（512..65536） */
     aiMaxTokens: DEFAULT_AI_MAX_TOKENS as number,
     /** 联网查设总开关 */
     webSearchEnabled: false,
@@ -246,7 +250,9 @@ export const useSettingsStore = defineStore('settings', {
     /** 自定义联网查设端点 */
     webSearchEndpoint: '',
     /** 联网查设 API Key（仅存本机） */
-    webSearchKey: ''
+    webSearchKey: '',
+    /** 主界面「今日学习」功能条目显示开关 */
+    homeEntries: defaultHomeEntryVisibility() as HomeEntryVisibility
   }),
   getters: {
     activeAiToolIds(state): AiToolId[] {
@@ -297,6 +303,7 @@ export const useSettingsStore = defineStore('settings', {
       this.webSearchProvider = saved.webSearchProvider;
       this.webSearchEndpoint = saved.webSearchEndpoint;
       this.webSearchKey = saved.webSearchKey;
+      this.homeEntries = normalizeHomeEntryVisibility(saved.homeEntries);
       setHapticEnabled(this.haptic);
       setSoundEnabled(this.sound);
       setSoundChoice('correct', this.correctSound);
@@ -346,7 +353,8 @@ export const useSettingsStore = defineStore('settings', {
         webSearchEnabled: this.webSearchEnabled,
         webSearchProvider: this.webSearchProvider,
         webSearchEndpoint: this.webSearchEndpoint,
-        webSearchKey: this.webSearchKey
+        webSearchKey: this.webSearchKey,
+        homeEntries: normalizeHomeEntryVisibility(this.homeEntries)
       });
     },
     apply() {
@@ -764,6 +772,17 @@ export const useSettingsStore = defineStore('settings', {
       }
       this.persist();
     },
+    setHomeEntryVisible(key: HomeEntryKey, visible: boolean) {
+      this.homeEntries = {
+        ...normalizeHomeEntryVisibility(this.homeEntries),
+        [key]: visible === true
+      };
+      this.persist();
+    },
+    resetHomeEntryVisibility() {
+      this.homeEntries = defaultHomeEntryVisibility();
+      this.persist();
+    },
     flipDirection() {
       this.setDirection(flipDirection(this.direction));
     },
@@ -799,6 +818,7 @@ export const useSettingsStore = defineStore('settings', {
       this.webSearchProvider = saved.webSearchProvider;
       this.webSearchEndpoint = saved.webSearchEndpoint;
       this.webSearchKey = saved.webSearchKey;
+      this.homeEntries = normalizeHomeEntryVisibility(saved.homeEntries);
       setHapticEnabled(this.haptic);
       setSoundEnabled(this.sound);
       setSoundChoice('correct', this.correctSound);

@@ -3,9 +3,14 @@ import { getRareMeaningWords } from '@/data/rareMeanings';
 import { buildContinuePrompt } from '@/utils/chat';
 import { sanitizeChatImageRefs, type ChatImageRef } from '@/utils/chatContracts';
 import {
+  buildExamStage1Prompt,
+  buildExamStage2EnrichPrompt,
   DEFAULT_EXAM_CUSTOM_CONFIG,
+  EXAM_ANTI_THINKING_DUP_RULE,
   extractRecentBlacklist,
   findLoreCardByKeyword,
+  isTwoStageExamType,
+  mergeExamStage2Enrichment,
   normalizeExamCustomConfig,
   pickNextStructure,
   resolveSelectedLoreCards,
@@ -69,8 +74,8 @@ import {
   saveLoreCards
 } from '@/utils/storage';
 
-const EXAM_SYSTEM_PROMPT = '你是考研英语（二）命题专家。请写出自然、地道、逻辑严密的主流外刊学术评述文章（严禁生造伪学术隐喻或硬塞无关词汇），并严格按照用户要求只输出一个合法 JSON 对象，不要包含 markdown 代码围栏、解释说明或多余寒暄。';
-const GRADE_SYSTEM_PROMPT = '你是考研英语（二）资深阅卷与精批导师。请严格遵循五档评分标准、手写忠实转录要求与已背词库升级规范，仅输出一个合法 JSON 对象，不要包含 markdown 代码围栏或任何多余寒暄。';
+const EXAM_SYSTEM_PROMPT = `你是考研英语（二）命题专家。请写出自然、地道、逻辑严密的主流外刊学术评述文章（严禁生造伪学术隐喻或硬塞无关词汇），并严格按照用户要求只输出一个合法 JSON 对象，不要包含 markdown 代码围栏、解释说明或多余寒暄。${EXAM_ANTI_THINKING_DUP_RULE}`;
+const GRADE_SYSTEM_PROMPT = `你是考研英语（二）资深阅卷与精批导师。请严格遵循五档评分标准、手写忠实转录要求与已背词库升级规范，仅输出一个合法 JSON 对象，不要包含 markdown 代码围栏或任何多余寒暄。${EXAM_ANTI_THINKING_DUP_RULE}`;
 
 let examGenSeq = 0;
 let examGradeSeq = 0;
@@ -173,27 +178,133 @@ function normalizeExamType(raw?: ExamTypeId): ExamTypeId {
 }
 
 const EXAM_STREAM_TIMEOUT_MS = 180000;
+const EXAM_FALLBACK_MAX_TOKENS = 16384;
+const EXAM_MAX_AUTO_CONTINUE = 2;
+
+/** 识别接口因 max_tokens 超出服务端上限返回的 400 错误，用于 65536 -> 16384 自动兜底 */
+function isMaxTokensExceededError(errorText: string): boolean {
+  const s = String(errorText ?? '');
+  if (!s) return false;
+  return /(?:max_tokens|max_output_tokens|max_completion_tokens|output.?token|token.?limit|exceed|too large|must be <=|less than|maximum|range|（400）|\b400\b)/i.test(s);
+}
 
 /**
- * 为真题 JSON 生成分配合理的思考预算：
- * 思考链模型若设为 high，极易在 16384 上限内被内部思考吃光 Token 导致 JSON 截断或空正文。
- * 因此：首次命题将 high 柔化为 medium；续写补全与降档重试压至 low，把预算优先留给完整 JSON。
+ * 满血高思考云端命题流式调用（严禁暗中降低用户选定的思考档位）：
+ * 1. 严格透传 lab.ai 原样配置（选「高」全程跑「高」）与用户设定的 maxTokens（最高 65536）；
+ * 2. 若 maxTokens > 16384 且接口返回超限 400，自动无感回落 16384 重试一次；
+ * 3. 若触发 finish_reason === 'length' 或 JSON 未闭合截断，后台静默自动续写拼接（最多 2 次）。
  */
-function resolveExamCloudConfig(
-  ai: ReturnType<typeof useLabStore>['ai'],
-  mode: 'generate' | 'continue' | 'retry_low'
-) {
-  const cur = ai.reasoningEffort;
-  if (mode === 'continue' || mode === 'retry_low') {
-    if (cur === 'high' || cur === 'medium') {
-      return { ...ai, reasoningEffort: 'low' as const };
+async function runCloudExamWithAutoContinue(params: {
+  aiConfig: ReturnType<typeof useLabStore>['ai'];
+  userPrompt: string;
+  systemPrompt: string;
+  maxTokens: number;
+  stageLabel: string;
+  initialAccumulated?: string;
+  isActive: () => boolean;
+  onStatus: (text: string) => void;
+  onCharCount: (count: number) => void;
+}): Promise<{
+  ok: boolean;
+  text: string;
+  truncated: boolean;
+  error: string;
+  cancelled?: boolean;
+}> {
+  let effectiveMaxTokens = params.maxTokens;
+  let accumulated = params.initialAccumulated ?? '';
+  const isResuming = accumulated.trim().length > 0;
+
+  const invokeOnce = async (
+    messages: Array<{ role: 'user' | 'assistant'; content: string; at: number }>,
+    baseLen: number
+  ) => {
+    let res = await streamChat(
+      params.aiConfig,
+      messages,
+      params.systemPrompt,
+      (_piece, full) => {
+        if (!params.isActive()) return;
+        params.onCharCount(baseLen + full.length);
+      },
+      { maxTokens: effectiveMaxTokens, timeoutMs: EXAM_STREAM_TIMEOUT_MS }
+    );
+    if (
+      params.isActive()
+      && !res.ok
+      && !res.text.trim()
+      && effectiveMaxTokens > EXAM_FALLBACK_MAX_TOKENS
+      && isMaxTokensExceededError(res.error || '')
+    ) {
+      effectiveMaxTokens = EXAM_FALLBACK_MAX_TOKENS;
+      params.onStatus(`${params.stageLabel}（接口上限回落 16384 重试中…）`);
+      res = await streamChat(
+        params.aiConfig,
+        messages,
+        params.systemPrompt,
+        (_piece, full) => {
+          if (!params.isActive()) return;
+          params.onCharCount(baseLen + full.length);
+        },
+        { maxTokens: effectiveMaxTokens, timeoutMs: EXAM_STREAM_TIMEOUT_MS }
+      );
     }
-    return ai;
+    return res;
+  };
+
+  const firstMessages: Array<{ role: 'user' | 'assistant'; content: string; at: number }> = isResuming
+    ? [
+      { role: 'user', content: params.userPrompt, at: Date.now() },
+      { role: 'assistant', content: accumulated, at: Date.now() },
+      { role: 'user', content: buildContinuePrompt(accumulated), at: Date.now() }
+    ]
+    : [{ role: 'user', content: params.userPrompt, at: Date.now() }];
+
+  const firstRes = await invokeOnce(firstMessages, isResuming ? accumulated.length : 0);
+  if (!params.isActive()) return { ok: false, text: accumulated, truncated: false, error: '', cancelled: true };
+
+  if (isResuming) {
+    accumulated += firstRes.text;
+  } else {
+    accumulated = firstRes.text;
   }
-  if (cur === 'high') {
-    return { ...ai, reasoningEffort: 'medium' as const };
+  let ok = firstRes.ok;
+  let wasTruncated = firstRes.truncated === true;
+  let errMsg = firstRes.error || '';
+
+  // 后台静默自动续写（最多 2 次），仅在仍有截断且已有正文输出时触发
+  let autoCount = 0;
+  while (
+    autoCount < EXAM_MAX_AUTO_CONTINUE
+    && params.isActive()
+    && accumulated.trim().length > 0
+    && (wasTruncated || (ok && looksLikeTruncatedOutput(accumulated)))
+  ) {
+    autoCount += 1;
+    params.onStatus(`${params.stageLabel} · 自动续写补全中 (${autoCount}/${EXAM_MAX_AUTO_CONTINUE})…`);
+    const baseLen = accumulated.length;
+    const contRes = await invokeOnce(
+      [
+        { role: 'user', content: params.userPrompt, at: Date.now() },
+        { role: 'assistant', content: accumulated, at: Date.now() },
+        { role: 'user', content: buildContinuePrompt(accumulated), at: Date.now() }
+      ],
+      baseLen
+    );
+    if (!params.isActive()) return { ok: false, text: accumulated, truncated: false, error: '', cancelled: true };
+    if (!contRes || typeof contRes !== 'object' || !String(contRes.text ?? '').trim()) {
+      ok = Boolean(contRes?.ok);
+      wasTruncated = contRes?.truncated === true || looksLikeTruncatedOutput(accumulated);
+      if (contRes?.error) errMsg = contRes.error;
+      break;
+    }
+    accumulated += contRes.text;
+    ok = contRes.ok;
+    wasTruncated = contRes.truncated === true;
+    errMsg = contRes.error || '';
   }
-  return ai;
+
+  return { ok, text: accumulated, truncated: wasTruncated, error: errMsg };
 }
 
 export const useExamStore = defineStore('exam', {
@@ -222,6 +333,9 @@ export const useExamStore = defineStore('exam', {
     lastGenMeta: null as null | {
       examType: ExamTypeId;
       promptText: string;
+      stagePromptText?: string;
+      stage?: 'single' | 'stage1' | 'stage2';
+      stage1Record?: ReadingPassageRecord;
       config: ExamCustomConfig;
       structureLabel: string;
       embeddedWords: string[];
@@ -1023,7 +1137,6 @@ export const useExamStore = defineStore('exam', {
     async startBackgroundGenerate(params: {
       examType: ExamTypeId;
       config: ExamCustomConfig;
-      lowReasoningRetry?: boolean;
     }): Promise<{ status: 'done' | 'need_import' | 'cancelled' | 'error'; record?: ReadingPassageRecord; error?: string }> {
       if (this.generating) {
         return { status: 'error', error: '当前正在后台出题中，请稍候。' };
@@ -1181,13 +1294,171 @@ export const useExamStore = defineStore('exam', {
               : examType === 'writing'
                 ? (config.writingPart === 'small' ? '应用文小作文' : '图表大作文')
                 : '英语二阅读';
+        const useTwoStage = selectedChannel === 'cloud' && isTwoStageExamType(examType);
+        const examMaxTokens = settings.resolvedCloudMaxTokens('exam');
+
+        const parseSkeletonRecord = (raw: string): ReadingPassageRecord => {
+          if (examType === 'cloze') {
+            return parseClozeJson(raw, { config, structure: structure.label });
+          }
+          if (examType === 'new_type') {
+            return parseNewTypeJson(raw, {
+              config,
+              structure: structure.label,
+              subtype: config.newTypeSubtype === 'matching' ? 'matching' : 'headings'
+            });
+          }
+          if (examType === 'translation') {
+            return parseTranslationJson(raw, {
+              topic: config.topic,
+              structure: '英译汉 Part C',
+              embeddedWords,
+              customConfig: config
+            });
+          }
+          if (examType === 'writing') {
+            return parseWritingJson(raw, {
+              topic: config.topic,
+              structure: config.writingPart === 'small' ? '小作文 Part A' : '大作文 Part B',
+              embeddedWords,
+              customConfig: config,
+              writingPart: config.writingPart
+            });
+          }
+          return parseReadingJson(raw, {
+            topic: config.topic,
+            structure: structure.label,
+            embeddedWords,
+            customConfig: config,
+            examType: 'reading_part_a'
+          });
+        };
+
         this.generatingChannel = selectedChannel;
+
+        if (useTwoStage) {
+          // ── 两段式流水线（阅读 / 完形 / 新题型）：1/2 命题构思 → 2/2 精译与解析 ──
+          const stage1Prompt = buildExamStage1Prompt(examType, promptText);
+          this.generatingStatus = `1/2 ${typeName}命题构思中（正文与设题）…`;
+          this.lastGenMeta = {
+            examType,
+            promptText,
+            stagePromptText: stage1Prompt,
+            stage: 'stage1',
+            config,
+            structureLabel: structure.label,
+            embeddedWords,
+            channel: 'cloud'
+          };
+
+          const s1 = await runCloudExamWithAutoContinue({
+            aiConfig: lab.ai,
+            userPrompt: stage1Prompt,
+            systemPrompt: EXAM_SYSTEM_PROMPT,
+            maxTokens: examMaxTokens,
+            stageLabel: `1/2 ${typeName}命题构思中`,
+            isActive: () => token === examGenSeq,
+            onStatus: (text) => {
+              if (token === examGenSeq) this.generatingStatus = text;
+            },
+            onCharCount: (count) => {
+              if (token === examGenSeq) this.generatingCharCount = count;
+            }
+          });
+          if (s1.cancelled || token !== examGenSeq) return { status: 'cancelled' };
+
+          if (!s1.ok && !s1.text.trim()) {
+            this.generatingRawOutput = s1.text;
+            this.generatingTruncated = false;
+            const message = s1.truncated
+              ? '模型思考耗尽长度上限且未输出正文 JSON，可在设置中提高输出上限（最高 65536）或点击「一键重试命题」。'
+              : (s1.error || '第 1/2 步命题请求失败，可点击「一键重试命题」或「手动导入 JSON」。');
+            this.generatingError = message;
+            return { status: 'error', error: message };
+          }
+
+          let stage1Record: ReadingPassageRecord;
+          try {
+            stage1Record = parseSkeletonRecord(s1.text);
+          } catch (parseErr) {
+            const hasPartial = s1.text.trim().length > 0;
+            const isTruncated = hasPartial && (s1.truncated || looksLikeTruncatedOutput(s1.text));
+            this.generatingRawOutput = s1.text;
+            this.generatingTruncated = isTruncated;
+            const message = isTruncated
+              ? '第 1/2 步输出仍因长度上限被截断（已自动续写 2 次），可点击「一键续写补全」继续生成或调高输出上限。'
+              : (!hasPartial && s1.truncated)
+                ? '模型思考过程耗尽了输出上限（未吐出正文 JSON），请提高输出上限（最高 65536）或点击「一键重试命题」。'
+                : `第 1/2 步解析失败：${(parseErr as Error)?.message || 'JSON 格式不合规'}。可点击「一键重试命题」或手动导入。`;
+            this.generatingError = message;
+            return { status: 'error', error: message };
+          }
+
+          if (token !== examGenSeq) return { status: 'cancelled' };
+
+          // ── Step 2：精译、定位证据句与逐项解析 ──
+          const stage2Prompt = buildExamStage2EnrichPrompt(stage1Record);
+          this.generatingStatus = `2/2 精译与解析生成中…`;
+          this.generatingCharCount = 0;
+          this.lastGenMeta = {
+            examType,
+            promptText,
+            stagePromptText: stage2Prompt,
+            stage: 'stage2',
+            stage1Record,
+            config,
+            structureLabel: structure.label,
+            embeddedWords,
+            channel: 'cloud'
+          };
+
+          const s2 = await runCloudExamWithAutoContinue({
+            aiConfig: lab.ai,
+            userPrompt: stage2Prompt,
+            systemPrompt: EXAM_SYSTEM_PROMPT,
+            maxTokens: examMaxTokens,
+            stageLabel: '2/2 精译与解析生成中',
+            isActive: () => token === examGenSeq,
+            onStatus: (text) => {
+              if (token === examGenSeq) this.generatingStatus = text;
+            },
+            onCharCount: (count) => {
+              if (token === examGenSeq) this.generatingCharCount = count;
+            }
+          });
+          if (s2.cancelled || token !== examGenSeq) return { status: 'cancelled' };
+
+          try {
+            const finalRecord = mergeExamStage2Enrichment(stage1Record, s2.text);
+            this.generatingRawOutput = '';
+            this.generatingTruncated = false;
+            this.lastGenMeta = null;
+            this.addPassage(finalRecord);
+            this.lastGeneratedId = finalRecord.id;
+            this.unreadReadyCount += 1;
+            return { status: 'done', record: finalRecord };
+          } catch (parseErr) {
+            const hasPartial = s2.text.trim().length > 0;
+            const isTruncated = hasPartial && (s2.truncated || looksLikeTruncatedOutput(s2.text));
+            this.generatingRawOutput = s2.text;
+            this.generatingTruncated = isTruncated;
+            const message = isTruncated
+              ? '第 2/2 步精译解析被截断（已保留第 1 步正文与题目），可点击「一键续写补全」接着补完解析。'
+              : `第 2/2 步精译解析失败：${(parseErr as Error)?.message || 'JSON 格式不合规'}。可点击「一键重试命题」或手动导入。`;
+            this.generatingError = message;
+            return { status: 'error', error: message };
+          }
+        }
+
+        // ── 单步模式（英译汉 / 大小作文 / 本地离线模型） ──
         this.generatingStatus = selectedChannel === 'cloud'
           ? `云端正在后台命制${typeName}…`
           : `本地模型正在离线命制${typeName}…`;
         this.lastGenMeta = {
           examType,
           promptText,
+          stagePromptText: promptText,
+          stage: 'single',
           config,
           structureLabel: structure.label,
           embeddedWords,
@@ -1200,25 +1471,25 @@ export const useExamStore = defineStore('exam', {
         let wasTruncated = false;
 
         if (selectedChannel === 'cloud') {
-          const examAiConfig = resolveExamCloudConfig(
-            lab.ai,
-            params.lowReasoningRetry ? 'retry_low' : 'generate'
-          );
-          const examMaxTokens = settings.resolvedCloudMaxTokens('exam');
-          const res = await streamChat(
-            examAiConfig,
-            [{ role: 'user', content: promptText, at: Date.now() }],
-            EXAM_SYSTEM_PROMPT,
-            (_piece, full) => {
-              if (token !== examGenSeq) return;
-              this.generatingCharCount = full.length;
+          const singleRes = await runCloudExamWithAutoContinue({
+            aiConfig: lab.ai,
+            userPrompt: promptText,
+            systemPrompt: EXAM_SYSTEM_PROMPT,
+            maxTokens: examMaxTokens,
+            stageLabel: `云端正在后台命制${typeName}`,
+            isActive: () => token === examGenSeq,
+            onStatus: (text) => {
+              if (token === examGenSeq) this.generatingStatus = text;
             },
-            { maxTokens: examMaxTokens, timeoutMs: EXAM_STREAM_TIMEOUT_MS }
-          );
-          ok = res.ok;
-          rawOutput = res.text;
-          wasTruncated = res.truncated === true;
-          errMsg = res.error || '';
+            onCharCount: (count) => {
+              if (token === examGenSeq) this.generatingCharCount = count;
+            }
+          });
+          if (singleRes.cancelled || token !== examGenSeq) return { status: 'cancelled' };
+          ok = singleRes.ok;
+          rawOutput = singleRes.text;
+          wasTruncated = singleRes.truncated;
+          errMsg = singleRes.error;
         } else {
           const localPrompt = `${EXAM_SYSTEM_PROMPT}\n\n${promptText}`;
           const res = await runLocalExclusive(() =>
@@ -1239,52 +1510,19 @@ export const useExamStore = defineStore('exam', {
 
         if (token !== examGenSeq) return { status: 'cancelled' };
 
-        if (!ok) {
+        if (!ok && !rawOutput.trim()) {
           this.generatingRawOutput = rawOutput;
-          const hasPartial = rawOutput.trim().length > 0;
-          const truncatedGuess = hasPartial && (wasTruncated || looksLikeTruncatedOutput(rawOutput));
-          this.generatingTruncated = truncatedGuess;
-          const message = truncatedGuess
-            ? '输出因长度上限被截断，可点击「一键续写补全」接着生成，或手动导入 JSON。'
-            : (wasTruncated && !hasPartial)
-              ? '模型思考耗尽长度上限且未输出正文 JSON，请点击「一键重试命题」（自动压低思考预算）或调整输出长度。'
-              : (errMsg || '模型调用失败，可点击「一键重试命题」或「手动导入 JSON」兜底。');
+          this.generatingTruncated = false;
+          const message = wasTruncated
+            ? '模型思考耗尽长度上限且未输出正文 JSON，可在设置中调高输出上限（最高 65536）或点击「一键重试命题」。'
+            : (errMsg || '模型调用失败，可点击「一键重试命题」或「手动导入 JSON」兜底。');
           this.generatingError = message;
           return { status: 'error', error: message };
         }
 
         // 5. 按题型解析并落盘
         try {
-          const record = examType === 'cloze'
-            ? parseClozeJson(rawOutput, { config, structure: structure.label })
-            : examType === 'new_type'
-              ? parseNewTypeJson(rawOutput, {
-                config,
-                structure: structure.label,
-                subtype: config.newTypeSubtype === 'matching' ? 'matching' : 'headings'
-              })
-              : examType === 'translation'
-                ? parseTranslationJson(rawOutput, {
-                  topic: config.topic,
-                  structure: '英译汉 Part C',
-                  embeddedWords,
-                  customConfig: config
-                })
-                : examType === 'writing'
-                  ? parseWritingJson(rawOutput, {
-                    topic: config.topic,
-                    structure: config.writingPart === 'small' ? '小作文 Part A' : '大作文 Part B',
-                    embeddedWords,
-                    customConfig: config,
-                    writingPart: config.writingPart
-                  })
-                  : parseReadingJson(rawOutput, {
-                    topic: config.topic,
-                    structure: structure.label,
-                    embeddedWords,
-                    customConfig: config,
-                    examType: 'reading_part_a'
-                  });
+          const record = parseSkeletonRecord(rawOutput);
           this.generatingRawOutput = '';
           this.generatingTruncated = false;
           this.lastGenMeta = null;
@@ -1298,9 +1536,9 @@ export const useExamStore = defineStore('exam', {
           this.generatingRawOutput = rawOutput;
           this.generatingTruncated = isTruncated;
           const message = isTruncated
-            ? '输出因长度上限被截断，可点击「一键续写补全」（已保留已生成部分）。'
+            ? '输出因长度上限被截断（已自动续写 2 次），可点击「一键续写补全」（已保留已生成部分）。'
             : (wasTruncated && !hasPartial)
-              ? '模型思考过程耗尽了输出上限（未吐出正文 JSON），请点击「一键重试命题」（自动调低思考预算）再试。'
+              ? '模型思考过程耗尽了输出上限（未吐出正文 JSON），请在设置中调高输出上限（最高 65536）或点击「一键重试命题」。'
               : `解析失败：${(parseErr as Error)?.message || 'JSON 格式不合规'}。可一键重试或手动导入。`;
           this.generatingError = message;
           return { status: 'error', error: message };
@@ -1362,30 +1600,32 @@ export const useExamStore = defineStore('exam', {
       this.generatingStatus = selectedChannel === 'cloud' ? '云端正在后台续写补全…' : '本地正在后台续写补全…';
 
       try {
-        let appended = '';
+        const activePrompt = ctx.stagePromptText || ctx.promptText;
+        let merged = baseRaw;
         let ok = false;
         let errMsg = '';
         if (selectedChannel === 'cloud') {
-          const examAiConfig = resolveExamCloudConfig(lab.ai, 'continue');
-          const res = await streamChat(
-            examAiConfig,
-            [
-              { role: 'user', content: ctx.promptText, at: Date.now() },
-              { role: 'assistant', content: baseRaw, at: Date.now() },
-              { role: 'user', content: continuePrompt, at: Date.now() }
-            ],
-            EXAM_SYSTEM_PROMPT,
-            (_piece, full) => {
-              if (token !== examGenSeq) return;
-              this.generatingCharCount = baseRaw.length + full.length;
+          const contRes = await runCloudExamWithAutoContinue({
+            aiConfig: lab.ai,
+            userPrompt: activePrompt,
+            systemPrompt: EXAM_SYSTEM_PROMPT,
+            maxTokens: settings.resolvedCloudMaxTokens('exam'),
+            stageLabel: ctx.stage === 'stage2' ? '2/2 精译与解析续写中' : '云端正在后台续写补全',
+            initialAccumulated: baseRaw,
+            isActive: () => token === examGenSeq,
+            onStatus: (text) => {
+              if (token === examGenSeq) this.generatingStatus = text;
             },
-            { maxTokens: settings.resolvedCloudMaxTokens('exam'), timeoutMs: EXAM_STREAM_TIMEOUT_MS }
-          );
-          ok = res.ok;
-          appended = res.text;
-          errMsg = res.error || '';
+            onCharCount: (count) => {
+              if (token === examGenSeq) this.generatingCharCount = count;
+            }
+          });
+          if (contRes.cancelled || token !== examGenSeq) return { status: 'cancelled' };
+          ok = contRes.ok;
+          merged = contRes.text;
+          errMsg = contRes.error;
         } else {
-          const localPrompt = `${EXAM_SYSTEM_PROMPT}\n\n${ctx.promptText}\n\n已生成：\n${baseRaw}\n\n${continuePrompt}`;
+          const localPrompt = `${EXAM_SYSTEM_PROMPT}\n\n${activePrompt}\n\n已生成：\n${baseRaw}\n\n${continuePrompt}`;
           const res = await runLocalExclusive(() =>
             localGenerateStream(
               localPrompt,
@@ -1397,22 +1637,32 @@ export const useExamStore = defineStore('exam', {
             )
           );
           ok = res.ok;
-          appended = res.text;
+          merged = baseRaw + res.text;
           errMsg = res.error || '';
         }
 
         if (token !== examGenSeq) return { status: 'cancelled' };
 
-        if (!ok && !appended.trim()) {
+        if (!ok && merged === baseRaw) {
           const message = errMsg || '续写失败，可重试或手动导入 JSON。';
           this.generatingError = message;
           return { status: 'error', error: message };
         }
 
-        const merged = baseRaw + appended;
         this.generatingRawOutput = merged;
         try {
-          const record = ctx.examType === 'cloze'
+          if (ctx.stage === 'stage2' && ctx.stage1Record) {
+            const finalRecord = mergeExamStage2Enrichment(ctx.stage1Record, merged);
+            this.generatingRawOutput = '';
+            this.generatingTruncated = false;
+            this.lastGenMeta = null;
+            this.addPassage(finalRecord);
+            this.lastGeneratedId = finalRecord.id;
+            this.unreadReadyCount += 1;
+            return { status: 'done', record: finalRecord };
+          }
+
+          const parsedRecord = ctx.examType === 'cloze'
             ? parseClozeJson(merged, { config: ctx.config, structure: ctx.structureLabel })
             : ctx.examType === 'new_type'
               ? parseNewTypeJson(merged, {
@@ -1442,13 +1692,58 @@ export const useExamStore = defineStore('exam', {
                     customConfig: ctx.config,
                     examType: 'reading_part_a'
                   });
+
+          // 若续写完成的是 stage1，则无缝接力执行 stage2（2/2 精译与解析）
+          if (ctx.stage === 'stage1' && selectedChannel === 'cloud' && isTwoStageExamType(ctx.examType)) {
+            const stage2Prompt = buildExamStage2EnrichPrompt(parsedRecord);
+            this.generatingStatus = '2/2 精译与解析生成中…';
+            this.generatingCharCount = 0;
+            this.lastGenMeta = {
+              ...ctx,
+              stage: 'stage2',
+              stagePromptText: stage2Prompt,
+              stage1Record: parsedRecord
+            };
+            const s2 = await runCloudExamWithAutoContinue({
+              aiConfig: lab.ai,
+              userPrompt: stage2Prompt,
+              systemPrompt: EXAM_SYSTEM_PROMPT,
+              maxTokens: settings.resolvedCloudMaxTokens('exam'),
+              stageLabel: '2/2 精译与解析生成中',
+              isActive: () => token === examGenSeq,
+              onStatus: (text) => {
+                if (token === examGenSeq) this.generatingStatus = text;
+              },
+              onCharCount: (count) => {
+                if (token === examGenSeq) this.generatingCharCount = count;
+              }
+            });
+            if (s2.cancelled || token !== examGenSeq) return { status: 'cancelled' };
+            try {
+              const enriched = mergeExamStage2Enrichment(parsedRecord, s2.text);
+              this.generatingRawOutput = '';
+              this.generatingTruncated = false;
+              this.lastGenMeta = null;
+              this.addPassage(enriched);
+              this.lastGeneratedId = enriched.id;
+              this.unreadReadyCount += 1;
+              return { status: 'done', record: enriched };
+            } catch (s2Err) {
+              this.generatingRawOutput = s2.text;
+              this.generatingTruncated = s2.text.trim().length > 0;
+              const message = `第 2/2 步精译解析未完成：${(s2Err as Error)?.message || 'JSON 格式不合规'}。可点击「一键续写补全」继续。`;
+              this.generatingError = message;
+              return { status: 'error', error: message };
+            }
+          }
+
           this.generatingRawOutput = '';
           this.generatingTruncated = false;
           this.lastGenMeta = null;
-          this.addPassage(record);
-          this.lastGeneratedId = record.id;
+          this.addPassage(parsedRecord);
+          this.lastGeneratedId = parsedRecord.id;
           this.unreadReadyCount += 1;
-          return { status: 'done', record };
+          return { status: 'done', record: parsedRecord };
         } catch (parseErr) {
           this.generatingTruncated = true;
           const message = `续写后解析仍失败：${(parseErr as Error)?.message || 'JSON 格式不合规'}。可继续续写或手动导入 JSON。`;

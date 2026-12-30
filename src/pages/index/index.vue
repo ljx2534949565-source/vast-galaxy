@@ -1,8 +1,8 @@
 <template>
-  <view class="page home-index-page" :class="{ 'has-nav': experimental, 'is-turning': turning }">
+  <view class="page home-index-page" :class="{ 'has-nav': experimental, 'is-turning': turning, 'has-entered': hasEntered }">
     <view
       class="tab-track"
-      :class="{ 'is-turning': turning }"
+      :class="{ 'is-turning': turning, 'is-returning': returning }"
       @touchstart="onTouchStart"
       @touchmove="onTouchMove"
       @touchend="onTouchEnd"
@@ -63,6 +63,14 @@ const aiRuntime = useAiRuntimeStore();
 const tab = ref(readTab());
 const experimental = computed(() => settings.experimental);
 const pageVisible = ref(true);
+/** 首次进入完成后标记为 true：从二级页返回时不再重播卡片错峰淡入，避免一半已显一半空白 */
+const hasEntered = ref(false);
+/** 从二级页返回时的内容层平滑归位态（仅作用于 .tab-track，绝不触碰 BottomNav 的祖先） */
+const returning = ref(false);
+let hasHiddenOnce = false;
+let savedSubPageScrollY = 0;
+let returnAnimTimer = 0;
+let enterMarkTimer = 0;
 
 /** 转场中：两个（跨格时三个）面板同时摆进 3D 场景，页面锁成一屏 */
 const turning = ref(false);
@@ -442,12 +450,39 @@ function syncIndexContext() {
   aiContext.setContext({ page: 'index', label });
 }
 
+function triggerReturnTransition() {
+  if (typeof window === 'undefined') return;
+  const targetY = Math.max(0, savedSubPageScrollY || 0);
+  // 首帧渲染前同步恢复滚动位置，并在下一帧补一次兜底防止路由切换重写 scrollY
+  window.scrollTo({ top: targetY, behavior: 'auto' });
+  window.requestAnimationFrame(() => {
+    if (Math.abs((window.scrollY || 0) - targetY) > 2) {
+      window.scrollTo({ top: targetY, behavior: 'auto' });
+    }
+  });
+  if (reduceMotion() || keyboardLocked() || turning.value) return;
+  if (returnAnimTimer) window.clearTimeout(returnAnimTimer);
+  returning.value = true;
+  returnAnimTimer = window.setTimeout(() => {
+    returnAnimTimer = 0;
+    returning.value = false;
+  }, 260);
+}
+
 onMounted(() => {
   pageVisible.value = true;
   aiRuntime.initFromLab();
   syncIndexContext();
   syncFullScreenAiActive();
   flushRequestedTab();
+  if (typeof window !== 'undefined') {
+    enterMarkTimer = window.setTimeout(() => {
+      enterMarkTimer = 0;
+      hasEntered.value = true;
+    }, 680);
+  } else {
+    hasEntered.value = true;
+  }
 });
 
 onShow(() => {
@@ -457,10 +492,19 @@ onShow(() => {
   syncIndexContext();
   syncFullScreenAiActive();
   flushRequestedTab();
+  if (hasHiddenOnce) {
+    hasEntered.value = true;
+    triggerReturnTransition();
+  }
 });
 
 onHide(() => {
+  if (typeof window !== 'undefined') {
+    savedSubPageScrollY = Math.max(0, window.scrollY || 0);
+  }
+  hasHiddenOnce = true;
   pageVisible.value = false;
+  returning.value = false;
   aiRuntime.setFullScreenAiActive(false);
 });
 
@@ -658,6 +702,8 @@ onBeforeUnmount(() => {
   aiRuntime.setFullScreenAiActive(false);
   cancelFrame();
   stopSettle();
+  if (returnAnimTimer) window.clearTimeout(returnAnimTimer);
+  if (enterMarkTimer) window.clearTimeout(enterMarkTimer);
   previewTab.value = null;
   if (turn) {
     clearPanels();
@@ -672,6 +718,15 @@ onBeforeUnmount(() => {
    有底栏时扣掉底部让位的那段，免得短页面凭空多出一条滚动。 */
 .tab-track {
   min-height: 100vh;
+}
+/* 从二级页返回主界面时仅对内部 .tab-track 施加轻微上浮归位，
+   BottomNav 是 .tab-track 的兄弟节点（不在其内），全程 position:fixed 钉死屏幕底边零瞬移 */
+.tab-track.is-returning {
+  animation: homeTrackReturn 240ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+@keyframes homeTrackReturn {
+  from { transform: translate3d(0, 18rpx, 0); opacity: 0.92; }
+  to { transform: translate3d(0, 0, 0); opacity: 1; }
 }
 .page.has-nav .tab-track {
   min-height: calc(100vh - 164rpx - max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
@@ -742,5 +797,11 @@ html.has-photo.photo-dark .home-index-page.is-turning {
   --surface: rgba(26, 38, 56, 0.80);
   --surface-strong: rgba(32, 46, 66, 0.92);
   --glass-tint: rgba(32, 46, 66, 0.74);
+}
+/* 首页首屏进场完成后，从二级页返回或动态显隐条目时一律禁用单卡错峰淡入，
+   确保整页卡片以统一节奏一起显现，杜绝滚到中部返回时「一半实心一半空白」的闪烁空洞。 */
+.home-index-page.has-entered .fade-up {
+  animation: none !important;
+  opacity: 1;
 }
 </style>

@@ -15,6 +15,24 @@ export const STAR_MAP_TOP_MARGIN = 150;
 
 export type StarStatus = 'unstarted' | 'learning' | 'done';
 export type StarTier = 'dust' | 'glimmer' | 'blue' | 'purple' | 'supernova';
+export type NebulaShape =
+  | 'dawn_diamond'
+  | 'crescent'
+  | 'aurora_ribbon'
+  | 'giant_halo'
+  | 'royal_ring'
+  | 'rift_canyon'
+  | 'amber_wings'
+  | 'magpie_bridge'
+  | 'spiral_vortex'
+  | 'finale_gate';
+
+export interface DecorativeMicroStar {
+  x: number;
+  y: number;
+  r: number;
+  opacity: number;
+}
 
 export interface UnitDomainMeta {
   unitId: number;
@@ -30,6 +48,8 @@ export interface UnitDomainMeta {
   nebulaSecondary: string;
   /** 星域主题强调色 */
   accentColor: string;
+  /** 与星域名称强联动的专属星云轮廓标识 */
+  nebulaShape: NebulaShape;
   /** 星域中心锚点坐标（2400×1600 画布） */
   anchor: { x: number; y: number };
 }
@@ -91,6 +111,8 @@ export interface UnitCluster {
   nebulaColor: string;
   nebulaSecondary: string;
   accentColor: string;
+  nebulaShape: NebulaShape;
+  accentStars: DecorativeMicroStar[];
   cx: number;
   cy: number;
   litCount: number;
@@ -178,9 +200,10 @@ export const UNIT_DOMAINS: ReadonlyArray<UnitDomainMeta> = [
     domainName: 'Unit 1 · 启明星域',
     subtitle: '破晓微光，旅程初启',
     nebulaColor: 'rgba(72, 184, 255, 0.30)',
-    nebulaSecondary: 'rgba(255, 204, 128, 0.14)',
+    nebulaSecondary: 'rgba(255, 204, 128, 0.16)',
     accentColor: '#67C8FF',
-    anchor: { x: 355, y: 1185 }
+    nebulaShape: 'dawn_diamond',
+    anchor: { x: 360, y: 1185 }
   },
   {
     unitId: 2,
@@ -188,29 +211,32 @@ export const UNIT_DOMAINS: ReadonlyArray<UnitDomainMeta> = [
     domainName: 'Unit 2 · 弦月星湾',
     subtitle: '静谧银波，弯月映潮',
     nebulaColor: 'rgba(116, 160, 255, 0.30)',
-    nebulaSecondary: 'rgba(126, 232, 236, 0.15)',
+    nebulaSecondary: 'rgba(126, 232, 236, 0.16)',
     accentColor: '#8FB8FF',
-    anchor: { x: 335, y: 695 }
+    nebulaShape: 'crescent',
+    anchor: { x: 350, y: 695 }
   },
   {
     unitId: 3,
     name: '极光走廊',
     domainName: 'Unit 3 · 极光走廊',
     subtitle: '流光碧幕，横贯苍宇',
-    nebulaColor: 'rgba(56, 224, 192, 0.28)',
-    nebulaSecondary: 'rgba(92, 172, 255, 0.16)',
+    nebulaColor: 'rgba(56, 224, 192, 0.30)',
+    nebulaSecondary: 'rgba(92, 172, 255, 0.18)',
     accentColor: '#5EEAD4',
-    anchor: { x: 610, y: 345 }
+    nebulaShape: 'aurora_ribbon',
+    anchor: { x: 690, y: 335 }
   },
   {
     unitId: 4,
     name: '蓝巨星海',
     domainName: 'Unit 4 · 蓝巨星海',
     subtitle: '炽烈苍蓝，万星沸腾',
-    nebulaColor: 'rgba(58, 128, 255, 0.34)',
-    nebulaSecondary: 'rgba(130, 196, 255, 0.18)',
+    nebulaColor: 'rgba(58, 128, 255, 0.36)',
+    nebulaSecondary: 'rgba(130, 196, 255, 0.20)',
     accentColor: '#60A5FA',
-    anchor: { x: 1100, y: 300 }
+    nebulaShape: 'giant_halo',
+    anchor: { x: 1190, y: 310 }
   },
   {
     unitId: 5,
@@ -218,9 +244,10 @@ export const UNIT_DOMAINS: ReadonlyArray<UnitDomainMeta> = [
     domainName: 'Unit 5 · 紫微星环',
     subtitle: '紫气东来，天枢流转',
     nebulaColor: 'rgba(168, 104, 255, 0.32)',
-    nebulaSecondary: 'rgba(232, 134, 255, 0.16)',
+    nebulaSecondary: 'rgba(232, 134, 255, 0.18)',
     accentColor: '#C084FC',
-    anchor: { x: 1615, y: 335 }
+    nebulaShape: 'royal_ring',
+    anchor: { x: 1685, y: 345 }
   },
   {
     unitId: 6,
@@ -230,17 +257,19 @@ export const UNIT_DOMAINS: ReadonlyArray<UnitDomainMeta> = [
     nebulaColor: 'rgba(118, 108, 255, 0.30)',
     nebulaSecondary: 'rgba(72, 196, 240, 0.18)',
     accentColor: '#9D9BFF',
-    anchor: { x: 2045, y: 545 }
+    nebulaShape: 'rift_canyon',
+    anchor: { x: 2045, y: 630 }
   },
   {
     unitId: 7,
     name: '琥珀星云',
     domainName: 'Unit 7 · 琥珀星云',
     subtitle: '流金暖雾，余烬璀璨',
-    nebulaColor: 'rgba(255, 168, 72, 0.28)',
-    nebulaSecondary: 'rgba(255, 118, 138, 0.16)',
+    nebulaColor: 'rgba(255, 168, 72, 0.30)',
+    nebulaSecondary: 'rgba(255, 118, 138, 0.18)',
     accentColor: '#FBBF6A',
-    anchor: { x: 2040, y: 1055 }
+    nebulaShape: 'amber_wings',
+    anchor: { x: 2025, y: 1125 }
   },
   {
     unitId: 8,
@@ -248,9 +277,10 @@ export const UNIT_DOMAINS: ReadonlyArray<UnitDomainMeta> = [
     domainName: 'Unit 8 · 织女渡口',
     subtitle: '鹊桥云霞，粉星摇曳',
     nebulaColor: 'rgba(255, 122, 186, 0.30)',
-    nebulaSecondary: 'rgba(182, 132, 255, 0.16)',
+    nebulaSecondary: 'rgba(182, 132, 255, 0.18)',
     accentColor: '#F48FB1',
-    anchor: { x: 1675, y: 1280 }
+    nebulaShape: 'magpie_bridge',
+    anchor: { x: 1625, y: 1295 }
   },
   {
     unitId: 9,
@@ -258,44 +288,205 @@ export const UNIT_DOMAINS: ReadonlyArray<UnitDomainMeta> = [
     domainName: 'Unit 9 · 银心漩涡',
     subtitle: '群星汇流，重力诗篇',
     nebulaColor: 'rgba(104, 212, 255, 0.32)',
-    nebulaSecondary: 'rgba(255, 224, 152, 0.18)',
+    nebulaSecondary: 'rgba(255, 224, 152, 0.20)',
     accentColor: '#93D5FF',
-    anchor: { x: 1120, y: 1265 }
+    nebulaShape: 'spiral_vortex',
+    anchor: { x: 1110, y: 1280 }
   },
   {
     unitId: 10,
     name: '终焉星云',
     domainName: 'Unit 10 · 终焉星云',
     subtitle: '超新星核，万丈光芒',
-    nebulaColor: 'rgba(255, 126, 164, 0.36)',
-    nebulaSecondary: 'rgba(255, 212, 116, 0.24)',
+    nebulaColor: 'rgba(255, 126, 164, 0.38)',
+    nebulaSecondary: 'rgba(255, 212, 116, 0.26)',
     accentColor: '#FFD19A',
-    anchor: { x: 1215, y: 785 }
+    nebulaShape: 'finale_gate',
+    anchor: { x: 1190, y: 785 }
   }
 ];
 
-/** 每个星域内 4 颗大天体的舒展偏移模板（保证任意两颗星距离 >= 112px，标签绝不碰撞） */
-const CONSTELLATION_OFFSETS: ReadonlyArray<ReadonlyArray<{ dx: number; dy: number }>> = [
-  // Unit 1: 启明星弧
-  [{ dx: -158, dy: 70 }, { dx: -52, dy: -26 }, { dx: 56, dy: -74 }, { dx: 158, dy: 22 }],
-  // Unit 2: 弦月波纹
-  [{ dx: -154, dy: -56 }, { dx: -50, dy: 58 }, { dx: 54, dy: -52 }, { dx: 154, dy: 52 }],
-  // Unit 3: 极光拱桥
-  [{ dx: -162, dy: 56 }, { dx: -58, dy: -54 }, { dx: 60, dy: -60 }, { dx: 162, dy: 48 }],
-  // Unit 4: 蓝巨天鹅
-  [{ dx: -164, dy: -16 }, { dx: -54, dy: 68 }, { dx: 60, dy: -56 }, { dx: 164, dy: 2 }],
-  // Unit 5: 紫微天阶
-  [{ dx: -154, dy: -72 }, { dx: -48, dy: -12 }, { dx: 52, dy: 46 }, { dx: 158, dy: 82 }],
-  // Unit 6: 苍穹裂谷
-  [{ dx: -152, dy: -78 }, { dx: -48, dy: 12 }, { dx: 56, dy: -24 }, { dx: 156, dy: 74 }],
-  // Unit 7: 琥珀飞翼
-  [{ dx: -158, dy: 58 }, { dx: -54, dy: -46 }, { dx: 56, dy: 30 }, { dx: 158, dy: -64 }],
-  // Unit 8: 织女半冠
-  [{ dx: -160, dy: -32 }, { dx: -54, dy: 64 }, { dx: 58, dy: 56 }, { dx: 160, dy: -38 }],
-  // Unit 9: 银心棱折
-  [{ dx: -156, dy: -60 }, { dx: -38, dy: 34 }, { dx: 46, dy: -52 }, { dx: 160, dy: 56 }],
-  // Unit 10: 终焉星冕
-  [{ dx: -170, dy: 28 }, { dx: -58, dy: -76 }, { dx: 62, dy: -46 }, { dx: 168, dy: 48 }]
+interface ConstellationBlueprint {
+  /** 4 颗主星相对星域锚点的坐标 */
+  offsets: ReadonlyArray<{ dx: number; dy: number }>;
+  /** 星域内差异化连线拓扑 [fromIdx, toIdx, curveAmpRatio?]（0-based） */
+  edges: ReadonlyArray<readonly [number, number, number?]>;
+  /** 辅助装饰微星（勾勒星座轮廓意象，不参与点击命中） */
+  microStars: ReadonlyArray<{ dx: number; dy: number; r: number; opacity: number }>;
+}
+
+/** 10 大星域专属差异化星座蓝图（均保证全图任意两颗主星间距 >= 108px，标签零碰撞） */
+const CONSTELLATION_BLUEPRINTS: ReadonlyArray<ConstellationBlueprint> = [
+  // Unit 1 · 启明星域：正立菱形晨星 + 上升破晓辉光
+  {
+    offsets: [
+      { dx: 0, dy: 118 },
+      { dx: -128, dy: -4 },
+      { dx: 0, dy: -124 },
+      { dx: 128, dy: -4 }
+    ],
+    edges: [[0, 1, 0.14], [1, 2, 0.14], [2, 3, 0.14], [3, 0, 0.14]],
+    microStars: [
+      { dx: 0, dy: -168, r: 2.6, opacity: 0.92 },
+      { dx: -64, dy: -74, r: 1.7, opacity: 0.65 },
+      { dx: 64, dy: -74, r: 1.7, opacity: 0.65 },
+      { dx: 0, dy: -4, r: 2.2, opacity: 0.78 },
+      { dx: 0, dy: 158, r: 1.8, opacity: 0.58 }
+    ]
+  },
+  // Unit 2 · 弦月星湾：静谧 C 形弯月弧线
+  {
+    offsets: [
+      { dx: 64, dy: -126 },
+      { dx: -74, dy: -56 },
+      { dx: -76, dy: 58 },
+      { dx: 66, dy: 126 }
+    ],
+    edges: [[0, 1, -0.24], [1, 2, -0.26], [2, 3, -0.24]],
+    microStars: [
+      { dx: 110, dy: -102, r: 2.1, opacity: 0.75 },
+      { dx: -112, dy: 0, r: 2.4, opacity: 0.82 },
+      { dx: 108, dy: 102, r: 2.0, opacity: 0.72 },
+      { dx: 12, dy: -82, r: 1.5, opacity: 0.55 },
+      { dx: 14, dy: 82, r: 1.5, opacity: 0.55 }
+    ]
+  },
+  // Unit 3 · 极光走廊：舒展斜向波浪流光长廊
+  {
+    offsets: [
+      { dx: -175, dy: 74 },
+      { dx: -60, dy: -52 },
+      { dx: 62, dy: 38 },
+      { dx: 176, dy: -80 }
+    ],
+    edges: [[0, 1, 0.24], [1, 2, -0.24], [2, 3, 0.24]],
+    microStars: [
+      { dx: -128, dy: -14, r: 2.0, opacity: 0.78 },
+      { dx: 2, dy: -10, r: 2.3, opacity: 0.84 },
+      { dx: 126, dy: -36, r: 2.1, opacity: 0.76 },
+      { dx: -10, dy: -84, r: 1.6, opacity: 0.58 },
+      { dx: 22, dy: 78, r: 1.6, opacity: 0.58 }
+    ]
+  },
+  // Unit 4 · 蓝巨星海：中心蓝巨星 + 120° 三向星卫拱卫
+  {
+    offsets: [
+      { dx: 0, dy: -6 },
+      { dx: -134, dy: -84 },
+      { dx: 136, dy: -78 },
+      { dx: 4, dy: 126 }
+    ],
+    edges: [[0, 1, 0.12], [0, 2, -0.12], [0, 3, 0.10]],
+    microStars: [
+      { dx: -84, dy: 64, r: 2.1, opacity: 0.74 },
+      { dx: 88, dy: 62, r: 2.1, opacity: 0.74 },
+      { dx: 2, dy: -116, r: 2.3, opacity: 0.82 },
+      { dx: -158, dy: 12, r: 1.6, opacity: 0.56 },
+      { dx: 160, dy: 18, r: 1.6, opacity: 0.56 }
+    ]
+  },
+  // Unit 5 · 紫微星环：帝座王冠 + 星环流转格局
+  {
+    offsets: [
+      { dx: -146, dy: 32 },
+      { dx: -48, dy: -94 },
+      { dx: 64, dy: -82 },
+      { dx: 156, dy: 44 }
+    ],
+    edges: [[0, 1, -0.16], [1, 2, -0.22], [2, 3, -0.16], [0, 3, 0.34]],
+    microStars: [
+      { dx: 8, dy: -124, r: 2.5, opacity: 0.88 },
+      { dx: -96, dy: 72, r: 1.9, opacity: 0.68 },
+      { dx: 96, dy: 76, r: 1.9, opacity: 0.68 },
+      { dx: 4, dy: 92, r: 2.2, opacity: 0.75 },
+      { dx: -178, dy: -20, r: 1.5, opacity: 0.52 }
+    ]
+  },
+  // Unit 6 · 苍穹裂谷：双崖对峙 + 跨谷星桥断层
+  {
+    offsets: [
+      { dx: -118, dy: -96 },
+      { dx: -132, dy: 68 },
+      { dx: 122, dy: -74 },
+      { dx: 112, dy: 92 }
+    ],
+    edges: [[0, 1, -0.16], [1, 2, 0.14], [2, 3, 0.16]],
+    microStars: [
+      { dx: -8, dy: -102, r: 1.8, opacity: 0.62 },
+      { dx: 6, dy: -14, r: 2.3, opacity: 0.80 },
+      { dx: -12, dy: 78, r: 1.8, opacity: 0.62 },
+      { dx: -168, dy: -14, r: 1.6, opacity: 0.56 },
+      { dx: 162, dy: 12, r: 1.6, opacity: 0.56 }
+    ]
+  },
+  // Unit 7 · 琥珀星云：流金蝶翼辐射展翅
+  {
+    offsets: [
+      { dx: -136, dy: -78 },
+      { dx: -16, dy: 26 },
+      { dx: 136, dy: -68 },
+      { dx: 86, dy: 106 }
+    ],
+    edges: [[0, 1, 0.22], [1, 2, -0.22], [1, 3, 0.18]],
+    microStars: [
+      { dx: -148, dy: 44, r: 2.0, opacity: 0.72 },
+      { dx: -68, dy: 96, r: 1.8, opacity: 0.64 },
+      { dx: 164, dy: 18, r: 2.2, opacity: 0.78 },
+      { dx: 4, dy: -88, r: 2.0, opacity: 0.72 },
+      { dx: -78, dy: -112, r: 1.5, opacity: 0.55 }
+    ]
+  },
+  // Unit 8 · 织女渡口：双岸高拱鹊桥
+  {
+    offsets: [
+      { dx: -152, dy: 62 },
+      { dx: -54, dy: -56 },
+      { dx: 54, dy: -56 },
+      { dx: 152, dy: 62 }
+    ],
+    edges: [[0, 1, -0.24], [1, 2, -0.28], [2, 3, -0.24]],
+    microStars: [
+      { dx: -82, dy: 46, r: 1.8, opacity: 0.68 },
+      { dx: -28, dy: 28, r: 2.1, opacity: 0.78 },
+      { dx: 28, dy: 28, r: 2.1, opacity: 0.78 },
+      { dx: 82, dy: 46, r: 1.8, opacity: 0.68 },
+      { dx: 0, dy: -94, r: 2.4, opacity: 0.85 }
+    ]
+  },
+  // Unit 9 · 银心漩涡：内核向外舒展双旋臂
+  {
+    offsets: [
+      { dx: -18, dy: -14 },
+      { dx: 106, dy: -86 },
+      { dx: 126, dy: 72 },
+      { dx: -134, dy: 96 }
+    ],
+    edges: [[0, 1, -0.30], [0, 2, 0.30], [2, 3, 0.34]],
+    microStars: [
+      { dx: -118, dy: -58, r: 2.2, opacity: 0.78 },
+      { dx: -156, dy: 16, r: 1.9, opacity: 0.68 },
+      { dx: 18, dy: -112, r: 2.0, opacity: 0.72 },
+      { dx: 164, dy: -12, r: 1.8, opacity: 0.66 },
+      { dx: 12, dy: 118, r: 2.1, opacity: 0.74 }
+    ]
+  },
+  // Unit 10 · 终焉星云：庄严对称星门与终章十字
+  {
+    offsets: [
+      { dx: 0, dy: -132 },
+      { dx: -148, dy: 0 },
+      { dx: 148, dy: 0 },
+      { dx: 0, dy: 132 }
+    ],
+    edges: [[0, 1, -0.14], [0, 2, 0.14], [1, 3, 0.14], [2, 3, -0.14]],
+    microStars: [
+      { dx: 0, dy: 0, r: 3.0, opacity: 0.96 },
+      { dx: -82, dy: -82, r: 2.0, opacity: 0.78 },
+      { dx: 82, dy: -82, r: 2.0, opacity: 0.78 },
+      { dx: -82, dy: 82, r: 2.0, opacity: 0.78 },
+      { dx: 82, dy: 82, r: 2.0, opacity: 0.78 }
+    ]
+  }
 ];
 
 /** 通过 paceRank 的典型秒数采样构建称号 → 视觉配色反查表，避免与 pace.ts 重复硬编码颜色。 */
@@ -360,10 +551,14 @@ export function resolveStarTier(status: StarStatus, rankTitle: string | null): S
   return 'blue';
 }
 
+function getBlueprint(unitId: number): ConstellationBlueprint {
+  const idx = Math.max(0, Math.min(CONSTELLATION_BLUEPRINTS.length - 1, unitId - 1));
+  return CONSTELLATION_BLUEPRINTS[idx];
+}
+
 function getStarCoords(unitId: number, lessonInUnit: number): { x: number; y: number } {
   const meta = getDomainMeta(unitId);
-  const patternIdx = Math.max(0, Math.min(CONSTELLATION_OFFSETS.length - 1, unitId - 1));
-  const pattern = CONSTELLATION_OFFSETS[patternIdx];
+  const pattern = getBlueprint(unitId).offsets;
   const offsetIdx = Math.max(0, Math.min(pattern.length - 1, lessonInUnit - 1));
   const offset = pattern[offsetIdx];
   return {
@@ -378,7 +573,8 @@ function buildCurvedPath(
   x2: number,
   y2: number,
   seedIdx: number,
-  interUnit: boolean
+  interUnit: boolean,
+  customAmpRatio?: number
 ): { cx: number; cy: number; pathD: string } {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -403,10 +599,12 @@ function buildCurvedPath(
     };
   }
 
-  // 星域内采用柔美二次贝塞尔弧线
-  const amp = Math.min(36, Math.max(18, dist * 0.18));
-  const cx = Number(((x1 + x2) / 2 + nx * amp * sign).toFixed(1));
-  const cy = Number(((y1 + y2) / 2 + ny * amp * sign).toFixed(1));
+  // 星域内按星座拓扑定制曲率方向与弧度
+  const amp = customAmpRatio !== undefined
+    ? Math.max(-96, Math.min(96, dist * customAmpRatio))
+    : Math.min(36, Math.max(18, dist * 0.18)) * sign;
+  const cx = Number(((x1 + x2) / 2 + nx * amp).toFixed(1));
+  const cy = Number(((y1 + y2) / 2 + ny * amp).toFixed(1));
   return {
     cx,
     cy,
@@ -606,6 +804,14 @@ export function buildStarMap(input: {
       now
     });
 
+    const blueprint = getBlueprint(unitId);
+    const accentStars: DecorativeMicroStar[] = blueprint.microStars.map((ms) => ({
+      x: domain.anchor.x + ms.dx,
+      y: domain.anchor.y + ms.dy,
+      r: ms.r,
+      opacity: ms.opacity
+    }));
+
     clusters.push({
       unitId,
       label: `Unit ${unitId}`,
@@ -615,6 +821,8 @@ export function buildStarMap(input: {
       nebulaColor: domain.nebulaColor,
       nebulaSecondary: domain.nebulaSecondary,
       accentColor: domain.accentColor,
+      nebulaShape: domain.nebulaShape,
+      accentStars,
       cx: Math.round(sumX / group.length),
       cy: Math.round(sumY / group.length),
       litCount,
@@ -630,10 +838,16 @@ export function buildStarMap(input: {
       lessons: group
     });
 
-    for (let i = 0; i < group.length - 1; i += 1) {
-      const from = group[i];
-      const to = group[i + 1];
-      const curve = buildCurvedPath(from.x, from.y, to.x, to.y, unitId + i, false);
+    const topoEdges = group.length === blueprint.offsets.length
+      ? blueprint.edges
+      : Array.from({ length: Math.max(0, group.length - 1) }, (_, idx) => [idx, idx + 1] as const);
+
+    for (let eIdx = 0; eIdx < topoEdges.length; eIdx += 1) {
+      const [fromIdx, toIdx, customAmp] = topoEdges[eIdx];
+      const from = group[fromIdx];
+      const to = group[toIdx];
+      if (!from || !to) continue;
+      const curve = buildCurvedPath(from.x, from.y, to.x, to.y, unitId + eIdx, false, customAmp);
       links.push({
         id: `u${unitId}-${from.lessonId}-${to.lessonId}`,
         unitId,

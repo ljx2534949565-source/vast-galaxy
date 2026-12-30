@@ -463,4 +463,66 @@ describe('aiContext store', () => {
     expect(ctx.current).toBeNull();
     expect(ctx.contextBadge).toBe('学情总览');
   });
+
+  it('两段式流水线工具：Stage 1 提示词与 Stage 2 精译解析合并无损', async () => {
+    const {
+      buildExamStage1Prompt,
+      buildExamStage2EnrichPrompt,
+      isTwoStageExamType,
+      mergeExamStage2Enrichment
+    } = await import('@/utils/examStudio');
+    const { parseReadingJson } = await import('@/utils/examPlugins/readingPartA');
+
+    expect(isTwoStageExamType('reading_part_a')).toBe(true);
+    expect(isTwoStageExamType('cloze')).toBe(true);
+    expect(isTwoStageExamType('new_type')).toBe(true);
+    expect(isTwoStageExamType('translation')).toBe(false);
+    expect(isTwoStageExamType('writing')).toBe(false);
+
+    const s1Prompt = buildExamStage1Prompt('reading_part_a', 'BASE');
+    expect(s1Prompt).toContain('第 1/2 步');
+    expect(s1Prompt).toContain('严禁在思考过程中预演');
+
+    const baseRecord = parseReadingJson(JSON.stringify({
+      title: 'Urban Commons',
+      topic: '城市公共空间',
+      paragraphs: ['Public parks anchor modern neighborhoods.', 'Yet maintenance budgets often shrink.'],
+      embeddedWords: ['anchor'],
+      questions: [
+        {
+          type: 'detail',
+          stem: 'What do public parks do?',
+          options: ['Anchor neighborhoods', 'Raise rents', 'Block transit', 'Cut taxes'],
+          answer: 0,
+          evidenceParagraph: 0
+        }
+      ]
+    }));
+    expect(baseRecord.translations).toEqual(['', '']);
+    expect(baseRecord.questions[0].explanation).toBe('');
+
+    const s2Prompt = buildExamStage2EnrichPrompt(baseRecord);
+    expect(s2Prompt).toContain('第 2/2 步');
+    expect(s2Prompt).toContain('Urban Commons');
+
+    const merged = mergeExamStage2Enrichment(baseRecord, JSON.stringify({
+      translations: ['公园是现代社区的基石。', '然而维护预算经常缩水。'],
+      questionEnrichments: [
+        {
+          index: 0,
+          questionTranslation: '公园有什么作用？',
+          optionTranslations: ['维系社区', '推高租金', '阻碍交通', '削减税收'],
+          evidenceParagraph: 0,
+          evidenceSentence: 'Public parks anchor modern neighborhoods.',
+          explanation: '第一段首句明确指出公园维系现代社区，故选 A。'
+        }
+      ]
+    }));
+
+    expect(merged.translations).toEqual(['公园是现代社区的基石。', '然而维护预算经常缩水。']);
+    expect(merged.questions[0].questionTranslation).toBe('公园有什么作用？');
+    expect(merged.questions[0].optionTranslations).toEqual(['维系社区', '推高租金', '阻碍交通', '削减税收']);
+    expect(merged.questions[0].evidenceSentence).toBe('Public parks anchor modern neighborhoods.');
+    expect(merged.questions[0].explanation).toContain('故选 A');
+  });
 });

@@ -407,7 +407,7 @@ describe('输出长度档位与本地模型换代瘦身', () => {
     expect(normalizeAiOutputLength('bad')).toBe('standard');
     expect(normalizeAiOutputLength('long')).toBe('long');
     expect(normalizeAiMaxTokens(100)).toBe(512);
-    expect(normalizeAiMaxTokens(99999)).toBe(16384);
+    expect(normalizeAiMaxTokens(99999)).toBe(65536);
     expect(normalizeAiMaxTokens('nan', 2048)).toBe(2048);
 
     expect(resolveCloudMaxTokens('concise', undefined, 'chat')).toBe(1536);

@@ -2547,8 +2547,7 @@ async function retryLastGenerate() {
   const meta = exam.lastGenMeta;
   const outcome = await exam.startBackgroundGenerate({
     examType: meta.examType,
-    config: meta.config,
-    lowReasoningRetry: true
+    config: meta.config
   });
   if (!pageMounted) return;
   currentPromptText.value = exam.generatingPromptText || currentPromptText.value;

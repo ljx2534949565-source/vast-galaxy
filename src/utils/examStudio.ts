@@ -1435,3 +1435,260 @@ export function sanitizeExamPresets(value: unknown): ExamPreset[] {
   }
   return [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt);
 }
+
+/* ── 两段式流水线出题与思考纪律（消除单次巨型 JSON 截断，满血保留高思考档位） ── */
+
+export const EXAM_ANTI_THINKING_DUP_RULE =
+  '【思考预算纪律（务必遵守）】若你是推理/思考链模型，思考阶段仅做简洁大纲规划、埋词筛选与干扰项逻辑推演，严禁在思考过程中预演或草拟完整英文正文、中文译文或 JSON 代码块；请直接把完整内容输出在正式 JSON 回复中，杜绝思考内复读浪费 Token。';
+
+export function isTwoStageExamType(examType: ExamTypeId): boolean {
+  return examType === 'reading_part_a' || examType === 'cloze' || examType === 'new_type';
+}
+
+/**
+ * Step 1 提示词：专注生成英文正文、埋词与题干/选项/答案，暂不输出译文与解析，
+ * 把全部思考力集中在高质量英文外刊行文与干扰项设计上。
+ */
+export function buildExamStage1Prompt(examType: ExamTypeId, basePrompt: string): string {
+  if (!isTwoStageExamType(examType)) return basePrompt;
+  const extraHint = examType === 'new_type'
+    ? '（optionBank 中仅需保留 key 与 text，translation 留空或不输出；questions 中仅需保留 index、type、stem、answer、evidenceParagraph，暂不输出 questionTranslation、evidenceSentence、explanation；顶层 translations 留空数组 []）'
+    : '（questions 中仅需保留 index、type、stem、options、answer、evidenceParagraph，暂不输出 questionTranslation、optionTranslations、evidenceSentence、explanation；顶层 translations 留空数组 []）';
+
+  return [
+    basePrompt,
+    '',
+    '【两段式流水线 · 当前为第 1/2 步（核心命题阶段）】',
+    `- 本步骤只需专注写出高质量英文正文（paragraphs）、精准埋词（embeddedWords）以及高质量题干/选项/标准答案，暂不生成中文译文与题目解析${extraHint}。`,
+    '- 严禁省略英文段落或题目数量；第 2/2 步会基于本步结果自动补全逐段精译、选项译文、定位证据句与完整中文解析。',
+    EXAM_ANTI_THINKING_DUP_RULE
+  ].join('\n');
+}
+
+/**
+ * Step 2 提示词：基于 Step 1 产出的英文正文与题干，专注生成逐段精译、选项译文、
+ * 原文定位证据句与高质量中文解析，再由程序无损合并。
+ */
+export function buildExamStage2EnrichPrompt(record: ReadingPassageRecord): string {
+  const skeleton = {
+    examType: record.examType,
+    title: record.title,
+    paragraphs: record.paragraphs,
+    ...(record.optionBank && record.optionBank.length > 0
+      ? { optionBank: record.optionBank.map((o) => ({ key: o.key, text: o.text })) }
+      : {}),
+    questions: record.questions.map((q) => ({
+      index: q.index,
+      type: q.type,
+      stem: q.stem,
+      ...(record.examType !== 'new_type' ? { options: q.options } : {}),
+      answer: q.answer
+    }))
+  };
+
+  const optionBankSchemaLine = record.examType === 'new_type'
+    ? '  "optionBankTranslations": ["与 optionBank 7 项 A–G 一一对应的中文译文（不带 A./B. 前缀）"],'
+    : '';
+  const optTransSchemaLine = record.examType === 'new_type'
+    ? ''
+    : '      "optionTranslations": ["A 中文义", "B 中文义", "C 中文义", "D 中文义"],';
+
+  return [
+    '你是考研英语（二）真题精讲与翻译专家。当前为两段式命题的第 2/2 步：请为下方已定稿的英文真题补全逐段中文精译、逐题定位证据句与深度中文解析。',
+    EXAM_ANTI_THINKING_DUP_RULE,
+    '',
+    '【已定稿真题骨架（严格保持段落数、题号、选项与答案不变）】',
+    JSON.stringify(skeleton, null, 2),
+    '',
+    '【输出格式要求（严格只输出一个合法 JSON 对象，不要 markdown 代码围栏或多余寒暄）】',
+    '{',
+    `  "translations": ["与 paragraphs 严格等长（共 ${record.paragraphs.length} 段）的逐段完整中文精译"],`,
+    optionBankSchemaLine,
+    '  "questionEnrichments": [',
+    '    {',
+    '      "index": 0,',
+    '      "questionTranslation": "题干中文翻译",',
+    optTransSchemaLine,
+    '      "evidenceParagraph": 0,',
+    '      "evidenceSentence": "从对应英文段落中逐字摘录的关键定位原句",',
+    '      "explanation": "精准中文解析（明确正解依据 + 逐项剖析主要干扰项错因）"',
+    '    }',
+    '  ]',
+    '}'
+  ].filter(Boolean).join('\n');
+}
+
+function stripStage2TrailingCommas(input: string): string {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (inString) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === ',') {
+      let j = i + 1;
+      while (j < input.length && /\s/.test(input[j])) j += 1;
+      if (input[j] === '}' || input[j] === ']') continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function extractStage2Json(raw: string): string {
+  let text = String(raw ?? '').replace(/^\uFEFF/, '').trim();
+  if (!text) throw new Error('第 2 步精译解析输出为空。');
+  const fenced = text.match(/```(?:json|JSON)?\s*([\s\S]*?)\s*```/);
+  if (fenced && fenced[1]) text = fenced[1].trim();
+  const start = text.indexOf('{');
+  if (start === -1) throw new Error('第 2 步未输出有效 JSON 对象。');
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let end = -1;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        end = i;
+        break;
+      }
+    }
+  }
+  if (end <= start) throw new Error('第 2 步 JSON 大括号未闭合，可能被截断。');
+  return stripStage2TrailingCommas(text.slice(start, end + 1));
+}
+
+function stripPrefixForMerge(text: string): string {
+  return String(text ?? '')
+    .trim()
+    .replace(/^\s*(?:[\(\[（【]\s*[A-Ga-g]\s*[\)\]）】]|[A-Ga-g]\s*[\.、\)）:：\-])\s*/, '')
+    .trim();
+}
+
+/**
+ * 将 Step 2 生成的逐段译文、选项译文、定位证据句与解析无损合并到 Step 1 真题记录中。
+ */
+export function mergeExamStage2Enrichment(
+  base: ReadingPassageRecord,
+  rawStage2: string
+): ReadingPassageRecord {
+  const jsonText = extractStage2Json(rawStage2);
+  let data: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(jsonText);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('第 2 步 JSON 顶层必须是对象。');
+    }
+    data = parsed as Record<string, unknown>;
+  } catch (err) {
+    throw new Error(`第 2 步精译解析 JSON 解析失败：${(err as Error)?.message ?? String(err)}`);
+  }
+
+  const rawTrans = Array.isArray(data.translations) ? data.translations : [];
+  const translations = base.paragraphs.map((_, idx) => {
+    const incoming = typeof rawTrans[idx] === 'string' ? String(rawTrans[idx]).trim() : '';
+    return incoming || base.translations[idx] || '';
+  });
+
+  // 合并新题型 optionBank 译文
+  let optionBank = base.optionBank;
+  let bankTransList: string[] | undefined;
+  if (base.optionBank && base.optionBank.length > 0) {
+    const rawBankTrans = Array.isArray(data.optionBankTranslations)
+      ? data.optionBankTranslations
+      : Array.isArray(data.optionBank)
+        ? data.optionBank
+        : [];
+    optionBank = base.optionBank.map((item, idx) => {
+      const entry = rawBankTrans[idx];
+      let tr = '';
+      if (typeof entry === 'string') tr = stripPrefixForMerge(entry);
+      else if (entry && typeof entry === 'object') {
+        tr = stripPrefixForMerge(String((entry as Record<string, unknown>).translation ?? ''));
+      }
+      return { ...item, ...(tr ? { translation: tr } : {}) };
+    });
+    if (optionBank.every((item) => Boolean(item.translation))) {
+      bankTransList = optionBank.map((item) => item.translation || '');
+    }
+  }
+
+  const rawEnrich = Array.isArray(data.questionEnrichments)
+    ? data.questionEnrichments
+    : Array.isArray(data.questions)
+      ? data.questions
+      : [];
+  const byIndex = new Map<number, Record<string, unknown>>();
+  rawEnrich.forEach((entry, arrIdx) => {
+    if (!entry || typeof entry !== 'object') return;
+    const obj = entry as Record<string, unknown>;
+    const idxNum = Number(obj.index);
+    const key = Number.isInteger(idxNum) && idxNum >= 0 && idxNum < base.questions.length ? idxNum : arrIdx;
+    byIndex.set(key, obj);
+  });
+
+  const maxPara = Math.max(0, base.paragraphs.length - 1);
+  const questions: ReadingQuestion[] = base.questions.map((q, idx) => {
+    const extra = byIndex.get(q.index) ?? byIndex.get(idx);
+    if (!extra) {
+      return bankTransList ? { ...q, optionTranslations: [...bankTransList] } : q;
+    }
+    const qTrans = typeof extra.questionTranslation === 'string' && extra.questionTranslation.trim()
+      ? extra.questionTranslation.trim()
+      : q.questionTranslation;
+    let optTrans = q.optionTranslations;
+    if (bankTransList) {
+      optTrans = [...bankTransList];
+    } else if (Array.isArray(extra.optionTranslations) && extra.optionTranslations.length === q.options.length) {
+      const cleaned = extra.optionTranslations.map((o) => stripPrefixForMerge(String(o ?? '')));
+      if (cleaned.every(Boolean)) optTrans = cleaned;
+    }
+    const evParaRaw = Number(extra.evidenceParagraph);
+    const evidenceParagraph = Number.isFinite(evParaRaw)
+      ? Math.max(0, Math.min(maxPara, Math.floor(evParaRaw)))
+      : q.evidenceParagraph;
+    const evidenceSentence = typeof extra.evidenceSentence === 'string' && extra.evidenceSentence.trim()
+      ? extra.evidenceSentence.trim()
+      : q.evidenceSentence;
+    const explanation = typeof extra.explanation === 'string' && extra.explanation.trim()
+      ? extra.explanation.trim()
+      : q.explanation;
+
+    return {
+      ...q,
+      ...(qTrans ? { questionTranslation: qTrans } : {}),
+      ...(optTrans ? { optionTranslations: optTrans } : {}),
+      evidenceParagraph,
+      evidenceSentence,
+      explanation
+    };
+  });
+
+  return {
+    ...base,
+    translations,
+    ...(optionBank ? { optionBank } : {}),
+    questions
+  };
+}

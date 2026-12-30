@@ -225,6 +225,64 @@ function epicRecordFits(key: string, words: number): boolean {
   return !words || words === scope.words.length;
 }
 
+export type HomeEntryKey =
+  | 'review'
+  | 'new'
+  | 'words'
+  | 'mistakes'
+  | 'quiz'
+  | 'customLexicon'
+  | 'rareMeanings'
+  | 'radio'
+  | 'starmap'
+  | 'emergency'
+  | 'exam'
+  | 'storyTheater';
+
+export type HomeEntryVisibility = Record<HomeEntryKey, boolean>;
+
+export const HOME_ENTRY_META: ReadonlyArray<{ key: HomeEntryKey; label: string; desc: string }> = [
+  { key: 'review', label: '今日复习', desc: '按记忆曲线巩固到期词汇' },
+  { key: 'new', label: '学新词', desc: '按课次推进 2192 核心词' },
+  { key: 'words', label: '看单词', desc: '逐词过一遍词义和发音' },
+  { key: 'mistakes', label: '错题本', desc: '集中攻克失误与顽固宿敌词' },
+  { key: 'quiz', label: '快速测验', desc: '10 / 20 / 30 题自由挑战' },
+  { key: 'customLexicon', label: '扩展生词库', desc: '独立存放扩展词与超纲词' },
+  { key: 'rareMeanings', label: '熟词僻义攻坚', desc: '真题高频熟词生义避坑' },
+  { key: 'radio', label: '听词电台', desc: '自动朗读回想与暗夜屏保' },
+  { key: 'starmap', label: '浩瀚星河星图', desc: '40 课星域进度与记忆温度' },
+  { key: 'emergency', label: '考前保命急救包', desc: '多维紧迫度直击薄弱词' },
+  { key: 'exam', label: '英语二真题工坊', desc: '阅读 / 新题型 / 完形 / 翻译 / 写作' },
+  { key: 'storyTheater', label: '魔性串词小剧场', desc: '把易错词编成上头短剧记词' }
+];
+
+export function defaultHomeEntryVisibility(): HomeEntryVisibility {
+  return {
+    review: true,
+    new: true,
+    words: true,
+    mistakes: true,
+    quiz: true,
+    customLexicon: true,
+    rareMeanings: true,
+    radio: true,
+    starmap: true,
+    emergency: true,
+    exam: true,
+    storyTheater: true
+  };
+}
+
+export function normalizeHomeEntryVisibility(value: unknown): HomeEntryVisibility {
+  const base = defaultHomeEntryVisibility();
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return base;
+  const raw = value as Record<string, unknown>;
+  for (const item of HOME_ENTRY_META) {
+    if (raw[item.key] === false) base[item.key] = false;
+  }
+  return base;
+}
+
 export interface Settings {
   /** 仅保留兼容：v2.5.0 起主题固定跟随系统，不再接受手动值 */
   theme: ThemeMode;
@@ -283,7 +341,7 @@ export interface Settings {
   aiFeatures: AiFeatureFlags;
   /** AI 输出长度档位：concise / standard / long / custom */
   aiOutputLength: AiOutputLengthPreset;
-  /** AI 输出上限 token（512..16384） */
+  /** AI 输出上限 token（512..65536） */
   aiMaxTokens: number;
   /** 联网查设总开关（默认关闭） */
   webSearchEnabled: boolean;
@@ -293,6 +351,8 @@ export interface Settings {
   webSearchEndpoint: string;
   /** 联网查设 API Key（仅存本机，导出备份时必须置空） */
   webSearchKey: string;
+  /** 主界面「今日学习」各功能条目显示开关（默认全显，可自由精简） */
+  homeEntries?: HomeEntryVisibility;
 }
 export interface BackupPayload {
   app: 'kaoyan-memory';
@@ -350,7 +410,8 @@ const defaultSettings = (): Settings => ({
   webSearchEnabled: false,
   webSearchProvider: 'tavily',
   webSearchEndpoint: '',
-  webSearchKey: ''
+  webSearchKey: '',
+  homeEntries: defaultHomeEntryVisibility()
 });
 export function normalizeGlassMode(value: unknown): GlassMode {
   return value === 'liquid' ? 'liquid' : GLASS_MODE_DEFAULT;
@@ -1417,7 +1478,8 @@ export function getSettings(): Settings {
     webSearchEnabled: value.webSearchEnabled === true,
     webSearchProvider: normalizeWebSearchProvider(value.webSearchProvider),
     webSearchEndpoint: typeof value.webSearchEndpoint === 'string' ? value.webSearchEndpoint.trim() : '',
-    webSearchKey: typeof value.webSearchKey === 'string' ? value.webSearchKey.trim() : ''
+    webSearchKey: typeof value.webSearchKey === 'string' ? value.webSearchKey.trim() : '',
+    homeEntries: normalizeHomeEntryVisibility(value.homeEntries)
   };
 }
 
@@ -2011,7 +2073,10 @@ export function importBackup(json: string): { progressCount: number; mistakeCoun
     webSearchEndpoint: incomingSettings?.webSearchEndpoint === undefined
       ? current.webSearchEndpoint
       : (typeof incomingSettings.webSearchEndpoint === 'string' ? incomingSettings.webSearchEndpoint.trim() : ''),
-    webSearchKey: nextWebSearchKey
+    webSearchKey: nextWebSearchKey,
+    homeEntries: incomingSettings?.homeEntries === undefined
+      ? normalizeHomeEntryVisibility(current.homeEntries)
+      : normalizeHomeEntryVisibility(incomingSettings.homeEntries)
   });
   // 备份是"整体替换"语义：旧版本导出的包里没有这一项，按空表处理，不残留本机旧记录
   saveLessonTimes(getLessonTimesFrom(parsed.data.lessonTimes));

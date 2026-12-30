@@ -381,13 +381,12 @@ describe('exam store 后台状态机、精批未读红点、截断续写与多�
       }
     });
 
-    // 首次生成故意返回被截断的 JSON
+    // 首次生成与 2 次后台静默自动续写均仍处于截断态，最终暴露手动续写入口
     const halfJson = '{"title": "Truncated Translation", "sourceParagraph": "Urban planners design resilient parks';
-    streamChatMock.mockResolvedValueOnce({
-      ok: true,
-      text: halfJson,
-      truncated: true
-    });
+    streamChatMock
+      .mockResolvedValueOnce({ ok: true, text: halfJson, truncated: true })
+      .mockResolvedValueOnce({ ok: true, text: ' and sponges', truncated: true })
+      .mockResolvedValueOnce({ ok: true, text: ' across cities', truncated: true });
 
     const first = await exam.startBackgroundGenerate({
       examType: 'translation',
@@ -420,5 +419,66 @@ describe('exam store 后台状态机、精批未读红点、截断续写与多�
     expect(exam.unreadReadyCount).toBe(1);
     expect(exam.totalUnreadCount).toBe(1);
     expect(exam.backgroundSummaryText).toBe('新真题已就绪 · 点击查看');
+  });
+
+  it('满血高思考透传 + 65536 超限 400 自动回落 16384 + 两段式流水线 + 后台静默续写一次自愈', async () => {
+    const exam = useExamStore();
+    const lab = useLabStore();
+    const settings = useSettingsStore();
+    exam.init();
+    lab.init();
+    lab.setNetwork(true);
+    lab.saveCloudProfile({
+      name: 'HighReasoner',
+      apiKey: 'sk-test-high-reasoner-1234',
+      apiBase: 'https://api.example.com/v1',
+      model: 'gemini-2.5-pro',
+      reasoningEffort: 'high'
+    });
+    settings.setAiMaxTokens(65536);
+
+    const stage1Part1 = '{"title":"Full Reasoning Reading","topic":"人工智能伦理","paragraphs":["AI auditing reshapes transit."],"embeddedWords":["audit"],"questions":[{"type":"detail","stem":"What reshapes transit?",';
+    const stage1Part2 = '"options":["AI auditing","Low fares","New rails","Bus lanes"],"answer":0,"evidenceParagraph":0}]}';
+    const stage2Full = JSON.stringify({
+      translations: ['人工智能审计正在重塑公共交通。'],
+      questionEnrichments: [
+        {
+          index: 0,
+          questionTranslation: '什么正在重塑公共交通？',
+          optionTranslations: ['人工智能审计', '低票价', '新铁路', '公交专用道'],
+          evidenceParagraph: 0,
+          evidenceSentence: 'AI auditing reshapes transit.',
+          explanation: '第一段明确指出 AI auditing reshapes transit，选 A。'
+        }
+      ]
+    });
+
+    streamChatMock
+      // 第 1 次：65536 返回 400 max_tokens 超限 -> 自动回落 16384
+      .mockResolvedValueOnce({ ok: false, text: '', error: '请求失败（400）：max_tokens exceeds limit' })
+      // 第 2 次：回落 16384 后 Stage 1 截断
+      .mockResolvedValueOnce({ ok: true, text: stage1Part1, truncated: true })
+      // 第 3 次：Stage 1 后台静默自动续写成功闭合
+      .mockResolvedValueOnce({ ok: true, text: stage1Part2, truncated: false })
+      // 第 4 次：Stage 2 精译与解析生成
+      .mockResolvedValueOnce({ ok: true, text: stage2Full, truncated: false });
+
+    const res = await exam.startBackgroundGenerate({
+      examType: 'reading_part_a',
+      config: DEFAULT_EXAM_CUSTOM_CONFIG
+    });
+
+    expect(res.status).toBe('done');
+    expect(res.record?.title).toBe('Full Reasoning Reading');
+    expect(res.record?.translations).toEqual(['人工智能审计正在重塑公共交通。']);
+    expect(res.record?.questions[0].explanation).toContain('选 A');
+    // 全程严禁降档：4 次调用的 reasoningEffort 均严格为 high
+    expect(streamChatMock).toHaveBeenCalledTimes(4);
+    for (const call of streamChatMock.mock.calls) {
+      expect(call[0].reasoningEffort).toBe('high');
+    }
+    // 首次请求 65536，400 后回落 16384
+    expect(streamChatMock.mock.calls[0][4]?.maxTokens).toBe(65536);
+    expect(streamChatMock.mock.calls[1][4]?.maxTokens).toBe(16384);
   });
 });

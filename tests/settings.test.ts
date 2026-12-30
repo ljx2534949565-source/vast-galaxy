@@ -960,7 +960,7 @@ describe('AI 输出长度档位、自定义 token 与场景解析', () => {
     expect(store.resolvedLocalPredict).toBe(512);
 
     store.setAiMaxTokens(99999);
-    expect(store.aiMaxTokens).toBe(16384);
+    expect(store.aiMaxTokens).toBe(65536);
     expect(store.aiOutputLength).toBe('custom');
 
     store.setAiMaxTokens(4096);
@@ -1409,5 +1409,42 @@ describe('AI 回复收藏与小剧场收藏持久化、备份往返与零泄漏�
     rt.clearConversation();
     expect(rt.messages).toEqual([]);
     expect(lab.chat).toEqual([]);
+  });
+
+  it('homeEntries 主界面功能条目显示开关持久化与 JSON 备份往返', async () => {
+    const { createPinia, setActivePinia } = await import('pinia');
+    const { useSettingsStore } = await import('@/stores/settings');
+
+    bucket.clear();
+    setActivePinia(createPinia());
+    const store = useSettingsStore();
+    store.init();
+
+    // 默认 12 项全显
+    expect(store.homeEntries.review).toBe(true);
+    expect(store.homeEntries.storyTheater).toBe(true);
+    expect(store.homeEntries.customLexicon).toBe(true);
+
+    // 关闭若干条目并持久化
+    store.setHomeEntryVisible('storyTheater', false);
+    store.setHomeEntryVisible('radio', false);
+    expect(getSettings().homeEntries?.storyTheater).toBe(false);
+    expect(getSettings().homeEntries?.radio).toBe(false);
+    expect(getSettings().homeEntries?.exam).toBe(true);
+
+    // 导出/导入备份完整往返
+    const exported = exportBackup();
+    bucket.clear();
+    importBackup(exported);
+    expect(getSettings().homeEntries?.storyTheater).toBe(false);
+    expect(getSettings().homeEntries?.radio).toBe(false);
+    expect(getSettings().homeEntries?.review).toBe(true);
+
+    // 一键恢复全显
+    store.restore();
+    expect(store.homeEntries.storyTheater).toBe(false);
+    store.resetHomeEntryVisibility();
+    expect(store.homeEntries.storyTheater).toBe(true);
+    expect(store.homeEntries.radio).toBe(true);
   });
 });

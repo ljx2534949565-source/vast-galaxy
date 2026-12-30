@@ -1054,7 +1054,7 @@ function renderNebulae(
 ) {
   const activeId = activeUnitId.value;
   for (const cluster of starMap.value.clusters) {
-    const radius = 290;
+    const radius = 300;
     if (
       cluster.cx + radius < visLeft ||
       cluster.cx - radius > visRight ||
@@ -1064,29 +1064,235 @@ function renderNebulae(
       continue;
     }
     const isActive = cluster.unitId === activeId;
-    const baseAlpha = isActive ? 1.0 : 0.72;
+    const baseAlpha = isActive ? 1.0 : 0.76;
     ctx.save();
     ctx.globalAlpha = baseAlpha;
-    const grad = ctx.createRadialGradient(cluster.cx, cluster.cy, 8, cluster.cx, cluster.cy, radius);
-    grad.addColorStop(0, cluster.nebulaColor);
-    grad.addColorStop(0.46, cluster.nebulaSecondary);
-    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = grad;
+    ctx.translate(cluster.cx, cluster.cy);
+
+    // 1. 柔和底层星云基底
+    const baseGrad = ctx.createRadialGradient(0, 0, 12, 0, 0, 265);
+    baseGrad.addColorStop(0, parseRgbaReplaceAlpha(cluster.nebulaColor, 0.22));
+    baseGrad.addColorStop(0.55, parseRgbaReplaceAlpha(cluster.nebulaSecondary, 0.11));
+    baseGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = baseGrad;
     ctx.beginPath();
-    ctx.arc(cluster.cx, cluster.cy, radius, 0, Math.PI * 2);
+    ctx.arc(0, 0, 265, 0, Math.PI * 2);
     ctx.fill();
 
+    // 2. 与星域名称强联动的专属星座星云轮廓
+    const shape = cluster.nebulaShape;
+    if (shape === 'dawn_diamond') {
+      // 启明星域：竖向晨星菱芒与上升破晓辉光
+      const rayV = ctx.createLinearGradient(0, -210, 0, 190);
+      rayV.addColorStop(0, 'rgba(255, 218, 148, 0)');
+      rayV.addColorStop(0.38, parseRgbaReplaceAlpha(cluster.accentColor, 0.34));
+      rayV.addColorStop(0.68, 'rgba(255, 212, 132, 0.22)');
+      rayV.addColorStop(1, 'rgba(255, 218, 148, 0)');
+      ctx.fillStyle = rayV;
+      ctx.beginPath();
+      ctx.moveTo(0, -210);
+      ctx.lineTo(148, -4);
+      ctx.lineTo(0, 190);
+      ctx.lineTo(-148, -4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = parseRgbaReplaceAlpha(cluster.accentColor, 0.22);
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    } else if (shape === 'crescent') {
+      // 弦月星湾：新月弯弧双层银波光晕
+      ctx.strokeStyle = parseRgbaReplaceAlpha(cluster.accentColor, 0.34);
+      ctx.lineWidth = 34;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(46, 0, 152, Math.PI * 0.62, Math.PI * 1.38);
+      ctx.stroke();
+      ctx.strokeStyle = parseRgbaReplaceAlpha(cluster.nebulaSecondary, 0.28);
+      ctx.lineWidth = 14;
+      ctx.beginPath();
+      ctx.arc(36, 0, 128, Math.PI * 0.66, Math.PI * 1.34);
+      ctx.stroke();
+    } else if (shape === 'aurora_ribbon') {
+      // 极光走廊：斜向双层碧绿流光幕帘
+      ctx.save();
+      ctx.rotate(-0.22);
+      const aur = ctx.createLinearGradient(-230, 0, 230, 0);
+      aur.addColorStop(0, 'rgba(94, 234, 212, 0)');
+      aur.addColorStop(0.3, parseRgbaReplaceAlpha(cluster.accentColor, 0.34));
+      aur.addColorStop(0.7, parseRgbaReplaceAlpha(cluster.nebulaSecondary, 0.32));
+      aur.addColorStop(1, 'rgba(92, 172, 255, 0)');
+      ctx.strokeStyle = aur;
+      ctx.lineWidth = 42;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-215, 22);
+      ctx.bezierCurveTo(-90, -76, 86, 84, 218, -28);
+      ctx.stroke();
+      ctx.lineWidth = 14;
+      ctx.strokeStyle = 'rgba(210, 255, 246, 0.24)';
+      ctx.stroke();
+      ctx.restore();
+    } else if (shape === 'giant_halo') {
+      // 蓝巨星海：炽烈苍蓝双环共振光冕
+      ctx.strokeStyle = parseRgbaReplaceAlpha(cluster.accentColor, 0.32);
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([10, 8]);
+      ctx.beginPath();
+      ctx.arc(0, -6, 152, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = parseRgbaReplaceAlpha(cluster.accentColor, 0.16);
+      ctx.lineWidth = 24;
+      ctx.beginPath();
+      ctx.arc(0, -6, 114, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (shape === 'royal_ring') {
+      // 紫微星环：倾斜紫金星环椭圆轨
+      ctx.save();
+      ctx.rotate(-0.14);
+      ctx.strokeStyle = parseRgbaReplaceAlpha(cluster.accentColor, 0.34);
+      ctx.lineWidth = 22;
+      ctx.beginPath();
+      ctx.ellipse(4, 0, 186, 98, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(244, 214, 255, 0.30)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([8, 7]);
+      ctx.beginPath();
+      ctx.ellipse(4, 0, 198, 108, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    } else if (shape === 'rift_canyon') {
+      // 苍穹裂谷：双侧斜向断层星尘崖 + 中央暗裂光缝
+      ctx.save();
+      ctx.rotate(0.18);
+      const leftGrad = ctx.createRadialGradient(-122, -6, 10, -122, -6, 138);
+      leftGrad.addColorStop(0, parseRgbaReplaceAlpha(cluster.nebulaColor, 0.36));
+      leftGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = leftGrad;
+      ctx.beginPath();
+      ctx.ellipse(-122, -6, 86, 152, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const rightGrad = ctx.createRadialGradient(118, 6, 10, 118, 6, 138);
+      rightGrad.addColorStop(0, parseRgbaReplaceAlpha(cluster.nebulaSecondary, 0.34));
+      rightGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = rightGrad;
+      ctx.beginPath();
+      ctx.ellipse(118, 6, 86, 152, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(130, 218, 255, 0.24)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 9]);
+      ctx.beginPath();
+      ctx.moveTo(-6, -152);
+      ctx.lineTo(10, 152);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    } else if (shape === 'amber_wings') {
+      // 琥珀星云：暖金双瓣展翅星尘
+      const wL = ctx.createRadialGradient(-96, -24, 14, -96, -24, 155);
+      wL.addColorStop(0, parseRgbaReplaceAlpha(cluster.nebulaColor, 0.36));
+      wL.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = wL;
+      ctx.beginPath();
+      ctx.ellipse(-96, -24, 140, 88, -0.45, 0, Math.PI * 2);
+      ctx.fill();
+
+      const wR = ctx.createRadialGradient(92, 12, 14, 92, 12, 160);
+      wR.addColorStop(0, parseRgbaReplaceAlpha(cluster.nebulaSecondary, 0.32));
+      wR.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = wR;
+      ctx.beginPath();
+      ctx.ellipse(92, 12, 144, 92, 0.42, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (shape === 'magpie_bridge') {
+      // 织女渡口：粉紫鹊桥拱形云霞
+      const arch = ctx.createLinearGradient(-185, 65, 185, 65);
+      arch.addColorStop(0, 'rgba(244, 143, 177, 0)');
+      arch.addColorStop(0.5, parseRgbaReplaceAlpha(cluster.accentColor, 0.36));
+      arch.addColorStop(1, 'rgba(182, 132, 255, 0)');
+      ctx.strokeStyle = arch;
+      ctx.lineWidth = 34;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-180, 72);
+      ctx.quadraticCurveTo(0, -112, 180, 72);
+      ctx.stroke();
+    } else if (shape === 'spiral_vortex') {
+      // 银心漩涡：双旋臂对数螺旋光带
+      ctx.strokeStyle = parseRgbaReplaceAlpha(cluster.accentColor, 0.30);
+      ctx.lineWidth = 18;
+      ctx.lineCap = 'round';
+      for (const rot of [0, Math.PI]) {
+        ctx.save();
+        ctx.rotate(rot);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.bezierCurveTo(64, -76, 178, -32, 166, 94);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.strokeStyle = 'rgba(255, 232, 176, 0.24)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 52, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (shape === 'finale_gate') {
+      // 终焉星云：庄严终章十字射线 + 对称星门光环
+      ctx.strokeStyle = parseRgbaReplaceAlpha(cluster.accentColor, 0.34);
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 144, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const hGrad = ctx.createLinearGradient(-220, 0, 220, 0);
+      hGrad.addColorStop(0, 'rgba(255, 210, 154, 0)');
+      hGrad.addColorStop(0.5, 'rgba(255, 226, 178, 0.42)');
+      hGrad.addColorStop(1, 'rgba(255, 210, 154, 0)');
+      ctx.fillStyle = hGrad;
+      ctx.fillRect(-220, -4, 440, 8);
+
+      const vGrad = ctx.createLinearGradient(0, -210, 0, 210);
+      vGrad.addColorStop(0, 'rgba(255, 138, 178, 0)');
+      vGrad.addColorStop(0.5, 'rgba(255, 178, 206, 0.42)');
+      vGrad.addColorStop(1, 'rgba(255, 138, 178, 0)');
+      ctx.fillStyle = vGrad;
+      ctx.fillRect(-4, -210, 8, 420);
+    }
+
+    // 3. 记忆温度氛围叠加
     if (cluster.temp.level !== 'unlearned') {
-      const tint = ctx.createRadialGradient(cluster.cx, cluster.cy, 50, cluster.cx, cluster.cy, 255);
+      const tint = ctx.createRadialGradient(0, 0, 40, 0, 0, 240);
       const tintAlpha = 0.08 + cluster.temp.ratio * 0.09;
       tint.addColorStop(0, parseRgbaReplaceAlpha(cluster.temp.color, tintAlpha));
       tint.addColorStop(1, parseRgbaReplaceAlpha(cluster.temp.color, 0));
       ctx.fillStyle = tint;
       ctx.beginPath();
-      ctx.arc(cluster.cx, cluster.cy, 255, 0, Math.PI * 2);
+      ctx.arc(0, 0, 240, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
+
+    // 4. 星座专属辅助装饰微星（勾勒星座形状意象）
+    if (cluster.accentStars && cluster.accentStars.length > 0) {
+      ctx.save();
+      for (const ms of cluster.accentStars) {
+        ctx.globalAlpha = ms.opacity * baseAlpha;
+        ctx.fillStyle = cluster.accentColor;
+        ctx.beginPath();
+        ctx.arc(ms.x, ms.y, ms.r * 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(ms.x, ms.y, ms.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
   }
 }
 
