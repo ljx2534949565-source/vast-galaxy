@@ -48,9 +48,7 @@
     <view class="starmap-header-bar" :class="{ 'is-overlay': viewMode === 'map' }">
       <view class="starmap-header-inner">
         <view class="top-bar starmap-topbar">
-          <button class="icon-button starmap-back-btn" aria-label="返回" @click="goBack">
-            <AppIcon name="back" :size="24" />
-          </button>
+          <BackButton variant="dark-glass" :size="24" extra-class="starmap-back-btn" @click="goBack" />
 
           <view class="starmap-heading">
             <view class="starmap-title-row">
@@ -415,6 +413,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { onHide, onShow, onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
+import BackButton from '@/components/ui/BackButton.vue';
 import { useAiContextStore } from '@/stores/aiContext';
 import { useProgressStore } from '@/stores/progress';
 import { wordById } from '@/utils/wordLookup';

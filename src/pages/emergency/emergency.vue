@@ -3,9 +3,7 @@
     <view class="page-content">
       <!-- 顶栏 -->
       <view class="top-bar">
-        <button class="icon-button" aria-label="返回" @click="goBack">
-          <AppIcon name="back" :size="25" />
-        </button>
+        <BackButton :size="25" @click="goBack" />
         <view class="em-heading">
           <view class="top-title">考前保命急救包</view>
           <view class="top-subtitle">多维紧迫度直击薄弱词</view>
@@ -179,6 +177,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
+import BackButton from '@/components/ui/BackButton.vue';
 import WordAiHelperModal from '@/components/WordAiHelperModal.vue';
 import { useTTS } from '@/composables/useTTS';
 import { getRareMeaning } from '@/data/rareMeanings';

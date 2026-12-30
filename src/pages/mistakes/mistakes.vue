@@ -2,7 +2,7 @@
   <view class="page mistakes-page">
     <view class="page-content">
       <view class="top-bar">
-        <button class="icon-button" aria-label="返回" @click="goBack"><AppIcon name="back" :size="25" /></button>
+        <BackButton :size="25" @click="goBack" />
         <view class="mistake-heading">
           <view class="top-title">{{ headerTitle }}</view>
           <view class="top-subtitle">{{ headerSubtitle }}</view>
@@ -678,6 +678,7 @@
 import { computed, ref, watch } from 'vue';
 import { onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
+import BackButton from '@/components/ui/BackButton.vue';
 import GlobalWordSearch from '@/components/GlobalWordSearch.vue';
 import StoryTheaterModal from '@/components/StoryTheaterModal.vue';
 import WordAiHelperModal from '@/components/WordAiHelperModal.vue';
