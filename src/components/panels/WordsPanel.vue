@@ -552,9 +552,9 @@ html.is-wide .words-panel .hero-title { font-size: 54rpx; }
 html.is-wide .words-panel .countdown { margin-top: 24rpx; }
 html.is-wide .words-panel .stats-grid { margin-top: 24rpx; }
 html.is-wide .words-panel .section-title { margin-top: 26rpx; }
-html.is-wide .words-panel .home-block-heatmap .heatmap-card { --hm-cell: 26px; --hm-gap: 9px; }
-html.is-wide .words-panel .home-block-heatmap .hm-body { width: fit-content; max-width: 100%; margin-left: auto; margin-right: auto; }
-html.is-wide .words-panel .home-block-heatmap .hm-weeks { justify-content: flex-start; min-width: 0; }
+html.is-wide .words-panel .home-block-heatmap :deep(.heatmap-card) { --hm-cell: 26px; --hm-gap: 9px; }
+html.is-wide .words-panel .home-block-heatmap :deep(.hm-body) { width: fit-content; max-width: 100%; margin-left: auto; margin-right: auto; }
+html.is-wide .words-panel .home-block-heatmap :deep(.hm-weeks) { justify-content: flex-start; min-width: 0; }
 
 html.is-tablet.is-landscape .words-panel .page-content {
   grid-template-areas:
@@ -568,7 +568,7 @@ html.is-tablet.is-landscape .words-panel .page-content {
     "foot   foot";
 }
 html.is-tablet.is-landscape .words-panel .home-block-heatmap { margin-top: 26rpx; }
-html.is-tablet.is-landscape .words-panel .home-block-heatmap .heatmap-card { --hm-cell: 24px; --hm-gap: 10px; }
+html.is-tablet.is-landscape .words-panel .home-block-heatmap :deep(.heatmap-card) { --hm-cell: 24px; --hm-gap: 10px; }
 html.is-tablet.is-landscape .words-panel .hero { padding: 34rpx 42rpx 30rpx; }
 html.is-tablet.is-landscape .words-panel .hero-title { margin-top: 12rpx; font-size: 46rpx; line-height: 1.28; }
 html.is-tablet.is-landscape .words-panel .hero-title br { display: none; }

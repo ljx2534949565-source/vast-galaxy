@@ -433,10 +433,12 @@ html.has-photo.photo-dark .words-panel .temp-summary-pill.is-frozen {
   background: rgba(147, 197, 253, 0.22);
   border-color: rgba(147, 197, 253, 0.46);
 }
+html.is-wide .words-panel .section-title { margin-top: 26rpx; }
 html.is-wide .words-panel .grid-lesson,
 html.is-wide .words-panel .grid-unit { grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); }
 html.is-wide .words-panel .board-cell { height: 104rpx; }
 html.is-wide .words-panel .board-grid { gap: 14rpx; }
+html.is-tablet.is-landscape .words-panel .section-title { margin-top: 22rpx; }
 html.is-tablet.is-landscape .words-panel .board-grid { gap: 10rpx; margin-top: 18rpx; }
 html.is-tablet.is-landscape .words-panel .board-cell { height: 88rpx; }
 html.is-tablet.is-landscape .words-panel .board-copy { display: none; }

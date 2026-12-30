@@ -573,11 +573,43 @@ const emit = defineEmits<{
   flex-wrap: wrap;
 }
 
+.exam-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  margin: 0;
+  padding: 8rpx 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 20rpx;
+  font-weight: 680;
+  line-height: 1.25;
+  transition: transform 120ms ease;
+}
+.exam-mini-btn::after { border: 0; }
+.exam-mini-btn:active { transform: scale(0.95); }
+.exam-mini-btn.is-accent {
+  border-color: rgba(var(--accent-rgb), 0.34);
+  background: rgba(var(--accent-rgb), 0.12);
+  color: var(--accent-ink);
+}
+.exam-mini-btn.is-primary {
+  border-color: transparent;
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+}
+.exam-mini-btn[disabled] {
+  opacity: 0.5;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .exam-gen-dot,
   .exam-head-btn,
   .exam-channel-chip,
-  .exam-tab-pill {
+  .exam-tab-pill,
+  .exam-mini-btn {
     animation: none;
     transition: none;
   }

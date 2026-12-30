@@ -248,6 +248,14 @@ function onKnownRowTap(row: WordRowView) {
 .known-empty-btn {
   min-width: 240rpx;
 }
+.word-sheet {
+  border: 1rpx solid var(--line);
+  border-radius: 24rpx;
+  background-color: var(--surface-strong);
+  background-image: linear-gradient(var(--sheet-wash), var(--sheet-wash));
+  box-shadow: 10rpx 14rpx 34rpx var(--shadow-dark), inset 0 1rpx 0 var(--line);
+  overflow: hidden;
+}
 </style>
 
 <style>
@@ -262,11 +270,17 @@ html.has-photo.photo-dark .words-page .known-summary {
   border-color: rgba(52, 211, 153, .30);
   background-image: linear-gradient(135deg, rgba(16, 185, 129, .15), transparent 65%);
 }
+html.glass-off .words-page .word-sheet,
 html.glass-off .words-page .known-summary,
 html.glass-off .words-page .known-search-bar {
   background-color: var(--surface);
   background-image: none;
 }
 html.is-wide .words-page .known-summary,
-html.is-wide .words-page .known-search-bar { max-width: 1080px; }
+html.is-wide .words-page .known-search-bar,
+html.is-wide .words-page .word-sheet { max-width: 1080px; }
+html.is-wide .words-page .word-sheet {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 </style>

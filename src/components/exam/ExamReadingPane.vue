@@ -214,6 +214,136 @@ function clozeBlankClasses(tok: ClozeToken): Record<string, boolean> {
 </script>
 
 <style scoped>
+.exam-passage-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+  min-width: 0;
+}
+
+.exam-passage-head {
+  padding: 22rpx 24rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+}
+.exam-passage-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14rpx;
+}
+.exam-passage-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 36rpx;
+  font-weight: 760;
+  line-height: 1.28;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.exam-star-btn {
+  flex: 0 0 auto;
+  width: 60rpx;
+  height: 60rpx;
+  margin: 0;
+  padding: 0;
+  border-radius: 18rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 120ms ease;
+}
+.exam-star-btn::after { border: 0; }
+.exam-star-btn:active { transform: scale(0.9); }
+.exam-star-btn.is-fav {
+  border-color: rgba(217, 142, 20, 0.44);
+  background: rgba(245, 179, 54, 0.16);
+  color: #b77822;
+}
+.exam-svg {
+  display: block;
+}
+
+.exam-meta-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+.exam-meta-pill {
+  padding: 4rpx 14rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  font-size: 20rpx;
+  font-weight: 660;
+  line-height: 1.3;
+}
+.exam-meta-pill.is-accent {
+  border-color: rgba(var(--accent-rgb), 0.32);
+  background: rgba(var(--accent-rgb), 0.12);
+  color: var(--accent-ink);
+}
+.exam-meta-pill.is-correct {
+  border-color: rgba(22, 136, 95, 0.32);
+  background: rgba(22, 136, 95, 0.12);
+  color: var(--success);
+}
+.exam-meta-pill.is-wrong {
+  border-color: rgba(215, 76, 100, 0.32);
+  background: rgba(215, 76, 100, 0.12);
+  color: var(--danger);
+}
+.exam-meta-pill.is-gold {
+  border-color: rgba(217, 142, 20, 0.36);
+  background: rgba(245, 179, 54, 0.14);
+  color: #a86406;
+}
+
+.exam-tool-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+.exam-switch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+  margin: 0;
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  font-size: 21rpx;
+  font-weight: 680;
+  transition: transform 120ms ease;
+}
+.exam-switch-chip::after { border: 0; }
+.exam-switch-chip:active { transform: scale(0.95); }
+.exam-switch-chip.on {
+  border-color: rgba(var(--accent-rgb), 0.42);
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-ink);
+}
+.exam-switch-dot {
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 999rpx;
+  background: var(--text-secondary);
+}
+.exam-switch-chip.on .exam-switch-dot.is-highlight {
+  background: var(--warning);
+}
+.exam-switch-chip.on .exam-switch-dot.is-trans {
+  background: var(--accent);
+}
+
 .exam-legend {
   display: flex;
   flex-wrap: wrap;
@@ -241,6 +371,113 @@ function clozeBlankClasses(tok: ClozeToken): Record<string, boolean> {
   height: 12rpx;
   background: rgba(245, 179, 54, 0.36);
   border: 1rpx solid rgba(217, 142, 20, 0.5);
+}
+
+.exam-article {
+  padding: 22rpx 24rpx 28rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 22rpx;
+}
+.exam-article-tip {
+  font-size: 20rpx;
+  color: var(--text-secondary);
+  padding-bottom: 10rpx;
+  border-bottom: 1rpx dashed var(--line);
+}
+.exam-para-block {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+  padding: 10rpx 12rpx;
+  margin: -10rpx -12rpx;
+  border-radius: 18rpx;
+  border: 1rpx solid transparent;
+  scroll-margin-top: 120rpx;
+}
+.exam-para-block.is-evidence-para {
+  background: rgba(245, 179, 54, 0.08);
+  border-color: rgba(217, 142, 20, 0.30);
+}
+.exam-para-line {
+  display: block;
+  line-height: 1.88;
+}
+.exam-para-index {
+  display: inline-block;
+  margin-right: 12rpx;
+  padding: 1rpx 10rpx;
+  border-radius: 8rpx;
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-ink);
+  font-size: 19rpx;
+  font-weight: 740;
+  line-height: 1.45;
+  vertical-align: middle;
+}
+.exam-para-text {
+  display: inline;
+  font-size: 29rpx;
+  color: var(--text);
+  overflow-wrap: break-word;
+}
+.exam-token.is-word {
+  cursor: pointer;
+  border-radius: 5rpx;
+  padding: 0 1rpx;
+}
+.exam-token.is-word:active {
+  background: rgba(var(--accent-rgb), 0.22);
+}
+.exam-token.is-core {
+  border-bottom: 2rpx solid rgba(var(--accent-rgb), 0.28);
+}
+.exam-token.is-embedded {
+  background: rgba(var(--accent-rgb), 0.12);
+  border-bottom: 2rpx solid rgba(var(--accent-rgb), 0.72);
+  color: var(--accent-ink);
+}
+.exam-token.is-rare {
+  background: rgba(245, 179, 54, 0.14);
+  border-bottom: 3rpx dashed #d98e14;
+}
+.exam-token.is-nemesis {
+  background: rgba(215, 76, 100, 0.14);
+  border-bottom: 3rpx solid var(--danger);
+  color: var(--danger);
+}
+.exam-token.is-evidence {
+  background: rgba(245, 179, 54, 0.26);
+  border-radius: 4rpx;
+}
+.exam-token.is-evidence.is-nemesis {
+  background: rgba(215, 76, 100, 0.22);
+}
+.exam-trans-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 10rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 14rpx;
+  background: var(--surface-soft);
+  border-left: 5rpx solid var(--accent);
+}
+.exam-trans-tag {
+  flex: 0 0 auto;
+  padding: 1rpx 8rpx;
+  border-radius: 7rpx;
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--accent-ink);
+  font-size: 18rpx;
+  font-weight: 740;
+  margin-top: 3rpx;
+}
+.exam-trans-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 23rpx;
+  line-height: 1.65;
+  color: var(--text-secondary);
 }
 
 .exam-cloze-blank {
@@ -350,5 +587,58 @@ function clozeBlankClasses(tok: ClozeToken): Record<string, boolean> {
   font-size: 18rpx;
   font-weight: 720;
   color: var(--accent-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .exam-star-btn,
+  .exam-switch-chip {
+    transition: none;
+  }
+}
+</style>
+
+<style>
+html[data-theme="dark"] .exam-page .exam-token.is-rare,
+html.has-photo.photo-dark .exam-page .exam-token.is-rare {
+  background: rgba(239, 189, 107, 0.16);
+  border-bottom-color: #efbd6b;
+}
+html[data-theme="dark"] .exam-page .exam-token.is-nemesis,
+html.has-photo.photo-dark .exam-page .exam-token.is-nemesis {
+  background: rgba(255, 130, 149, 0.18);
+  border-bottom-color: var(--danger);
+}
+html[data-theme="dark"] .exam-page .exam-token.is-evidence,
+html.has-photo.photo-dark .exam-page .exam-token.is-evidence {
+  background: rgba(239, 189, 107, 0.28);
+  color: #fff8ea;
+}
+html[data-theme="dark"] .exam-page .exam-para-block.is-evidence-para,
+html.has-photo.photo-dark .exam-page .exam-para-block.is-evidence-para {
+  background: rgba(239, 189, 107, 0.10);
+  border-color: rgba(239, 189, 107, 0.34);
+}
+html[data-theme="dark"] .exam-page .exam-meta-pill.is-gold,
+html[data-theme="dark"] .exam-page .exam-star-btn.is-fav,
+html.has-photo.photo-dark .exam-page .exam-meta-pill.is-gold,
+html.has-photo.photo-dark .exam-page .exam-star-btn.is-fav {
+  color: #f4c977;
+  border-color: rgba(239, 189, 107, 0.38);
+  background: rgba(239, 189, 107, 0.14);
+}
+html.glass-off .exam-page .exam-article,
+html.glass-off .exam-page .exam-passage-head {
+  background: var(--surface);
+  border-color: var(--line);
+}
+html.is-wide .exam-page .exam-passage-pane {
+  flex: 1.15;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 6rpx;
+  padding-bottom: 80rpx;
 }
 </style>

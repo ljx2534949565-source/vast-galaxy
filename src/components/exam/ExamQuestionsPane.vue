@@ -294,6 +294,13 @@ function optionClasses(q: ReadingQuestion, oIdx: number): Record<string, boolean
 </script>
 
 <style scoped>
+.exam-questions-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+  min-width: 0;
+}
+
 .exam-score-bar {
   padding: 18rpx 22rpx;
   display: flex;
@@ -335,6 +342,17 @@ function optionClasses(q: ReadingQuestion, oIdx: number): Record<string, boolean
   display: flex;
   align-items: baseline;
   gap: 8rpx;
+}
+.exam-score-num {
+  font-size: 48rpx;
+  font-weight: 780;
+  line-height: 1;
+  color: var(--accent-ink);
+}
+.exam-score-denom {
+  font-size: 24rpx;
+  font-weight: 680;
+  color: var(--text-secondary);
 }
 .exam-score-meta {
   display: flex;
@@ -755,14 +773,108 @@ function optionClasses(q: ReadingQuestion, oIdx: number): Record<string, boolean
 .exam-submit-wrap {
   margin-top: 6rpx;
 }
+.exam-submit-btn {
+  width: 100%;
+  font-size: 26rpx;
+}
+
+.exam-star-btn {
+  flex: 0 0 auto;
+  width: 60rpx;
+  height: 60rpx;
+  margin: 0;
+  padding: 0;
+  border-radius: 18rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 120ms ease;
+}
+.exam-star-btn::after { border: 0; }
+.exam-star-btn:active { transform: scale(0.9); }
+.exam-star-btn.is-small {
+  width: 50rpx;
+  height: 50rpx;
+  border-radius: 14rpx;
+}
+.exam-star-btn.is-fav {
+  border-color: rgba(217, 142, 20, 0.44);
+  background: rgba(245, 179, 54, 0.16);
+  color: #b77822;
+}
+.exam-svg {
+  display: block;
+}
+
+.exam-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  margin: 0;
+  padding: 8rpx 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 20rpx;
+  font-weight: 680;
+  line-height: 1.25;
+  transition: transform 120ms ease;
+}
+.exam-mini-btn::after { border: 0; }
+.exam-mini-btn:active { transform: scale(0.95); }
+.exam-mini-btn.is-accent {
+  border-color: rgba(var(--accent-rgb), 0.34);
+  background: rgba(var(--accent-rgb), 0.12);
+  color: var(--accent-ink);
+}
+.exam-mini-btn.is-primary {
+  border-color: transparent;
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+}
+.exam-mini-btn[disabled] {
+  opacity: 0.5;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .exam-progress-fill,
   .exam-retry-btn,
   .exam-opt-btn,
   .exam-locate-btn,
-  .exam-ask-btn {
+  .exam-ask-btn,
+  .exam-star-btn,
+  .exam-mini-btn {
     transition: none;
   }
+}
+</style>
+
+<style>
+html[data-theme="dark"] .exam-page .exam-locate-btn,
+html[data-theme="dark"] .exam-page .exam-star-btn.is-fav,
+html.has-photo.photo-dark .exam-page .exam-locate-btn,
+html.has-photo.photo-dark .exam-page .exam-star-btn.is-fav {
+  color: #f4c977;
+  border-color: rgba(239, 189, 107, 0.38);
+  background: rgba(239, 189, 107, 0.14);
+}
+html.glass-off .exam-page .exam-score-bar,
+html.glass-off .exam-page .exam-q-card {
+  background: var(--surface);
+  border-color: var(--line);
+}
+html.is-wide .exam-page .exam-questions-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 6rpx;
+  padding-bottom: 80rpx;
 }
 </style>

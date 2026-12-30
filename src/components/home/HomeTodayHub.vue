@@ -849,6 +849,7 @@ html.glass-off .words-panel .story-entry,
 html.glass-off[data-theme="dark"] .words-panel .story-entry,
 html.glass-off.has-photo.photo-dark .words-panel .story-entry { background-color: var(--surface-strong); background-image: linear-gradient(135deg, rgba(168, 85, 247, .14), transparent 64%); }
 
+html.is-wide .words-panel .home-block { min-width: 0; }
 html.is-wide .words-panel .entry-list { gap: 16rpx; }
 html.is-wide .words-panel .entry { min-height: 118rpx; }
 html.is-wide .words-panel .section-head { margin-top: 26rpx; }

@@ -4,8 +4,12 @@
     aria-label="角色设定卡管理"
     :z-index="385"
     max-width="680rpx"
+    wide-max-width="820rpx"
     max-height="86vh"
     padding="30rpx 24rpx 24rpx"
+    layout="flex"
+    gap="14rpx"
+    mask-blur="soft18"
     :glow-bar="true"
     mask-class="exam-lore-mask"
     panel-class="exam-lore-card glass-card"
@@ -476,40 +480,54 @@ function onSaveCard() {
   margin-top: 2rpx;
 }
 
+.exam-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  margin: 0;
+  padding: 8rpx 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 20rpx;
+  font-weight: 680;
+  line-height: 1.25;
+  transition: transform 120ms ease;
+}
+.exam-mini-btn::after { border: 0; }
+.exam-mini-btn:active { transform: scale(0.95); }
+.exam-mini-btn.is-accent {
+  border-color: rgba(var(--accent-rgb), 0.34);
+  background: rgba(var(--accent-rgb), 0.12);
+  color: var(--accent-ink);
+}
+.exam-mini-btn.is-primary {
+  border-color: transparent;
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+}
+.exam-mini-btn.is-danger-outline {
+  border-color: rgba(215, 76, 100, 0.34);
+  color: var(--danger);
+}
+.exam-mini-btn[disabled] {
+  opacity: 0.5;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .exam-lore-close-btn {
+  .exam-lore-close-btn,
+  .exam-mini-btn {
     transition: none;
   }
 }
 </style>
 
 <style>
-/* 角色设定卡管理弹窗 1:1 对齐 StoryTheaterModal：外层柔焦遮罩 + 通透玻璃本体 + 内部列表滚动 */
+/* 角色设定卡管理弹窗外边距对齐 StoryTheaterModal（遮罩模糊/玻璃/宽屏均由 GlassModal 原生承接） */
 .exam-lore-mask {
   padding: calc(30rpx + max(var(--inset-top, 0px), env(safe-area-inset-top, 0px)))
     24rpx
     calc(36rpx + max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px))) !important;
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
-  backdrop-filter: blur(18px) saturate(150%);
-}
-.exam-lore-mask .exam-lore-card {
-  display: flex;
-  flex-direction: column;
-  gap: 14rpx;
-  overflow: hidden;
-}
-html.is-wide .exam-lore-mask .exam-lore-card {
-  max-width: 820rpx !important;
-}
-html.glass-liquid .exam-lore-mask .exam-lore-card {
-  border-color: var(--glass-edge);
-}
-html.glass-off .exam-lore-mask {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-html.glass-off .exam-lore-mask .exam-lore-card {
-  background: var(--dialog-fill);
-  border-color: var(--line);
 }
 </style>

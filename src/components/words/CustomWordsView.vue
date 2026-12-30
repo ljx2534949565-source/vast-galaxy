@@ -293,17 +293,37 @@ const emit = defineEmits<{
 .known-empty-btn {
   min-width: 240rpx;
 }
+.word-sheet {
+  border: 1rpx solid var(--line);
+  border-radius: 24rpx;
+  background-color: var(--surface-strong);
+  background-image: linear-gradient(var(--sheet-wash), var(--sheet-wash));
+  box-shadow: 10rpx 14rpx 34rpx var(--shadow-dark), inset 0 1rpx 0 var(--line);
+  overflow: hidden;
+}
 </style>
 
 <style>
+html[data-theme="dark"] .words-page .mask-pill.on,
+html.has-photo.photo-dark .words-page .mask-pill.on {
+  background: linear-gradient(135deg, #748ffc, #9775fa);
+  color: #111827;
+}
 html[data-theme="dark"] .words-page .custom-summary,
 html.has-photo.photo-dark .words-page .custom-summary {
   border-color: rgba(129, 140, 248, .36);
   background-image: linear-gradient(135deg, rgba(99, 102, 241, .20), rgba(217, 119, 6, .08) 72%, transparent);
 }
+html.glass-off .words-page .word-sheet,
 html.glass-off .words-page .custom-summary {
   background-color: var(--surface);
   background-image: none;
 }
-html.is-wide .words-page .custom-summary { max-width: 1080px; }
+html.is-wide .words-page .custom-summary,
+html.is-wide .words-page .words-controls,
+html.is-wide .words-page .word-sheet { max-width: 1080px; }
+html.is-wide .words-page .word-sheet {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 </style>

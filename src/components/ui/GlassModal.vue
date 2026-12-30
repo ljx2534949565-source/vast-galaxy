@@ -2,13 +2,13 @@
   <view
     v-if="open"
     class="ui-glass-modal-mask"
-    :class="maskClass"
+    :class="[maskClass, { 'is-soft18': maskBlur === 'soft18' }]"
     :style="{ zIndex: String(zIndex) }"
     @click="onMaskClick"
   >
     <view
       class="ui-glass-modal-card"
-      :class="panelClass"
+      :class="[panelClass, { 'is-flex-layout': layout === 'flex', 'has-wide-max': !!wideMaxWidth }]"
       :style="cardStyle"
       role="dialog"
       aria-modal="true"
@@ -32,8 +32,12 @@ const props = withDefaults(
     ariaLabel?: string;
     zIndex?: number;
     maxWidth?: string;
+    wideMaxWidth?: string;
     maxHeight?: string;
     padding?: string;
+    layout?: 'scroll' | 'flex';
+    gap?: string;
+    maskBlur?: 'default' | 'soft18';
     glowBar?: boolean;
     closeOnMask?: boolean;
     maskClass?: string;
@@ -48,8 +52,12 @@ const props = withDefaults(
     ariaLabel: '弹窗',
     zIndex: 900,
     maxWidth: '660rpx',
+    wideMaxWidth: '',
     maxHeight: '86vh',
     padding: '32rpx 30rpx 28rpx',
+    layout: 'scroll',
+    gap: '',
+    maskBlur: 'default',
     glowBar: false,
     closeOnMask: true,
     maskClass: '',
@@ -68,11 +76,16 @@ const emit = defineEmits<{
 
 const resolvedOverlayId = props.overlayId || `ui-glass-modal-${Math.random().toString(36).slice(2, 8)}`;
 
-const cardStyle = computed<Record<string, string>>(() => ({
-  maxWidth: props.maxWidth,
-  maxHeight: props.maxHeight,
-  padding: props.padding
-}));
+const cardStyle = computed<Record<string, string>>(() => {
+  const style: Record<string, string> = {
+    maxWidth: props.maxWidth,
+    maxHeight: props.maxHeight,
+    padding: props.padding
+  };
+  if (props.gap) style.gap = props.gap;
+  if (props.wideMaxWidth) style['--ui-gm-wide-max-width'] = props.wideMaxWidth;
+  return style;
+});
 
 function requestClose() {
   emit('close');
@@ -114,6 +127,11 @@ useScrollLock(
   animation: ui-gm-mask-in 180ms ease both;
 }
 
+.ui-glass-modal-mask.is-soft18 {
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(150%);
+}
+
 .ui-glass-modal-card {
   position: relative;
   width: 100%;
@@ -131,6 +149,12 @@ useScrollLock(
   box-shadow: 0 34rpx 70rpx -30rpx var(--shadow-dark), inset 0 2rpx 0 var(--glass-sheen);
   animation: ui-gm-card-in 230ms cubic-bezier(0.22, 1, 0.32, 1) both;
   will-change: transform, opacity;
+}
+
+.ui-glass-modal-card.is-flex-layout {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .ui-glass-modal-glow {
@@ -169,6 +193,10 @@ useScrollLock(
 </style>
 
 <style>
+html.is-wide .ui-glass-modal-card.has-wide-max {
+  max-width: var(--ui-gm-wide-max-width) !important;
+}
+
 html.glass-liquid .ui-glass-modal-card {
   border-color: var(--glass-edge);
   box-shadow:
