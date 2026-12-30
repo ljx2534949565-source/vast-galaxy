@@ -1,7 +1,7 @@
 <template>
   <view v-if="visible" class="exam-customizer-mask" data-no-bounce @click="close">
     <view
-      class="exam-customizer-card"
+      class="exam-customizer-card glass-card"
       role="dialog"
       aria-modal="true"
       :aria-label="`${modalTitle}面板`"
@@ -983,11 +983,15 @@ watch(
   flex-direction: column;
   padding: 30rpx 24rpx 24rpx;
   border-radius: 32rpx;
-  border: 1rpx solid rgba(255, 255, 255, 0.94);
+  border: 1rpx solid var(--line);
   overflow: hidden;
-  /* 视觉对齐 StoryTheaterModal：高可读性近实底柔白卡片容器，杜绝底层真题正文透字叠影 */
-  background: linear-gradient(160deg, rgba(252, 253, 255, 0.97), rgba(244, 247, 253, 0.96));
-  box-shadow: 0 32rpx 68rpx -28rpx var(--shadow-dark), inset 0 2rpx 0 rgba(255, 255, 255, 0.96);
+  /* 1:1 对齐 StoryTheaterModal：外层遮罩柔化底层真题，本体保持通透柔光呼吸感玻璃质感 */
+  background:
+    linear-gradient(158deg, var(--surface-strong), var(--surface) 74%) padding-box,
+    linear-gradient(140deg, var(--glass-sheen), rgba(255, 255, 255, 0.06) 46%, var(--glass-refract)) border-box;
+  -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
+  backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
+  box-shadow: 0 32rpx 68rpx -28rpx var(--shadow-dark), inset 0 2rpx 0 var(--glass-sheen);
   animation: ecm-card-in 240ms cubic-bezier(0.22, 1, 0.32, 1) both;
   will-change: transform, opacity;
 }
@@ -1066,8 +1070,8 @@ watch(
   margin: 0;
   padding: 0;
   border-radius: 18rpx;
-  border: 1rpx solid rgba(15, 23, 42, 0.10);
-  background: #f1f4fa;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
   color: var(--text-secondary);
   display: flex;
   align-items: center;
@@ -1095,8 +1099,8 @@ watch(
 .ecm-lore-box {
   padding: 16rpx 18rpx;
   border-radius: 22rpx;
-  border: 1rpx solid rgba(15, 23, 42, 0.08);
-  background: #f2f5fb;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
   display: flex;
   flex-direction: column;
   gap: 10rpx;
@@ -1271,8 +1275,8 @@ watch(
   padding: 0 18rpx;
   box-sizing: border-box;
   border-radius: 16rpx;
-  border: 1rpx solid rgba(15, 23, 42, 0.10);
-  background: #ffffff;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
   color: var(--text);
   font-size: 23rpx;
 }
@@ -1283,8 +1287,8 @@ watch(
   padding: 12rpx 16rpx;
   box-sizing: border-box;
   border-radius: 16rpx;
-  border: 1rpx solid rgba(15, 23, 42, 0.10);
-  background: #ffffff;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
   color: var(--text);
   font-size: 23rpx;
   line-height: 1.48;
@@ -1298,7 +1302,7 @@ watch(
   padding: 16rpx 18rpx;
   border-radius: 22rpx;
   border: 1rpx solid rgba(var(--accent-rgb), 0.24);
-  background: #f2f5fb;
+  background: var(--surface-soft);
 }
 .ecm-switch-copy {
   flex: 1;
@@ -1637,8 +1641,8 @@ watch(
   gap: 10rpx;
   padding: 12rpx 14rpx;
   border-radius: 14rpx;
-  border: 1rpx solid rgba(15, 23, 42, 0.08);
-  background: #ffffff;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
   content-visibility: auto;
   contain-intrinsic-size: 96rpx;
 }
@@ -1797,41 +1801,11 @@ html.has-photo.photo-dark .exam-customizer-mask .ecm-lore-status.is-warn .ecm-lo
   background: rgba(245, 189, 86, 0.22);
   color: #fcd88f;
 }
-html[data-theme="dark"] .exam-customizer-mask .exam-customizer-card,
-html.has-photo.photo-dark .exam-customizer-mask .exam-customizer-card {
-  background: linear-gradient(160deg, rgba(24, 34, 48, 0.97), rgba(18, 27, 40, 0.97));
-  border-color: rgba(186, 210, 238, 0.22);
-  box-shadow: 0 32rpx 68rpx -24rpx rgba(0, 0, 0, 0.58), inset 0 1rpx 0 rgba(210, 230, 255, 0.14);
-}
-html[data-theme="dark"] .exam-customizer-mask .ecm-close-btn,
-html.has-photo.photo-dark .exam-customizer-mask .ecm-close-btn,
-html[data-theme="dark"] .exam-customizer-mask .ecm-quick-box,
-html.has-photo.photo-dark .exam-customizer-mask .ecm-quick-box,
-html[data-theme="dark"] .exam-customizer-mask .ecm-section,
-html.has-photo.photo-dark .exam-customizer-mask .ecm-section,
-html[data-theme="dark"] .exam-customizer-mask .ecm-lore-box,
-html.has-photo.photo-dark .exam-customizer-mask .ecm-lore-box,
-html[data-theme="dark"] .exam-customizer-mask .ecm-switch-row,
-html.has-photo.photo-dark .exam-customizer-mask .ecm-switch-row,
-html[data-theme="dark"] .exam-customizer-mask .ecm-btn.is-secondary,
-html.has-photo.photo-dark .exam-customizer-mask .ecm-btn.is-secondary {
-  background: #1f2c3f;
-  border-color: rgba(176, 200, 230, 0.16);
-}
-html[data-theme="dark"] .exam-customizer-mask .ecm-input,
-html.has-photo.photo-dark .exam-customizer-mask .ecm-input,
-html[data-theme="dark"] .exam-customizer-mask .ecm-textarea,
-html.has-photo.photo-dark .exam-customizer-mask .ecm-textarea,
-html[data-theme="dark"] .exam-customizer-mask .ecm-lore-item,
-html.has-photo.photo-dark .exam-customizer-mask .ecm-lore-item,
-html[data-theme="dark"] .exam-customizer-mask .ecm-pill,
-html.has-photo.photo-dark .exam-customizer-mask .ecm-pill,
-html[data-theme="dark"] .exam-customizer-mask .ecm-quick-btn.is-bolt,
-html.has-photo.photo-dark .exam-customizer-mask .ecm-quick-btn.is-bolt {
-  background: #26354a;
-  border-color: rgba(176, 200, 230, 0.20);
+html.glass-liquid .exam-customizer-mask .exam-customizer-card {
+  border-color: var(--glass-edge);
 }
 html.glass-off .exam-customizer-mask .exam-customizer-card {
+  background: var(--dialog-fill);
   border-color: var(--line);
 }
 </style>

@@ -1304,7 +1304,7 @@
       @click="closeLoreManager"
     >
       <view
-        class="exam-lore-card"
+        class="exam-lore-card glass-card"
         role="dialog"
         aria-modal="true"
         aria-label="角色设定卡管理"
@@ -4326,7 +4326,7 @@ onBeforeUnmount(() => {
   margin-top: 2rpx;
 }
 
-/* 角色设定卡管理抽屉/弹窗（z-index: 385，视觉对齐 StoryTheaterModal：柔和磨砂遮罩 + 高可读性近实底卡片，零透字叠影） */
+/* 角色设定卡管理抽屉/弹窗（z-index: 385，1:1 对齐 StoryTheaterModal：外层静态柔和磨砂遮罩 + 通透柔光玻璃卡片） */
 .exam-lore-mask {
   position: fixed;
   inset: 0;
@@ -4358,10 +4358,14 @@ onBeforeUnmount(() => {
   gap: 14rpx;
   padding: 30rpx 24rpx 24rpx;
   border-radius: 32rpx;
-  border: 1rpx solid rgba(255, 255, 255, 0.94);
-  background: linear-gradient(160deg, rgba(252, 253, 255, 0.97), rgba(244, 247, 253, 0.96));
+  border: 1rpx solid var(--line);
+  background:
+    linear-gradient(158deg, var(--surface-strong), var(--surface) 74%) padding-box,
+    linear-gradient(140deg, var(--glass-sheen), rgba(255, 255, 255, 0.06) 46%, var(--glass-refract)) border-box;
+  -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
+  backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
   overflow: hidden;
-  box-shadow: 0 32rpx 68rpx -28rpx var(--shadow-dark), inset 0 2rpx 0 rgba(255, 255, 255, 0.96);
+  box-shadow: 0 32rpx 68rpx -28rpx var(--shadow-dark), inset 0 2rpx 0 var(--glass-sheen);
   animation: exam-lore-card-in 240ms cubic-bezier(0.22, 1, 0.32, 1) both;
   will-change: transform, opacity;
 }
@@ -4437,8 +4441,8 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: 0;
   border-radius: 18rpx;
-  border: 1rpx solid rgba(15, 23, 42, 0.10);
-  background: #f1f4fa;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
   color: var(--text-secondary);
   display: flex;
   align-items: center;
@@ -4461,8 +4465,8 @@ onBeforeUnmount(() => {
   padding: 0 18rpx;
   box-sizing: border-box;
   border-radius: 18rpx;
-  border: 1rpx solid rgba(15, 23, 42, 0.10);
-  background: #ffffff;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
   color: var(--text);
   font-size: 23rpx;
 }
@@ -4472,8 +4476,8 @@ onBeforeUnmount(() => {
   padding: 12rpx 16rpx;
   box-sizing: border-box;
   border-radius: 18rpx;
-  border: 1rpx solid rgba(15, 23, 42, 0.10);
-  background: #ffffff;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
   color: var(--text);
   font-size: 23rpx;
   line-height: 1.5;
@@ -4483,7 +4487,7 @@ onBeforeUnmount(() => {
   padding: 16rpx;
   border-radius: 20rpx;
   border: 1rpx solid rgba(var(--accent-rgb), 0.30);
-  background: #f2f5fb;
+  background: var(--surface-soft);
   display: flex;
   flex-direction: column;
   gap: 10rpx;
@@ -4528,8 +4532,8 @@ onBeforeUnmount(() => {
 .exam-lore-item {
   padding: 18rpx;
   border-radius: 20rpx;
-  border: 1rpx solid rgba(15, 23, 42, 0.08);
-  background: #f3f6fb;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
   display: flex;
   flex-direction: column;
   gap: 8rpx;
@@ -4538,7 +4542,7 @@ onBeforeUnmount(() => {
 }
 .exam-lore-item.is-highlighted {
   border-color: rgba(var(--accent-rgb), 0.56);
-  background: #eef2ff;
+  background: rgba(var(--accent-rgb), 0.10);
 }
 .exam-lore-item-top {
   display: flex;
@@ -5398,32 +5402,15 @@ html.glass-off .exam-page .exam-report-card {
   background: var(--surface);
   border-color: var(--line);
 }
-/* 角色设定卡管理弹窗暗色与深壁纸适配（高可读性不透底，对齐 StoryTheaterModal） */
-html[data-theme="dark"] .exam-lore-mask .exam-lore-card,
-html.has-photo.photo-dark .exam-lore-mask .exam-lore-card {
-  background: linear-gradient(160deg, rgba(24, 34, 48, 0.97), rgba(18, 27, 40, 0.97));
-  border-color: rgba(186, 210, 238, 0.22);
-  box-shadow: 0 32rpx 68rpx -24rpx rgba(0, 0, 0, 0.58), inset 0 1rpx 0 rgba(210, 230, 255, 0.14);
+/* 角色设定卡管理弹窗 1:1 对齐 StoryTheaterModal 玻璃与宽屏适配 */
+html.is-wide .exam-lore-mask .exam-lore-card {
+  max-width: 820rpx;
 }
-html[data-theme="dark"] .exam-lore-mask .exam-lore-close-btn,
-html.has-photo.photo-dark .exam-lore-mask .exam-lore-close-btn,
-html[data-theme="dark"] .exam-lore-mask .exam-lore-editor,
-html.has-photo.photo-dark .exam-lore-mask .exam-lore-editor,
-html[data-theme="dark"] .exam-lore-mask .exam-lore-item,
-html.has-photo.photo-dark .exam-lore-mask .exam-lore-item {
-  background: #1f2c3f;
-  border-color: rgba(176, 200, 230, 0.16);
+html.glass-liquid .exam-lore-mask .exam-lore-card {
+  border-color: var(--glass-edge);
 }
-html[data-theme="dark"] .exam-lore-mask .exam-lore-item.is-highlighted,
-html.has-photo.photo-dark .exam-lore-mask .exam-lore-item.is-highlighted {
-  background: #25344f;
-  border-color: rgba(var(--accent-rgb), 0.56);
-}
-html[data-theme="dark"] .exam-lore-mask .exam-lore-input,
-html.has-photo.photo-dark .exam-lore-mask .exam-lore-input,
-html[data-theme="dark"] .exam-lore-mask .exam-lore-textarea,
-html.has-photo.photo-dark .exam-lore-mask .exam-lore-textarea {
-  background: #26354a;
-  border-color: rgba(176, 200, 230, 0.20);
+html.glass-off .exam-lore-mask .exam-lore-card {
+  background: var(--dialog-fill);
+  border-color: var(--line);
 }
 </style>
