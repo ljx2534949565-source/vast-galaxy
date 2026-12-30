@@ -1,3 +1,3 @@
 // 版本号由 scripts/version.mjs 统一写入，请勿手改其中一处
-export const APP_VERSION = '6.2.1';
+export const APP_VERSION = '6.2.2';
 export const APP_BUILD = '2026-12-30';

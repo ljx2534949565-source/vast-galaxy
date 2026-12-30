@@ -95,6 +95,23 @@ describe('computeWordTemperature', () => {
     expect(info.shortText).toBe('☀️ 记忆尚温');
     expect(info.daysSince).toBe(3);
     expect(info.needsThaw).toBe(false);
+
+    // 常温区间（42..61°）不使用多云天气图标
+    const mildInfo = computeWordTemperature(
+      30,
+      {
+        wordId: 30,
+        status: 'learning',
+        interval: 2,
+        dueDate: NOW - DAY_MS,
+        lastReviewedAt: NOW - 4 * DAY_MS
+      },
+      { now: NOW }
+    );
+    expect(mildInfo.icon).not.toBe('🌤️');
+    expect(mildInfo.icon).not.toBe('⛅');
+    expect(mildInfo.shortText).not.toContain('🌤️');
+    expect(mildInfo.shortText).not.toContain('⛅');
   });
 
   it('6～13 天未碰判为 cool', () => {

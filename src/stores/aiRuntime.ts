@@ -95,6 +95,10 @@ export interface AiChatReceiptItem {
   undoLabel?: string;
   undoPayload?: Record<string, unknown>;
   undone?: boolean;
+  /** 可点击跳转定位的目标词条元信息（如 add_custom_word / favorite_word / lookup_word_location） */
+  targetWord?: string;
+  targetWordId?: number;
+  targetTier?: 'extended' | 'beyond';
 }
 
 export interface AiRuntimeSource {
@@ -335,7 +339,16 @@ function sanitizeRuntimeMessageForStorage(msg: AiRuntimeMessage): AiRuntimeMessa
         ...(r.blocked ? { blocked: true } : {}),
         ...(r.undoLabel ? { undoLabel: stripBase64FromText(r.undoLabel) } : {}),
         ...(r.undoPayload && !containsBase64Image(r.undoPayload) ? { undoPayload: r.undoPayload } : {}),
-        ...(r.undone ? { undone: true } : {})
+        ...(r.undone ? { undone: true } : {}),
+        ...(typeof r.targetWord === 'string' && r.targetWord.trim()
+          ? { targetWord: stripBase64FromText(r.targetWord.trim()) }
+          : {}),
+        ...(Number.isFinite(Number(r.targetWordId)) && Number(r.targetWordId) > 0
+          ? { targetWordId: Math.floor(Number(r.targetWordId)) }
+          : {}),
+        ...(r.targetTier === 'extended' || r.targetTier === 'beyond'
+          ? { targetTier: r.targetTier }
+          : {})
       }))
     : undefined;
 
@@ -811,7 +824,7 @@ function buildToolRuntime(
         ? progress.mistakes.some((item) => item.wordId === existingCore.id)
         : false;
 
-      const wantFavorite = favorite !== undefined ? Boolean(favorite) : true;
+      const wantFavorite = favorite === true;
       const wantMistake = mistake === true;
       const result = progress.addCustomWord({
         word,
@@ -2081,6 +2094,13 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
                 runtime
               );
               roundReceipts.push(rc);
+              const rcData = rc.data && typeof rc.data === 'object' ? (rc.data as Record<string, unknown>) : null;
+              const rcUndo = rc.undoPayload && typeof rc.undoPayload === 'object' ? rc.undoPayload : null;
+              const targetWordRaw = typeof rcData?.word === 'string'
+                ? rcData.word.trim()
+                : (typeof rcUndo?.word === 'string' ? rcUndo.word.trim() : '');
+              const targetWordIdRaw = Number(rcData?.wordId ?? rcUndo?.wordId);
+              const targetTierRaw = rcData?.tier === 'extended' || rcData?.tier === 'beyond' ? rcData.tier : undefined;
               uiReceipts.push({
                 id: makeId('rc'),
                 toolId: rc.toolId,
@@ -2090,6 +2110,9 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
                 ...(rc.blocked ? { blocked: true } : {}),
                 ...(rc.undoLabel ? { undoLabel: rc.undoLabel } : {}),
                 ...(rc.undoPayload ? { undoPayload: rc.undoPayload } : {}),
+                ...(targetWordRaw ? { targetWord: targetWordRaw } : {}),
+                ...(Number.isFinite(targetWordIdRaw) && targetWordIdRaw > 0 ? { targetWordId: Math.floor(targetWordIdRaw) } : {}),
+                ...(targetTierRaw ? { targetTier: targetTierRaw } : {}),
                 undone: false
               });
               if (currentRun !== getSessionRunSeq(targetSessionId)) return false;
@@ -2336,6 +2359,13 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
                   settings.aiFeatures,
                   runtime
                 );
+                const rcData = rc.data && typeof rc.data === 'object' ? (rc.data as Record<string, unknown>) : null;
+                const rcUndo = rc.undoPayload && typeof rc.undoPayload === 'object' ? rc.undoPayload : null;
+                const targetWordRaw = typeof rcData?.word === 'string'
+                  ? rcData.word.trim()
+                  : (typeof rcUndo?.word === 'string' ? rcUndo.word.trim() : '');
+                const targetWordIdRaw = Number(rcData?.wordId ?? rcUndo?.wordId);
+                const targetTierRaw = rcData?.tier === 'extended' || rcData?.tier === 'beyond' ? rcData.tier : undefined;
                 uiReceipts.push({
                   id: makeId('rc'),
                   toolId: rc.toolId,
@@ -2345,6 +2375,9 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
                   ...(rc.blocked ? { blocked: true } : {}),
                   ...(rc.undoLabel ? { undoLabel: rc.undoLabel } : {}),
                   ...(rc.undoPayload ? { undoPayload: rc.undoPayload } : {}),
+                  ...(targetWordRaw ? { targetWord: targetWordRaw } : {}),
+                  ...(Number.isFinite(targetWordIdRaw) && targetWordIdRaw > 0 ? { targetWordId: Math.floor(targetWordIdRaw) } : {}),
+                  ...(targetTierRaw ? { targetTier: targetTierRaw } : {}),
                   undone: false
                 });
               }

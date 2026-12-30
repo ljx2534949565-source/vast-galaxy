@@ -573,12 +573,16 @@ describe('aiRuntime multi-session & multimodal runtime', () => {
     const added = findCustomWordByText('ubiquitous');
     expect(added).toBeDefined();
     expect(added?.tier).toBe('extended');
-    expect(progress.isWordFavorite(added!.id)).toBe(true);
+    // 默认仅写入扩展生词库，不自动收藏
+    expect(progress.isWordFavorite(added!.id)).toBe(false);
 
     const msg1 = runtime.messages[runtime.messages.length - 1];
     expect(msg1.content).toContain('ubiquitous');
     const createRc = msg1.receipts?.find((r) => r.toolId === 'add_custom_word');
     expect(createRc?.ok).toBe(true);
+    expect(createRc?.summary).not.toContain('已收藏');
+    expect(createRc?.targetWord).toBe('ubiquitous');
+    expect(createRc?.targetTier).toBe('extended');
     expect(createRc?.undoPayload?.action).toBe('delete_custom_word');
 
     // 更新该扩展词并测试 restore_custom_word 撤销

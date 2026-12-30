@@ -512,44 +512,6 @@
           <button class="primary-button scope-next" @click="openWords">开始看单词 · {{ pool.length }} 词</button>
           <view class="hint">每次从首页进入都会先选范围；看单词不记录成绩，也不改动掌握状态。</view>
         </view>
-
-        <!-- 扩展生词库独立入口卡（2192 核心库零污染） -->
-        <view class="custom-lexicon-banner glass-card fade-up" role="button" @click="openCustomView">
-          <view class="custom-banner-icon"><AppIcon name="book" :size="24" /></view>
-          <view class="custom-banner-copy">
-            <view class="custom-banner-title">
-              <text>扩展生词库</text>
-              <text class="custom-banner-total serif">{{ store.customWordsCount }} 词</text>
-            </view>
-            <view class="custom-banner-sub">
-              <text class="custom-tier-chip is-tier-extended">扩展词 {{ store.extendedWordsCount }}</text>
-              <text class="custom-tier-chip is-tier-beyond">超纲词 {{ store.beyondWordsCount }}</text>
-              <text class="custom-banner-note">独立存放 · 不计入 2192 核心库</text>
-            </view>
-          </view>
-          <view class="custom-banner-actions">
-            <button
-              v-if="store.customWordsCount > 0"
-              class="custom-banner-study"
-              aria-label="刷扩展生词"
-              @click.stop="startCustomPractice()"
-            >刷词</button>
-            <text class="custom-banner-cta">查看 ›</text>
-          </view>
-        </view>
-
-        <!-- 熟词僻义攻坚直达入口 -->
-        <button class="rare-banner glass-card fade-up" @click="startRarePractice">
-          <view class="rare-banner-icon"><AppIcon name="sparkles" :size="24" /></view>
-          <view class="rare-banner-copy">
-            <view class="rare-banner-title">
-              <text>熟词僻义攻坚（{{ rareCount }} 词）</text>
-              <text class="rare-banner-badge">真题高频</text>
-            </view>
-            <view class="rare-banner-sub">集中攻克阅读里最容易“认识却译错”的熟词生义与避坑提示。</view>
-          </view>
-          <text class="rare-banner-cta">去攻坚</text>
-        </button>
       </template>
 
       <!-- 扩展生词库专属视图（支持全部/扩展词/超纲词筛选与一键手动切换分类） -->

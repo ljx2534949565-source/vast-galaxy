@@ -80,6 +80,43 @@
           <text class="entry-arrow">›</text>
         </button>
       </view>
+      <!-- 扩展生词库 & 熟词僻义攻坚：主界面一键直达 -->
+      <view class="lexicon-special-stack">
+        <view class="custom-lexicon-banner glass-card fade-up" role="button" @click="openCustomWords">
+          <view class="custom-banner-icon"><AppIcon name="book" :size="24" /></view>
+          <view class="custom-banner-copy">
+            <view class="custom-banner-title">
+              <text>扩展生词库</text>
+              <text class="custom-banner-total serif">{{ store.customWordsCount }} 词</text>
+            </view>
+            <view class="custom-banner-sub">
+              <text class="custom-tier-chip is-tier-extended">扩展词 {{ store.extendedWordsCount }}</text>
+              <text class="custom-tier-chip is-tier-beyond">超纲词 {{ store.beyondWordsCount }}</text>
+              <text class="custom-banner-note">独立存放 · 不占 2192 进度</text>
+            </view>
+          </view>
+          <view class="custom-banner-actions">
+            <button
+              v-if="store.customWordsCount > 0"
+              class="custom-banner-study"
+              aria-label="刷扩展生词"
+              @click.stop="startCustomPractice"
+            >刷词</button>
+            <text class="entry-arrow custom-banner-arrow">›</text>
+          </view>
+        </view>
+        <button class="rare-banner glass-card fade-up" @click="openRarePractice">
+          <view class="rare-banner-icon"><AppIcon name="sparkles" :size="24" /></view>
+          <view class="rare-banner-copy">
+            <view class="rare-banner-title">
+              <text>熟词僻义攻坚</text>
+              <text class="rare-banner-badge">{{ rareCount }} 词 · 真题高频</text>
+            </view>
+            <view class="rare-banner-sub">集中攻克阅读里最容易“认识却译错”的熟词生义与避坑提示</view>
+          </view>
+          <text class="entry-arrow rare-banner-arrow">›</text>
+        </button>
+      </view>
       <button class="radio-entry glass-card fade-up" aria-label="打开听词电台，躺平磨耳朵" @click="openRadio">
         <view class="radio-entry-icon">
           <AppIcon name="music" :size="24" />
@@ -344,6 +381,7 @@ import { ASTRA_ROUND, CHUNK_SIZE, EPIC_UNITS, SCOPE_MODES, bestOf, doneCount, sc
 import { computeLessonTemperature, computeUnitTemperature, type MemoryTempInfo } from '@/utils/memoryTemp';
 import { buildDailyReport, computeStreak } from '@/utils/heatmap';
 import { buildStarMap } from '@/utils/starMap';
+import { getRareMeaningWords } from '@/data/rareMeanings';
 import { getWordById } from '@/utils/wordLookup';
 import { pickCheerMessage, type CheerMessage } from '@/utils/cheer';
 import { playTapFeedback } from '@/utils/feedback';
@@ -356,6 +394,7 @@ const settings = useSettingsStore();
 const lab = useLabStore();
 const exam = useExamStore();
 lab.init();
+const rareCount = getRareMeaningWords().length;
 const version = APP_VERSION;
 const showBackup = ref(false);
 useBackOverlay(showBackup, () => { showBackup.value = false; }, {
@@ -710,6 +749,18 @@ function openExam() {
 function openFavorites() {
   void playTapFeedback();
   uni.navigateTo({ url: '/pages/favorites/favorites' });
+}
+function openCustomWords() {
+  void playTapFeedback();
+  uni.navigateTo({ url: '/pages/words/words?tab=custom' });
+}
+function startCustomPractice() {
+  void playTapFeedback();
+  uni.navigateTo({ url: '/pages/study/study?mode=custom' });
+}
+function openRarePractice() {
+  void playTapFeedback();
+  uni.navigateTo({ url: '/pages/study/study?mode=rare' });
 }
 function openSettings() {
   uni.navigateTo({ url: '/pages/settings/settings' });
@@ -2015,5 +2066,190 @@ html.glass-off.has-photo.photo-dark .words-panel .entry.glass-card.action-quiz {
   background-color: var(--surface-strong);
   background-image: linear-gradient(135deg, rgba(245, 158, 11, .12), transparent 62%);
   border-color: rgba(245, 158, 11, .44);
+}
+
+/* ── 主界面直达：扩展生词库 & 熟词僻义攻坚卡片 ── */
+.words-panel .lexicon-special-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+  margin-top: 18rpx;
+}
+.words-panel .custom-lexicon-banner {
+  display: flex;
+  align-items: center;
+  gap: 20rpx;
+  width: 100%;
+  padding: 22rpx 24rpx;
+  border-radius: 30rpx;
+  border-color: rgba(99, 102, 241, .34);
+  background-image: linear-gradient(135deg, rgba(99, 102, 241, .14), rgba(139, 92, 246, .06) 68%, transparent);
+  transition: transform 140ms ease;
+  cursor: pointer;
+}
+.words-panel .custom-lexicon-banner:active { transform: scale(.985); }
+.words-panel .custom-banner-icon {
+  flex: 0 0 auto;
+  width: 72rpx;
+  height: 72rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 22rpx;
+  background: linear-gradient(145deg, #6366f1, #8b5cf6);
+  color: #ffffff;
+  box-shadow: 6rpx 8rpx 18rpx rgba(99, 102, 241, .30);
+}
+.words-panel .custom-banner-copy { flex: 1; min-width: 0; }
+.words-panel .custom-banner-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  font-size: 29rpx;
+  font-weight: 740;
+  color: var(--text);
+}
+.words-panel .custom-banner-total {
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  background: rgba(99, 102, 241, .16);
+  color: #4f46e5;
+  font-size: 19rpx;
+  font-weight: 760;
+}
+.words-panel .custom-banner-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
+  margin-top: 8rpx;
+}
+.words-panel .custom-tier-chip {
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid transparent;
+  font-size: 18rpx;
+  font-weight: 720;
+  font-variant-numeric: tabular-nums;
+}
+.words-panel .custom-tier-chip.is-tier-extended {
+  background: rgba(99, 102, 241, .14);
+  border-color: rgba(99, 102, 241, .34);
+  color: #4f46e5;
+}
+.words-panel .custom-tier-chip.is-tier-beyond {
+  background: rgba(217, 119, 6, .14);
+  border-color: rgba(217, 119, 6, .36);
+  color: #b45309;
+}
+.words-panel .custom-banner-note {
+  color: var(--text-secondary);
+  font-size: 18rpx;
+}
+.words-panel .custom-banner-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+.words-panel .custom-banner-study {
+  margin: 0;
+  padding: 8rpx 16rpx;
+  border-radius: 999rpx;
+  border: 0;
+  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  color: #ffffff;
+  font-size: 19rpx;
+  font-weight: 740;
+  line-height: 1.3;
+}
+.words-panel .custom-banner-study::after { border: 0; }
+.words-panel .custom-banner-arrow { color: #6366f1; }
+
+.words-panel .rare-banner {
+  display: flex;
+  align-items: center;
+  gap: 20rpx;
+  width: 100%;
+  margin: 0;
+  padding: 22rpx 24rpx;
+  border-radius: 30rpx;
+  border-color: rgba(217, 119, 6, .34);
+  background-image: linear-gradient(135deg, rgba(245, 158, 11, .15), rgba(234, 88, 12, .06) 68%, transparent);
+  text-align: left;
+  transition: transform 140ms ease;
+}
+.words-panel .rare-banner::after { border: 0; }
+.words-panel .rare-banner:active { transform: scale(.985); }
+.words-panel .rare-banner-icon {
+  flex: 0 0 auto;
+  width: 72rpx;
+  height: 72rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 22rpx;
+  background: linear-gradient(145deg, #f59e0b, #ea580c);
+  color: #ffffff;
+  box-shadow: 6rpx 8rpx 18rpx rgba(245, 158, 11, .30);
+}
+.words-panel .rare-banner-copy { flex: 1; min-width: 0; }
+.words-panel .rare-banner-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10rpx;
+  font-size: 29rpx;
+  font-weight: 740;
+  color: var(--text);
+}
+.words-panel .rare-banner-badge {
+  padding: 3rpx 12rpx;
+  border-radius: 999rpx;
+  background: rgba(217, 119, 6, .16);
+  color: #b45309;
+  font-size: 18rpx;
+  font-weight: 740;
+}
+.words-panel .rare-banner-sub {
+  margin-top: 6rpx;
+  color: var(--text-secondary);
+  font-size: 22rpx;
+  line-height: 1.4;
+}
+.words-panel .rare-banner-arrow { color: #d97706; }
+
+html[data-theme="dark"] .words-panel .custom-banner-total,
+html.has-photo.photo-dark .words-panel .custom-banner-total,
+html[data-theme="dark"] .words-panel .custom-tier-chip.is-tier-extended,
+html.has-photo.photo-dark .words-panel .custom-tier-chip.is-tier-extended {
+  color: #c7d2fe;
+  background: rgba(99, 102, 241, .26);
+  border-color: rgba(129, 140, 248, .44);
+}
+html[data-theme="dark"] .words-panel .custom-tier-chip.is-tier-beyond,
+html.has-photo.photo-dark .words-panel .custom-tier-chip.is-tier-beyond,
+html[data-theme="dark"] .words-panel .rare-banner-badge,
+html.has-photo.photo-dark .words-panel .rare-banner-badge {
+  color: #fde68a;
+  background: rgba(245, 158, 11, .24);
+  border-color: rgba(251, 191, 36, .42);
+}
+html[data-theme="dark"] .words-panel .custom-banner-arrow,
+html.has-photo.photo-dark .words-panel .custom-banner-arrow { color: #a5b4fc; }
+html[data-theme="dark"] .words-panel .rare-banner-arrow,
+html.has-photo.photo-dark .words-panel .rare-banner-arrow { color: #fcd34d; }
+html.glass-off .words-panel .custom-lexicon-banner,
+html.glass-off[data-theme="dark"] .words-panel .custom-lexicon-banner,
+html.glass-off.has-photo.photo-dark .words-panel .custom-lexicon-banner {
+  background-color: var(--surface-strong);
+  background-image: linear-gradient(135deg, rgba(99, 102, 241, .14), transparent 64%);
+}
+html.glass-off .words-panel .rare-banner,
+html.glass-off[data-theme="dark"] .words-panel .rare-banner,
+html.glass-off.has-photo.photo-dark .words-panel .rare-banner {
+  background-color: var(--surface-strong);
+  background-image: linear-gradient(135deg, rgba(245, 158, 11, .14), transparent 64%);
 }
 </style>

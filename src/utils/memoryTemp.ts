@@ -230,9 +230,9 @@ function makeContinuousInfo(
       label = '温热';
       shortText = options?.shortTextOverride ?? '☀️ 记忆尚温';
     } else {
-      icon = '🌤️';
+      icon = '✦';
       label = '常温';
-      shortText = options?.shortTextOverride ?? '🌤️ 柔和常温';
+      shortText = options?.shortTextOverride ?? '✦ 柔和常温';
     }
     needsThaw = false;
   } else if (level === 'cool') {
@@ -504,7 +504,7 @@ function computeScopeTemperature(
   const warmScore = Math.max(42, Math.min(81, blendedScore));
   return makeContinuousInfo(warmScore, daysSince, {
     levelOverride: 'warm',
-    shortTextOverride: warmScore >= 62 ? '☀️ 记忆尚温' : '🌤️ 柔和常温',
+    shortTextOverride: warmScore >= 62 ? '☀️ 记忆尚温' : '✦ 柔和常温',
     needsThaw: false
   });
 }

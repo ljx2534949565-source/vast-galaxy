@@ -42,8 +42,8 @@ import java.util.concurrent.atomic.AtomicLong;
 public class CloudStreamPlugin extends Plugin {
 
     private static final int CONNECT_TIMEOUT_MS = 20000;
-    // 流式期间只要持续有数据到达就不会超时；多模态大图上传与思考链推理给足 120 秒
-    private static final int READ_TIMEOUT_MS = 120000;
+    // 流式期间只要持续有数据到达就不会超时；多模态大图上传与真题 16384 长文思考推理给足 180 秒
+    private static final int READ_TIMEOUT_MS = 180000;
     // 多模态大体积 JSON 请求体分块缓冲写入（64KB），避免 HttpURLConnection 二次整包缓冲引发 OOM
     private static final int WRITE_BUFFER_BYTES = 64 * 1024;
     private static final int FETCH_CONNECT_TIMEOUT_MS = 12000;

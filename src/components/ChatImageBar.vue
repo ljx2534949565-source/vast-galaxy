@@ -63,7 +63,7 @@ const QUICK_SCENARIOS: ReadonlyArray<QuickScenario> = [
   {
     id: 'scan_words',
     label: '🔍 拍照扫词入库',
-    prompt: '请识别图片中的考研重点英文词汇：属于核心 2192 词库的请调用查词工具标出 Unit·Lesson、音标与核心释义，并按需帮我收藏或加入错词本；不在核心 2192 词库中的生词请结合考研英语大纲判定为扩展词（extended）或超纲词（beyond），调用新增扩展生词工具直接入库复习。'
+    prompt: '请识别图片中的考研重点英文词汇：属于核心 2192 词库的请调用查词工具标出 Unit·Lesson、音标与核心释义；不在核心 2192 词库中的生词请结合考研英语大纲判定为扩展词（extended）或超纲词（beyond），调用新增扩展生词工具直接写入扩展生词库（默认无需自动收藏）。'
   },
   {
     id: 'transcribe_exam',

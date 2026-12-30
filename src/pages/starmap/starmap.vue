@@ -176,8 +176,13 @@
                     :class="`temp-${cluster.temp.level}`"
                     :style="tempBadgeStyle(cluster.temp)"
                   >
-                    <text>{{ cluster.temp.icon }}</text>
-                    <text>{{ cluster.temp.level !== 'unlearned' ? `${cluster.temp.label} ${cluster.temp.score}°` : cluster.temp.shortText }}</text>
+                    <view
+                      v-if="cluster.temp.level !== 'unlearned'"
+                      class="temp-orb-dot"
+                      :style="{ background: cluster.temp.color, boxShadow: `0 0 8rpx ${cluster.temp.color}` }"
+                      aria-hidden="true"
+                    />
+                    <text>{{ cluster.temp.level !== 'unlearned' ? `${cluster.temp.label} ${cluster.temp.score}°` : '未开启' }}</text>
                   </view>
                 </view>
                 <view class="domain-card-title serif">{{ cluster.shortDomain }}</view>
@@ -222,13 +227,19 @@
                     <view class="tile-orb" :style="{ '--star-color': node.color, '--star-glow': node.glowColor }" />
                     <text class="tile-code serif">{{ formatLessonCode(node.lessonId) }}</text>
                   </view>
-                  <text
+                  <view
                     class="tile-temp-pill"
                     :class="`temp-${node.temp.level}`"
                     :style="tempBadgeStyle(node.temp)"
                   >
-                    {{ formatTileTempText(node) }}
-                  </text>
+                    <view
+                      v-if="node.temp.level !== 'unlearned'"
+                      class="tile-temp-dot"
+                      :style="{ background: node.temp.color }"
+                      aria-hidden="true"
+                    />
+                    <text>{{ formatTileTempText(node) }}</text>
+                  </view>
                 </view>
 
                 <view class="tile-mid">
@@ -280,7 +291,7 @@
       v-if="selectedNode"
       class="starmap-drawer-scrim"
       aria-hidden="true"
-      @click="closeDrawer"
+      @click="onScrimClick"
     />
     <view
       class="starmap-drawer-wrap"
@@ -335,7 +346,14 @@
           :class="`temp-${selectedNode.temp.level}`"
           :style="selectedNode.temp.level !== 'unlearned' ? { borderColor: selectedNode.temp.borderColor, backgroundColor: selectedNode.temp.bgColor } : undefined"
         >
-          <text class="drawer-temp-icon">{{ selectedNode.temp.icon }}</text>
+          <view
+            class="drawer-temp-dot"
+            :style="{
+              background: selectedNode.temp.level !== 'unlearned' ? selectedNode.temp.color : 'rgba(148, 175, 224, 0.56)',
+              boxShadow: selectedNode.temp.level !== 'unlearned' ? `0 0 10px ${selectedNode.temp.color}` : 'none'
+            }"
+            aria-hidden="true"
+          />
           <text class="drawer-temp-text">{{ drawerTempMessage(selectedNode) }}</text>
           <text
             v-if="selectedNode.temp.level !== 'unlearned'"
@@ -421,7 +439,7 @@ import {
 
 const MIN_SCALE = 0.24;
 const MAX_SCALE = 2.05;
-const TAP_SLOP_PX = 10;
+const TAP_SLOP_PX = 16;
 const FLY_MS = 380;
 const INERTIA_FRICTION = 0.92;
 const INERTIA_STOP = 0.04;
@@ -595,6 +613,7 @@ let pinchWorldY = 0;
 let gestureMoved = 0;
 let gestureWasPinch = false;
 let lastTouchTapAt = 0;
+let drawerOpenedAt = 0;
 
 let mouseDragging = false;
 let mouseStartX = 0;
@@ -1189,14 +1208,14 @@ function renderDomainBanners(
 
     const isActive = cluster.unitId === activeId;
     const hasTemp = cluster.temp.level !== 'unlearned';
-    const tempText = hasTemp ? `${cluster.temp.icon} ${cluster.temp.score}°` : '';
+    const tempText = hasTemp ? `${cluster.temp.score}°` : '';
     const subText = `${cluster.subtitle} · ${cluster.litCount}/${cluster.totalCount} 课`;
 
     ctx.save();
     ctx.font = `700 15.5px ${SERIF_FONT}`;
     const titleW = ctx.measureText(cluster.domainName).width;
     ctx.font = `600 11px ${SANS_FONT}`;
-    const tempW = hasTemp ? ctx.measureText(tempText).width + 14 : 0;
+    const tempW = hasTemp ? ctx.measureText(tempText).width + 22 : 0;
     const subW = ctx.measureText(subText).width;
     const topRowW = 14 + titleW + (hasTemp ? 7 + tempW : 0);
     const boxW = Math.max(topRowW, subW) + 28;
@@ -1241,10 +1260,14 @@ function renderDomainBanners(
       ctx.strokeStyle = parseRgbaReplaceAlpha(cluster.temp.color, 0.52);
       ctx.lineWidth = 0.8;
       ctx.stroke();
+      // 星海色温圆点（禁用天气图标）
       ctx.fillStyle = cluster.temp.color;
+      ctx.beginPath();
+      ctx.arc(cursorX + 8, topY, 2.8, 0, Math.PI * 2);
+      ctx.fill();
       ctx.font = `700 10.5px ${SANS_FONT}`;
-      ctx.textAlign = 'center';
-      ctx.fillText(tempText, cursorX + tempW / 2, topY + 0.5);
+      ctx.textAlign = 'left';
+      ctx.fillText(tempText, cursorX + 14, topY + 0.5);
     }
 
     // 副标题行
@@ -1495,14 +1518,15 @@ function renderNodes(
       ctx.fillText(label, bx, by + 0.5);
     }
 
-    // 10. 正下方高对比度圆角胶囊标签（L01 · 进度/温度）
+    // 10. 正下方高对比度圆角胶囊标签（L01 · 色温圆点 + 温度/进度）
     const code = formatLessonCode(node.lessonId);
     const sub = showFullCaption ? formatPlanetSubLabel(node) : '';
+    const dotSpan = hasTemp && sub ? 9 : 0;
     ctx.font = `800 12px ${SERIF_FONT}`;
     const codeW = ctx.measureText(code).width;
     ctx.font = `700 11px ${SANS_FONT}`;
     const subW = sub ? ctx.measureText(sub).width : 0;
-    const pillW = codeW + (sub ? 6 + subW : 0) + 18;
+    const pillW = codeW + (sub ? 6 + dotSpan + subW : 0) + 18;
     const pillH = 22;
     const py = r + 7;
 
@@ -1521,15 +1545,24 @@ function renderNodes(
     ctx.textBaseline = 'middle';
     const textCenterY = py + pillH / 2 + 0.5;
     if (sub) {
-      const startX = -((codeW + 6 + subW) / 2);
+      const startX = -((codeW + 6 + dotSpan + subW) / 2);
       ctx.textAlign = 'left';
       ctx.font = `800 12px ${SERIF_FONT}`;
       ctx.fillStyle = '#f4f8ff';
       ctx.fillText(code, startX, textCenterY);
 
+      let subX = startX + codeW + 6;
+      if (hasTemp) {
+        ctx.fillStyle = node.temp.color;
+        ctx.beginPath();
+        ctx.arc(subX + 2.8, textCenterY - 0.5, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+        subX += dotSpan;
+      }
+
       ctx.font = `700 11px ${SANS_FONT}`;
       ctx.fillStyle = hasTemp ? node.temp.color : 'rgba(212, 228, 255, 0.92)';
-      ctx.fillText(sub, startX + codeW + 6, textCenterY);
+      ctx.fillText(sub, subX, textCenterY);
     } else {
       ctx.textAlign = 'center';
       ctx.font = `800 12px ${SERIF_FONT}`;
@@ -1673,7 +1706,7 @@ function handleTapAt(screenX: number, screenY: number) {
     camTx,
     camTy,
     camScale,
-    14
+    18
   );
   if (hit) {
     openLessonDrawer(hit);
@@ -1752,7 +1785,7 @@ function onTouchMove(event: TouchEvent) {
     panLastY = y;
     panLastTs = now;
 
-    if (gestureMoved < 2) return;
+    if (gestureMoved < 6) return;
     applyClampedCamera(panOriginTx + dx, panOriginTy + dy, camScale);
     requestRender();
   }
@@ -1781,6 +1814,8 @@ function onTouchEnd(event: TouchEvent) {
     isDragging.value = false;
 
     if (wasTap && ended) {
+      // 阻止 WebView 在 ~30ms 后补发合成 click 穿透到刚挂载的遮罩层导致抽屉秒关
+      if (event.cancelable) event.preventDefault();
       lastTouchTapAt = Date.now();
       velX = 0;
       velY = 0;
@@ -1898,12 +1933,19 @@ function onViewportClick(event: MouseEvent) {
 
 /* ── 抽屉与文案辅助 ──────────────────────────────────── */
 function openLessonDrawer(node: StarNode) {
+  drawerOpenedAt = Date.now();
   selectedLessonId.value = node.lessonId;
   activeUnitId.value = node.unitId;
 }
 
 function closeDrawer() {
   selectedLessonId.value = null;
+}
+
+function onScrimClick() {
+  // 防幽灵点击（Ghost Click）：刚打开抽屉 380ms 内忽略来自同一次触摸的合成 click
+  if (Date.now() - drawerOpenedAt < 380) return;
+  closeDrawer();
 }
 
 useBackOverlay(() => !!selectedNode.value, () => closeDrawer(), {
@@ -1937,8 +1979,7 @@ function tempBadgeStyle(temp: MemoryTempInfo): Record<string, string> | undefine
 
 function formatPlanetSubLabel(node: StarNode): string {
   const pct = Math.round(node.progressRatio * 100);
-  if (node.temp.needsThaw || node.temp.level === 'frozen') return `🧊 ${node.temp.score}°`;
-  if (node.temp.level !== 'unlearned') return `${node.temp.icon} ${node.temp.score}°`;
+  if (node.temp.level !== 'unlearned') return `${node.temp.score}°`;
   if (node.status === 'learning') return `${pct}%`;
   if (node.status === 'done') return '100%';
   return '未启';
@@ -1946,7 +1987,7 @@ function formatPlanetSubLabel(node: StarNode): string {
 
 function formatTileTempText(node: StarNode): string {
   if (node.temp.level !== 'unlearned') {
-    return `${node.temp.icon} ${node.temp.score}°`;
+    return `${node.temp.score}°`;
   }
   return '未点亮';
 }
@@ -1973,17 +2014,18 @@ function shortStatusLabel(node: StarNode): string {
 }
 
 function drawerTempMessage(node: StarNode): string {
+  const days = node.temp.daysSince ?? 0;
   if (node.temp.level === 'frozen' || node.temp.needsThaw) {
-    return `${node.temp.shortText} · 建议立即解冻`;
+    return days > 0 ? `星轨冰封 ${days} 天 · 建议立即解冻` : '星轨寒霜待解冻 · 建议立即回顾';
   }
   if (node.temp.level === 'burning') {
-    return `${node.temp.shortText} · 记忆正处于巅峰`;
+    return '星核炽热 · 记忆正处于巅峰';
   }
   if (node.temp.level === 'cool') {
-    return `${node.temp.shortText} · 趁凉复习更稳固`;
+    return days > 0 ? `记忆渐凉 ${days} 天 · 趁凉复习更稳固` : '星温微凉 · 趁凉复习更稳固';
   }
   if (node.temp.level === 'warm') {
-    return `${node.temp.shortText} · 状态不错继续保持`;
+    return node.temp.score >= 62 ? '星温尚暖 · 状态不错继续保持' : '星温柔和 · 稳步巩固不掉队';
   }
   return '尚未开启星轨 · 点亮第一颗星吧';
 }
@@ -2613,6 +2655,9 @@ onUnload(() => {
   line-height: 1;
 }
 .tile-temp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5rpx;
   font-size: 18rpx;
   font-weight: 700;
   padding: 2rpx 9rpx;
@@ -2622,6 +2667,18 @@ onUnload(() => {
   color: rgba(210, 224, 248, 0.82);
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
+}
+.temp-orb-dot {
+  flex: 0 0 auto;
+  width: 10rpx;
+  height: 10rpx;
+  border-radius: 50%;
+}
+.tile-temp-dot {
+  flex: 0 0 auto;
+  width: 8rpx;
+  height: 8rpx;
+  border-radius: 50%;
 }
 .tile-temp-pill.temp-burning { background: rgba(249, 115, 22, 0.24); color: #fed7aa; }
 .tile-temp-pill.temp-warm { background: rgba(234, 179, 8, 0.20); color: #fef08a; }
@@ -2869,7 +2926,12 @@ onUnload(() => {
 .drawer-temp-banner.temp-warm { border-color: rgba(234, 179, 8, 0.36); background: rgba(234, 179, 8, 0.12); }
 .drawer-temp-banner.temp-cool { border-color: rgba(56, 189, 248, 0.38); background: rgba(56, 189, 248, 0.14); }
 .drawer-temp-banner.temp-frozen { border-color: rgba(96, 165, 250, 0.56); background: rgba(59, 130, 246, 0.20); }
-.drawer-temp-icon { font-size: 16px; line-height: 1; }
+.drawer-temp-dot {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
 .drawer-temp-text {
   flex: 1;
   min-width: 0;

@@ -423,10 +423,26 @@ describe('add_custom_word 工具注册、老存档继承与 hasImages 提示词�
       word: 'ubiquitous',
       meaning: '无处不在的',
       tier: 'beyond',
-      favorite: true,
+      favorite: false,
       mistake: false
     }));
     expect(favPassageSpy).not.toHaveBeenCalled();
+
+    // 显式要求 favorite: true 时才附带收藏
+    await executeAiToolCall(
+      {
+        name: 'add_custom_word',
+        arguments: { word: 'ephemeral', meaning: '短暂的', tier: 'extended', favorite: true }
+      },
+      pro,
+      { addCustomWord: addSpy, favoritePassage: favPassageSpy }
+    );
+    expect(addSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+      word: 'ephemeral',
+      tier: 'extended',
+      favorite: true,
+      mistake: false
+    }));
   });
 
   it('buildAgentSystemPrompt：零工具无图原样返回；零工具带图注入 <<<EXAM_IMPORT>>> 且绝不提及工具名', () => {

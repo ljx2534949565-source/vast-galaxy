@@ -33,19 +33,11 @@
           >
             <AppIcon name="plus" :size="20" />
           </button>
-          <button
-            v-if="view === 'chat'"
-            class="icon-button"
-            aria-label="最小化到悬浮球"
-            @click="minimizeToOrb"
-          >
-            <text class="min-orb-line" aria-hidden="true" />
-          </button>
           <button v-if="view === 'chat' && aiRuntime.messages.length" class="icon-button" aria-label="清空当前会话" @click="askClear">
-            <AppIcon name="trash" :size="21" />
+            <AppIcon name="trash" :size="20" />
           </button>
           <button class="icon-button" aria-label="设置" @click="openSettings">
-            <AppIcon name="gear" :size="22" />
+            <AppIcon name="gear" :size="21" />
           </button>
         </view>
       </view>
@@ -315,8 +307,10 @@
               :class="{
                 'is-write': rc.group === 'write' && rc.ok,
                 'is-fail': !rc.ok,
-                'is-undone': rc.undone
+                'is-undone': rc.undone,
+                'is-clickable': isReceiptClickable(rc)
               }"
+              @click="onClickReceipt(rc)"
             >
               <view class="receipt-main">
                 <AppIcon
@@ -327,6 +321,7 @@
                 />
                 <text v-if="receiptDisplay(rc).tag" class="receipt-tag">{{ receiptDisplay(rc).tag }}</text>
                 <text class="receipt-text">{{ receiptDisplay(rc).text }}</text>
+                <text v-if="isReceiptClickable(rc)" class="receipt-jump" aria-hidden="true">›</text>
               </view>
               <button
                 v-if="rc.group === 'write' && rc.ok && rc.undoPayload"
@@ -432,16 +427,18 @@
       </view>
     </view>
 
-    <!-- 脱离底部时显示轻量「回到底部 ↓」胶囊 -->
-    <button
-      v-if="view === 'chat' && !autoFollow && aiRuntime.messages.length > 0"
-      class="chat-scroll-bottom-btn"
-      aria-label="回到底部"
-      @click="scrollToEnd(true)"
-    >回到底部 ↓</button>
-
     <!-- 输入条：只在二级对话页显示 -->
     <view v-if="view === 'chat' && status.ready" class="composer">
+      <!-- 脱离底部时在输入栏上方独立行显示「回到底部 ↓」，几何上永不与下方工具栏重叠且防抢焦点 -->
+      <view v-if="!autoFollow && aiRuntime.messages.length > 0" class="composer-float-row">
+        <button
+          class="chat-scroll-bottom-btn"
+          aria-label="回到底部"
+          @touchstart.prevent="onTapScrollBottom"
+          @mousedown.prevent
+          @click.prevent="onTapScrollBottom"
+        >回到底部 ↓</button>
+      </view>
       <view class="composer-toolbar">
         <button
           class="web-search-pill"
@@ -653,7 +650,7 @@ import {
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
-import { getWordById } from '@/utils/wordLookup';
+import { findAnyWordByText, getWordById, isCustomWord } from '@/utils/wordLookup';
 import { useTTS } from '@/composables/useTTS';
 import { REASONING_EFFORT_OPTIONS, getVisionStatus, isValidApiKey, maskApiKey, normalizeReasoningEffort } from '@/utils/ai';
 import { formatToolReceiptDisplay } from '@/utils/aiAgentTools';
@@ -1090,6 +1087,52 @@ function receiptDisplay(rc: AiChatReceiptItem) {
   return formatToolReceiptDisplay(rc);
 }
 
+function resolveReceiptWordTarget(rc: AiChatReceiptItem): { word: string; custom: boolean; lesson?: number } | null {
+  if (!rc.ok || rc.undone) return null;
+  const wordToolIds = new Set(['add_custom_word', 'favorite_word', 'add_word_mistake', 'lookup_word_location']);
+  if (!wordToolIds.has(rc.toolId)) return null;
+  const rawWord = (
+    (typeof rc.targetWord === 'string' && rc.targetWord.trim())
+    || (typeof rc.undoPayload?.word === 'string' && String(rc.undoPayload.word).trim())
+    || (() => {
+      const m = /「([A-Za-z][A-Za-z\s'-]{0,40})」/.exec(rc.summary || '');
+      return m ? m[1].trim() : '';
+    })()
+  );
+  if (!rawWord) return null;
+  const hit = findAnyWordByText(rawWord);
+  if (hit) {
+    return {
+      word: hit.word,
+      custom: isCustomWord(hit),
+      lesson: hit.lesson > 0 ? hit.lesson : undefined
+    };
+  }
+  return {
+    word: rawWord,
+    custom: rc.toolId === 'add_custom_word'
+  };
+}
+
+function isReceiptClickable(rc: AiChatReceiptItem): boolean {
+  return resolveReceiptWordTarget(rc) !== null;
+}
+
+function onClickReceipt(rc: AiChatReceiptItem) {
+  const target = resolveReceiptWordTarget(rc);
+  if (!target) return;
+  if (target.custom) {
+    uni.navigateTo({
+      url: `/pages/words/words?tab=custom&word=${encodeURIComponent(target.word)}`
+    });
+    return;
+  }
+  const lessonParam = target.lesson ? `&scope=lesson:${target.lesson}` : '';
+  uni.navigateTo({
+    url: `/pages/words/words?word=${encodeURIComponent(target.word)}${lessonParam}`
+  });
+}
+
 function undoReceipt(msgId: string, receiptId: string) {
   aiRuntime.undoReceipt(msgId, receiptId);
 }
@@ -1378,14 +1421,6 @@ function backToModels() {
   aiRuntime.setFullScreenChatVisible(false);
 }
 
-/** 最小化全屏 AI 到悬浮球（绝不中断后台任务） */
-function minimizeToOrb() {
-  stopSpeaking();
-  void playTapFeedback();
-  view.value = 'models';
-  aiRuntime.minimizeFullScreenAiToOrb();
-}
-
 /* ── 回答朗读：点喇叭用本地系统 TTS 读，再点一次停 ── */
 function stripMarkdown(text: string): string {
   return text
@@ -1623,17 +1658,63 @@ function chatDistanceFromBottom(): number {
   return Math.max(0, doc.scrollHeight - scrollTop - window.innerHeight);
 }
 
+let panelTouchStartY = 0;
+let panelDraggingUp = false;
+let panelSmoothLockUntil = 0;
+let lastPanelScrollBottomTapAt = 0;
+
+function onPanelTouchStart(ev: TouchEvent) {
+  if (view.value !== 'chat') return;
+  const t = ev.touches?.[0];
+  if (!t) return;
+  panelTouchStartY = t.clientY;
+  panelDraggingUp = false;
+}
+
+function onPanelTouchMove(ev: TouchEvent) {
+  if (view.value !== 'chat') return;
+  const t = ev.touches?.[0];
+  if (!t) return;
+  const dy = t.clientY - panelTouchStartY;
+  // 手指向下拉动画面 = 向上翻看历史消息：立即同步关闭自动滚底，彻底阻断流式拽回与抖动
+  if (dy > 4) {
+    panelDraggingUp = true;
+    autoFollow.value = false;
+  } else if (dy < -6) {
+    panelDraggingUp = false;
+  }
+}
+
+function onPanelTouchEnd() {
+  panelDraggingUp = false;
+}
+
+function onPanelWheel(ev: WheelEvent) {
+  if (view.value !== 'chat') return;
+  if (ev.deltaY < 0) {
+    panelDraggingUp = true;
+    autoFollow.value = false;
+  } else if (ev.deltaY > 0) {
+    panelDraggingUp = false;
+  }
+}
+
 function updateAutoFollowFromScroll() {
   if (view.value !== 'chat') return;
+  if (Date.now() < panelSmoothLockUntil) return;
   const dist = chatDistanceFromBottom();
-  if (dist > 72) {
+  if (panelDraggingUp || dist > 48) {
     autoFollow.value = false;
-  } else if (dist <= 48) {
+  } else if (dist <= 24 && !panelDraggingUp) {
     autoFollow.value = true;
   }
 }
 
 function onInnerChatScroll() {
+  const host = chatScrollHost();
+  if (host) {
+    scrolled.value = host.scrollTop > 6;
+  }
   updateAutoFollowFromScroll();
 }
 
@@ -1656,7 +1737,7 @@ function bindThreadResizeObserver() {
   const el = resolveThreadEl();
   if (!el) return;
   threadResizeObserver = new ResizeObserver(() => {
-    if (view.value !== 'chat' || !autoFollow.value) return;
+    if (view.value !== 'chat' || !autoFollow.value || panelDraggingUp) return;
     scrollChatToBottom(false);
   });
   threadResizeObserver.observe(el);
@@ -1664,6 +1745,7 @@ function bindThreadResizeObserver() {
 
 function scrollChatToBottom(smooth: boolean) {
   const host = chatScrollHost();
+  if (smooth) panelSmoothLockUntil = Date.now() + 450;
   if (host) {
     host.scrollTo({ top: host.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
   } else {
@@ -1671,14 +1753,24 @@ function scrollChatToBottom(smooth: boolean) {
   }
 }
 
-async function scrollToEnd(force = true) {
+function onTapScrollBottom() {
+  const now = Date.now();
+  if (now - lastPanelScrollBottomTapAt < 260) return;
+  lastPanelScrollBottomTapAt = now;
+  panelDraggingUp = false;
+  autoFollow.value = true;
+  scrollChatToBottom(true);
+}
+
+async function scrollToEnd(force = true, smooth = false) {
   if (force) {
+    panelDraggingUp = false;
     autoFollow.value = true;
   }
-  if (!autoFollow.value) return;
+  if (!autoFollow.value || panelDraggingUp) return;
   await nextTick();
-  if (typeof window === 'undefined' || !autoFollow.value) return;
-  scrollChatToBottom(false);
+  if (typeof window === 'undefined' || !autoFollow.value || panelDraggingUp) return;
+  scrollChatToBottom(smooth);
 }
 
 /* ── 长按气泡复制 ──
@@ -1756,8 +1848,10 @@ function onKeyboardChange(event: Event) {
     restoreScrollY = Math.max(0, Math.round(Number(detail.scrollBefore) || 0));
     requestAnimationFrame(() => {
       const host = chatScrollHost();
-      // 不再 host.scrollTop = host.scrollHeight；原样还原弹出前的位置。
-      if (host) host.scrollTop = restoreScrollY;
+      if (host) {
+        host.scrollTop = restoreScrollY;
+        scrolled.value = host.scrollTop > 6;
+      }
     });
     return;
   }
@@ -1765,7 +1859,12 @@ function onKeyboardChange(event: Event) {
   if (restoreScrollY > 0) {
     const y = restoreScrollY;
     restoreScrollY = 0;
-    requestAnimationFrame(() => window.scrollTo(0, y));
+    requestAnimationFrame(() => {
+      window.scrollTo(0, y);
+      scrolled.value = y > 6;
+    });
+  } else {
+    requestAnimationFrame(() => readScroll());
   }
 }
 
@@ -1775,7 +1874,10 @@ const scrolled = ref(false);
 let scrollTick = 0;
 function readScroll() {
   scrollTick = 0;
-  scrolled.value = window.scrollY > 6 || document.documentElement.scrollTop > 6;
+  const host = chatScrollHost();
+  scrolled.value = host
+    ? host.scrollTop > 6
+    : (window.scrollY > 6 || document.documentElement.scrollTop > 6);
   updateAutoFollowFromScroll();
 }
 function onScroll() {
@@ -1788,6 +1890,11 @@ onMounted(() => {
   aiRuntime.initFromLab();
   window.addEventListener('keyboardchange', onKeyboardChange);
   window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('touchstart', onPanelTouchStart, { passive: true });
+  window.addEventListener('touchmove', onPanelTouchMove, { passive: true });
+  window.addEventListener('touchend', onPanelTouchEnd, { passive: true });
+  window.addEventListener('touchcancel', onPanelTouchEnd, { passive: true });
+  window.addEventListener('wheel', onPanelWheel, { passive: true });
   window.addEventListener('paste', onPasteEvent);
   readScroll();
   if (view.value === 'chat') {
@@ -1801,6 +1908,11 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener('keyboardchange', onKeyboardChange);
   window.removeEventListener('scroll', onScroll);
+  window.removeEventListener('touchstart', onPanelTouchStart);
+  window.removeEventListener('touchmove', onPanelTouchMove);
+  window.removeEventListener('touchend', onPanelTouchEnd);
+  window.removeEventListener('touchcancel', onPanelTouchEnd);
+  window.removeEventListener('wheel', onPanelWheel);
   window.removeEventListener('paste', onPasteEvent);
   disconnectThreadResizeObserver();
   if (pendingImages.value.length > 0) {
@@ -1820,11 +1932,16 @@ onUnmounted(() => {
 <style scoped>
 .ai-page { padding-bottom: 320rpx; }
 .ai-page.has-pending-images { padding-bottom: 430rpx; }
+.composer-float-row {
+  width: 100%;
+  max-width: 820px;
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 10rpx;
+  pointer-events: none;
+}
 .chat-scroll-bottom-btn {
-  position: fixed;
-  right: 32rpx;
-  bottom: calc(272rpx + max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
-  z-index: 54;
+  pointer-events: auto;
   margin: 0;
   padding: 10rpx 22rpx;
   border-radius: 999rpx;
@@ -1874,6 +1991,14 @@ onUnmounted(() => {
   transition: opacity 220ms ease;
 }
 .ai-head.is-solid::before { opacity: 1; }
+.ai-head.is-chat {
+  background: var(--surface);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
+  border-bottom: 1rpx solid var(--line);
+  padding: calc(max(var(--inset-top, 0px), env(safe-area-inset-top, 0px)) + 14rpx) 22rpx 16rpx;
+}
+.ai-head.is-chat::before { display: none; }
 .ai-head .top-title,
 .ai-head .top-subtitle {
   /* 字直接压在壁纸上；一层极轻的光晕让它和照片分得开 */
@@ -1885,33 +2010,49 @@ onUnmounted(() => {
   width: 100%;
   max-width: 820px;
   margin: 0 auto !important;
-  align-items: flex-end;
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
   pointer-events: none;
 }
-.ai-head .top-actions { pointer-events: auto; }
-/* 二级对话页聊天式顶栏：标题组（AI 对话 + 模型状态）绝对居中，
-   返回键贴左、清空/设置贴右，像微信那样中间是标题、两侧是操作 ——
-   标题不占 flex 空间，就不会被 margin-left:auto 的按钮组挤到返回键旁边。 */
-.top-heading { min-width: 0; }
+.ai-head .top-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  margin-left: auto;
+  pointer-events: auto;
+}
+/* 二级对话页标准三栏 Flex 顶栏：左返回 / 中标题与模型状态单行省略 / 右侧精简图标，彻底杜绝重叠 */
+.top-heading {
+  flex: 1;
+  min-width: 0;
+}
 .ai-head.is-chat .top-heading {
-  position: absolute;
-  left: 50%;
-  bottom: 0;
-  transform: translateX(-50%);
-  text-align: center;
-  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
   pointer-events: none;
-  /* 两侧按钮留位，超长模型名省略而不是压到按钮上 */
-  max-width: calc(100% - 400rpx);
 }
 .ai-head.is-chat .top-title,
 .ai-head.is-chat .top-subtitle {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-head.is-chat .top-title {
+  font-size: 32rpx;
+  line-height: 1.25;
+}
+.ai-head.is-chat .top-subtitle {
+  margin-top: 2rpx;
+  font-size: 19rpx;
+  line-height: 1.25;
 }
 .ai-head .back-button {
-  margin-bottom: 2rpx;
-  align-self: flex-end;
+  flex: 0 0 auto;
+  align-self: center;
   /* 顶栏整条为了滚动穿透设成 none，返回键必须单独开回来，否则点了没反应（摆设） */
   pointer-events: auto;
 }
@@ -2679,6 +2820,19 @@ onUnmounted(() => {
   border-color: var(--line);
   background: var(--surface-soft);
 }
+.receipt-card.is-clickable {
+  cursor: pointer;
+}
+.receipt-card.is-clickable:active {
+  transform: scale(0.985);
+}
+.receipt-jump {
+  color: var(--success);
+  font-size: 24rpx;
+  font-weight: 760;
+  margin-left: 2rpx;
+  opacity: 0.85;
+}
 .receipt-main {
   flex: 1;
   min-width: 0;
@@ -3242,8 +3396,16 @@ onUnmounted(() => {
 </style>
 
 <style>
-html.keyboard-open .ai-page .chat-scroll-bottom-btn {
-  bottom: calc(max(var(--keyboard-height, 0px), var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)) + 168rpx);
+html.glass-off .ai-page .ai-head.is-chat {
+  background: var(--surface-strong);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html.is-tablet .ai-page .composer-float-row {
+  max-width: 1040px;
+}
+html.is-tablet.is-wide .ai-page .composer-float-row {
+  max-width: 1120px;
 }
 html[data-theme="dark"] .ai-story-card,
 html.has-photo.photo-dark .ai-story-card {

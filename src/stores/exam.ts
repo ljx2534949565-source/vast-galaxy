@@ -172,6 +172,30 @@ function normalizeExamType(raw?: ExamTypeId): ExamTypeId {
   return 'reading_part_a';
 }
 
+const EXAM_STREAM_TIMEOUT_MS = 180000;
+
+/**
+ * 为真题 JSON 生成分配合理的思考预算：
+ * 思考链模型若设为 high，极易在 16384 上限内被内部思考吃光 Token 导致 JSON 截断或空正文。
+ * 因此：首次命题将 high 柔化为 medium；续写补全与降档重试压至 low，把预算优先留给完整 JSON。
+ */
+function resolveExamCloudConfig(
+  ai: ReturnType<typeof useLabStore>['ai'],
+  mode: 'generate' | 'continue' | 'retry_low'
+) {
+  const cur = ai.reasoningEffort;
+  if (mode === 'continue' || mode === 'retry_low') {
+    if (cur === 'high' || cur === 'medium') {
+      return { ...ai, reasoningEffort: 'low' as const };
+    }
+    return ai;
+  }
+  if (cur === 'high') {
+    return { ...ai, reasoningEffort: 'medium' as const };
+  }
+  return ai;
+}
+
 export const useExamStore = defineStore('exam', {
   state: () => ({
     archive: [] as ReadingPassageRecord[],
@@ -999,6 +1023,7 @@ export const useExamStore = defineStore('exam', {
     async startBackgroundGenerate(params: {
       examType: ExamTypeId;
       config: ExamCustomConfig;
+      lowReasoningRetry?: boolean;
     }): Promise<{ status: 'done' | 'need_import' | 'cancelled' | 'error'; record?: ReadingPassageRecord; error?: string }> {
       if (this.generating) {
         return { status: 'error', error: '当前正在后台出题中，请稍候。' };
@@ -1175,15 +1200,20 @@ export const useExamStore = defineStore('exam', {
         let wasTruncated = false;
 
         if (selectedChannel === 'cloud') {
-          const res = await streamChat(
+          const examAiConfig = resolveExamCloudConfig(
             lab.ai,
+            params.lowReasoningRetry ? 'retry_low' : 'generate'
+          );
+          const examMaxTokens = settings.resolvedCloudMaxTokens('exam');
+          const res = await streamChat(
+            examAiConfig,
             [{ role: 'user', content: promptText, at: Date.now() }],
             EXAM_SYSTEM_PROMPT,
             (_piece, full) => {
               if (token !== examGenSeq) return;
               this.generatingCharCount = full.length;
             },
-            { maxTokens: settings.resolvedCloudMaxTokens('exam') }
+            { maxTokens: examMaxTokens, timeoutMs: EXAM_STREAM_TIMEOUT_MS }
           );
           ok = res.ok;
           rawOutput = res.text;
@@ -1211,11 +1241,14 @@ export const useExamStore = defineStore('exam', {
 
         if (!ok) {
           this.generatingRawOutput = rawOutput;
-          const truncatedGuess = wasTruncated || looksLikeTruncatedOutput(rawOutput);
+          const hasPartial = rawOutput.trim().length > 0;
+          const truncatedGuess = hasPartial && (wasTruncated || looksLikeTruncatedOutput(rawOutput));
           this.generatingTruncated = truncatedGuess;
           const message = truncatedGuess
-            ? '输出因长度上限被截断，可一键续写补全或手动导入 JSON。'
-            : (errMsg || '模型调用失败，可点击「手动导入 JSON」兜底。');
+            ? '输出因长度上限被截断，可点击「一键续写补全」接着生成，或手动导入 JSON。'
+            : (wasTruncated && !hasPartial)
+              ? '模型思考耗尽长度上限且未输出正文 JSON，请点击「一键重试命题」（自动压低思考预算）或调整输出长度。'
+              : (errMsg || '模型调用失败，可点击「一键重试命题」或「手动导入 JSON」兜底。');
           this.generatingError = message;
           return { status: 'error', error: message };
         }
@@ -1260,12 +1293,15 @@ export const useExamStore = defineStore('exam', {
           this.unreadReadyCount += 1;
           return { status: 'done', record };
         } catch (parseErr) {
-          const isTruncated = wasTruncated || looksLikeTruncatedOutput(rawOutput);
+          const hasPartial = rawOutput.trim().length > 0;
+          const isTruncated = hasPartial && (wasTruncated || looksLikeTruncatedOutput(rawOutput));
           this.generatingRawOutput = rawOutput;
           this.generatingTruncated = isTruncated;
           const message = isTruncated
-            ? '输出因长度上限被截断，可一键续写补全（已保留已生成部分）。'
-            : `解析失败：${(parseErr as Error)?.message || 'JSON 格式不合规'}。可手动导入或重试。`;
+            ? '输出因长度上限被截断，可点击「一键续写补全」（已保留已生成部分）。'
+            : (wasTruncated && !hasPartial)
+              ? '模型思考过程耗尽了输出上限（未吐出正文 JSON），请点击「一键重试命题」（自动调低思考预算）再试。'
+              : `解析失败：${(parseErr as Error)?.message || 'JSON 格式不合规'}。可一键重试或手动导入。`;
           this.generatingError = message;
           return { status: 'error', error: message };
         }
@@ -1330,8 +1366,9 @@ export const useExamStore = defineStore('exam', {
         let ok = false;
         let errMsg = '';
         if (selectedChannel === 'cloud') {
+          const examAiConfig = resolveExamCloudConfig(lab.ai, 'continue');
           const res = await streamChat(
-            lab.ai,
+            examAiConfig,
             [
               { role: 'user', content: ctx.promptText, at: Date.now() },
               { role: 'assistant', content: baseRaw, at: Date.now() },
@@ -1342,7 +1379,7 @@ export const useExamStore = defineStore('exam', {
               if (token !== examGenSeq) return;
               this.generatingCharCount = baseRaw.length + full.length;
             },
-            { maxTokens: settings.resolvedCloudMaxTokens('exam') }
+            { maxTokens: settings.resolvedCloudMaxTokens('exam'), timeoutMs: EXAM_STREAM_TIMEOUT_MS }
           );
           ok = res.ok;
           appended = res.text;

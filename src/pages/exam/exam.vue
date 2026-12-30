@@ -144,18 +144,28 @@
 
       <view v-else-if="genError" class="exam-error-banner glass-card" role="alert">
         <view class="exam-error-main">
-          <text class="exam-error-title">{{ lastTruncated && lastRawOutput ? '输出因长度上限被截断' : '本次命题未完成' }}</text>
+          <text class="exam-error-title">{{ canContinueGenerate ? '输出因长度上限被截断' : '本次命题未完成' }}</text>
           <text class="exam-error-desc">{{ genError }}</text>
         </view>
         <view class="exam-error-actions">
           <button
-            v-if="lastTruncated && lastRawOutput"
+            v-if="canContinueGenerate"
             class="exam-mini-btn is-primary"
             :disabled="generating"
             @click="continueGenerate"
           >
             <AppIcon name="sparkles" :size="13" />
-            <text>继续生成 / 续写</text>
+            <text>一键续写补全</text>
+          </button>
+          <button
+            v-if="canRetryGenerate"
+            class="exam-mini-btn"
+            :class="{ 'is-primary': !canContinueGenerate }"
+            :disabled="generating"
+            @click="retryLastGenerate"
+          >
+            <AppIcon name="reset" :size="13" />
+            <text>一键重试命题</text>
           </button>
           <button class="exam-mini-btn is-accent" @click="openImportModal">
             <text>手动导入 JSON</text>
@@ -1604,6 +1614,10 @@ const streamCharCount = computed(() => exam.generatingCharCount);
 const genError = computed(() => exam.generatingError);
 const lastRawOutput = computed(() => exam.generatingRawOutput);
 const lastTruncated = computed(() => exam.generatingTruncated);
+const canContinueGenerate = computed(() =>
+  Boolean(lastTruncated.value && lastRawOutput.value.trim().length > 0 && exam.lastGenMeta)
+);
+const canRetryGenerate = computed(() => Boolean(exam.lastGenMeta));
 const currentPromptText = ref('');
 let bgmSwitchedNotified = false;
 let pageMounted = true;
@@ -2516,6 +2530,31 @@ async function runGenerate(rawConfig: ExamCustomConfig) {
       icon: 'none',
       duration: 2800
     });
+    return;
+  }
+  if (outcome.status === 'done' && outcome.record) {
+    exam.consumeLastGeneratedId();
+    hasExplicitTarget = false;
+    activePluginId.value = outcome.record.examType || 'reading_part_a';
+    activeTab.value = 'practice';
+    resetPassageViewState(outcome.record);
+    uni.showToast({ title: `新${activePluginShortLabel.value}已生成`, icon: 'success' });
+  }
+}
+
+async function retryLastGenerate() {
+  if (exam.generating || !exam.lastGenMeta) return;
+  const meta = exam.lastGenMeta;
+  const outcome = await exam.startBackgroundGenerate({
+    examType: meta.examType,
+    config: meta.config,
+    lowReasoningRetry: true
+  });
+  if (!pageMounted) return;
+  currentPromptText.value = exam.generatingPromptText || currentPromptText.value;
+  if (outcome.status === 'need_import') {
+    importModalOpen.value = true;
+    uni.showToast({ title: '暂无可用 AI 引擎，已打开 Prompt 供外部出题导入', icon: 'none', duration: 2800 });
     return;
   }
   if (outcome.status === 'done' && outcome.record) {

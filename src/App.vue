@@ -415,10 +415,10 @@ html.keyboard-chat uni-page { overflow: hidden; }
 html.keyboard-chat .page {
   display: flex;
   flex-direction: column;
-  /* 键盘盖住下半屏，聊天可视区只有「一屏减键盘高度」这一段。
-     不扣掉的话，气泡会一路铺到键盘底下，滚到底时最后一条看不见。 */
-  height: calc(100vh - var(--keyboard-height, 0px));
-  max-height: calc(100vh - var(--keyboard-height, 0px));
+  /* 保持整屏高度，避免键盘弹出时上半屏出现裁切错位与露出底图；
+     内部 .ai-page .page-content 自行保留键盘底部缓冲，输入框下方自然透出聊天内容。 */
+  height: 100vh;
+  max-height: 100vh;
   min-height: 0;
   padding-bottom: 0;
   overflow: hidden;
@@ -465,11 +465,11 @@ html.keyboard-chat .ai-page .page-content {
   overflow-y: auto;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
-  /* 最后一条气泡要能滚到输入条上方，别被压住 */
-  padding-bottom: 240rpx;
+  /* 最后一条气泡要能滚到键盘上方的输入条以上，同时保留输入条下微透效果 */
+  padding-bottom: calc(250rpx + var(--keyboard-height, 0px));
 }
 html.keyboard-chat .ai-page.has-pending-images .page-content {
-  padding-bottom: 430rpx;
+  padding-bottom: calc(440rpx + var(--keyboard-height, 0px));
 }
 /* AI 配置弹窗与全站输入类弹窗统一避让软键盘 */
 html.keyboard-open .ai-mask {

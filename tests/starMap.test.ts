@@ -392,6 +392,11 @@ describe('starMap', () => {
     const sy = n1.y * scale + ty;
     expect(hitTestStarNode(map.nodes, sx, sy, tx, ty, scale)?.lessonId).toBe(n1.lessonId);
 
+    // Hit directly on the L01 pill caption drawn below the planet
+    const labelScreenX = n1.x * scale + tx;
+    const labelScreenY = (n1.y + n1.radius + 18) * scale + ty;
+    expect(hitTestStarNode(map.nodes, labelScreenX, labelScreenY, tx, ty, scale)?.lessonId).toBe(n1.lessonId);
+
     // Hit inside extraHitRadius tolerance ring
     const edgeScreenX = (n2.x + n2.radius) * scale + tx + 10;
     const edgeScreenY = n2.y * scale + ty;

@@ -318,8 +318,10 @@
                     :class="{
                       'is-write': rc.group === 'write' && rc.ok,
                       'is-fail': !rc.ok,
-                      'is-undone': rc.undone
+                      'is-undone': rc.undone,
+                      'is-clickable': isReceiptClickable(rc)
                     }"
+                    @click="onClickReceipt(rc)"
                   >
                     <view class="aao-receipt-main">
                       <AppIcon
@@ -333,12 +335,13 @@
                         class="aao-receipt-tag"
                       >{{ receiptDisplay(rc).tag }}</text>
                       <text class="aao-receipt-text">{{ receiptDisplay(rc).text }}</text>
+                      <text v-if="isReceiptClickable(rc)" class="aao-receipt-jump" aria-hidden="true">›</text>
                     </view>
                     <button
                       v-if="rc.group === 'write' && rc.ok && rc.undoPayload"
                       class="aao-undo-btn"
                       :disabled="rc.undone"
-                      @click="onUndoReceipt(msg.id, rc.id)"
+                      @click.stop="onUndoReceipt(msg.id, rc.id)"
                     >{{ rc.undone ? '已撤销' : '撤销' }}</button>
                   </view>
 
@@ -424,7 +427,9 @@
               v-if="!autoFollow && messages.length > 0"
               class="aao-scroll-bottom-pill"
               aria-label="回到底部"
-              @click="scrollToBottom(true)"
+              @touchstart.prevent="onTapScrollBottom"
+              @mousedown.prevent
+              @click.prevent="onTapScrollBottom"
             >回到底部 ↓</button>
           </view>
 
@@ -488,11 +493,14 @@
             <textarea
               v-model="inputText"
               class="aao-input"
+              :focus="inputFocused"
               :maxlength="800"
               :auto-height="true"
               confirm-type="send"
               placeholder="问难句、拍题识图，或说“帮我收藏这个词”…"
               aria-label="向 AI 助教提问"
+              @focus="inputFocused = true"
+              @blur="inputFocused = false"
               @confirm="onSend"
             />
             <button
@@ -739,6 +747,7 @@ import { deleteImage, deleteImages, saveImage } from '@/utils/imageStore';
 import { compressChatImageFile, extractClipboardImageFiles, pickChatImageFiles } from '@/utils/photo';
 import { useScrollLock } from '@/utils/scrollLock';
 import { resolveWebSearchEndpoint } from '@/utils/webSearch';
+import { findAnyWordByText, isCustomWord } from '@/utils/wordLookup';
 import type { WordItem } from '@/utils/quiz';
 import {
   STORY_STYLE_OPTIONS,
@@ -822,12 +831,13 @@ const drawerDynamicStyle = computed<Record<string, string>>(() => {
       : `${DRAWER_TIER_VH[drawerTier.value]}vh`
   };
   if (drawerDragging.value && drawerDragTranslateY.value > 0) {
-    style.transform = `translate3d(0, ${Math.round(drawerDragTranslateY.value)}px, 0)`;
+    style.transform = `translate3d(0, calc(${Math.round(drawerDragTranslateY.value)}px - var(--keyboard-height, 0px)), 0)`;
   }
   return style;
 });
 
 const inputText = ref('');
+const inputFocused = ref(false);
 const pendingImages = ref<ChatImageRef[]>([]);
 const imageMenuOpen = ref(false);
 const uploadingImage = ref(false);
@@ -1061,9 +1071,56 @@ function toggleHistoryItem(id: string) {
   expandedHistoryId.value = expandedHistoryId.value === id ? '' : id;
 }
 
-/* ── 工具回执去重展示 ── */
+/* ── 工具回执去重展示 + 点击跳转 ── */
 function receiptDisplay(rc: AiChatReceiptItem) {
   return formatToolReceiptDisplay(rc);
+}
+
+function resolveReceiptWordTarget(rc: AiChatReceiptItem): { word: string; custom: boolean; lesson?: number } | null {
+  if (!rc.ok || rc.undone) return null;
+  const wordToolIds = new Set(['add_custom_word', 'favorite_word', 'add_word_mistake', 'lookup_word_location']);
+  if (!wordToolIds.has(rc.toolId)) return null;
+  const rawWord = (
+    (typeof rc.targetWord === 'string' && rc.targetWord.trim())
+    || (typeof rc.undoPayload?.word === 'string' && String(rc.undoPayload.word).trim())
+    || (() => {
+      const m = /「([A-Za-z][A-Za-z\s'-]{0,40})」/.exec(rc.summary || '');
+      return m ? m[1].trim() : '';
+    })()
+  );
+  if (!rawWord) return null;
+  const hit = findAnyWordByText(rawWord);
+  if (hit) {
+    return {
+      word: hit.word,
+      custom: isCustomWord(hit),
+      lesson: hit.lesson > 0 ? hit.lesson : undefined
+    };
+  }
+  return {
+    word: rawWord,
+    custom: rc.toolId === 'add_custom_word'
+  };
+}
+
+function isReceiptClickable(rc: AiChatReceiptItem): boolean {
+  return resolveReceiptWordTarget(rc) !== null;
+}
+
+function onClickReceipt(rc: AiChatReceiptItem) {
+  const target = resolveReceiptWordTarget(rc);
+  if (!target) return;
+  closeDrawer();
+  if (target.custom) {
+    uni.navigateTo({
+      url: `/pages/words/words?tab=custom&word=${encodeURIComponent(target.word)}`
+    });
+    return;
+  }
+  const lessonParam = target.lesson ? `&scope=lesson:${target.lesson}` : '';
+  uni.navigateTo({
+    url: `/pages/words/words?word=${encodeURIComponent(target.word)}${lessonParam}`
+  });
 }
 
 function onUndoReceipt(msgId: string, receiptId: string) {
@@ -1710,7 +1767,29 @@ function tierHeightPx(tier: DrawerHeightTier): number {
   return (DRAWER_TIER_VH[tier] / 100) * vh;
 }
 
+function blurOrbInput() {
+  inputFocused.value = false;
+  if (typeof document === 'undefined') return;
+  const active = document.activeElement as HTMLElement | null;
+  if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT' || active.closest?.('.aao-input'))) {
+    active.blur();
+  }
+  const textarea = document.querySelector('.ai-agent-orb-root .aao-input textarea') as HTMLTextAreaElement | null;
+  if (textarea && typeof textarea.blur === 'function') {
+    textarea.blur();
+  }
+}
+
+function onOrbKeyboardChange(event: Event) {
+  const detail = (event as CustomEvent<{ open?: boolean }>).detail ?? {};
+  if (detail.open === false) {
+    // 键盘收起时主动清除小竖线光标，防止拖动顶部伸缩杠时误弹键盘
+    blurOrbInput();
+  }
+}
+
 function beginHandleDrag(clientY: number) {
+  blurOrbInput();
   handleStartY = clientY;
   handleLastY = clientY;
   handleLastTime = Date.now();
@@ -1889,9 +1968,14 @@ function unbindHandleListeners() {
 /* ── 抽屉遮罩防滚动穿透守卫（Bug #5） + 消息区 ResizeObserver 粘性贴底（Bug #4） ── */
 let boundMaskEl: HTMLElement | null = null;
 let boundDrawerEl: HTMLElement | null = null;
+let boundMsgListEl: HTMLElement | null = null;
 let msgResizeObserver: ResizeObserver | null = null;
 let maskTouchStartX = 0;
 let maskTouchStartY = 0;
+let listTouchStartY = 0;
+let userDraggingUp = false;
+let lastScrollBottomTapAt = 0;
+let smoothScrollLockUntil = 0;
 
 function resolveDomEl(elRef: { value: unknown }, fallbackSelector: string): HTMLElement | null {
   const raw = elRef.value as { $el?: unknown } | null;
@@ -1900,6 +1984,39 @@ function resolveDomEl(elRef: { value: unknown }, fallbackSelector: string): HTML
   return typeof document !== 'undefined'
     ? (document.querySelector(fallbackSelector) as HTMLElement | null)
     : null;
+}
+
+function onMsgTouchStart(ev: TouchEvent) {
+  const t = ev.touches?.[0];
+  if (!t) return;
+  listTouchStartY = t.clientY;
+  userDraggingUp = false;
+}
+
+function onMsgTouchMove(ev: TouchEvent) {
+  const t = ev.touches?.[0];
+  if (!t) return;
+  const dy = t.clientY - listTouchStartY;
+  // 手指向下拉动画面 (dy > 4) 表示向上翻看历史：立即同步取消自动滚底，彻底杜绝流式抖动
+  if (dy > 4) {
+    userDraggingUp = true;
+    autoFollow.value = false;
+  } else if (dy < -6) {
+    userDraggingUp = false;
+  }
+}
+
+function onMsgTouchEnd() {
+  userDraggingUp = false;
+}
+
+function onMsgWheel(ev: WheelEvent) {
+  if (ev.deltaY < 0) {
+    userDraggingUp = true;
+    autoFollow.value = false;
+  } else if (ev.deltaY > 0) {
+    userDraggingUp = false;
+  }
 }
 
 function onMaskTouchStart(ev: TouchEvent) {
@@ -1943,8 +2060,8 @@ function onMaskTouchMove(ev: TouchEvent) {
 function onDrawerTransitionEnd(ev: TransitionEvent) {
   if (ev.target !== boundDrawerEl) return;
   if (ev.propertyName !== 'transform' && ev.propertyName !== 'height') return;
-  if (drawerOpen.value && aiRuntime.orbMode === 'chat' && autoFollow.value) {
-    applyScrollToBottom();
+  if (drawerOpen.value && aiRuntime.orbMode === 'chat' && autoFollow.value && !userDraggingUp) {
+    applyScrollToBottom(false);
   }
 }
 
@@ -1962,6 +2079,22 @@ function bindMaskAndDrawerGuards() {
     boundDrawerEl = drawer;
     drawer.addEventListener('transitionend', onDrawerTransitionEnd);
   }
+  const list = resolveMsgListEl();
+  if (list && list !== boundMsgListEl) {
+    if (boundMsgListEl) {
+      boundMsgListEl.removeEventListener('touchstart', onMsgTouchStart);
+      boundMsgListEl.removeEventListener('touchmove', onMsgTouchMove);
+      boundMsgListEl.removeEventListener('touchend', onMsgTouchEnd);
+      boundMsgListEl.removeEventListener('touchcancel', onMsgTouchEnd);
+      boundMsgListEl.removeEventListener('wheel', onMsgWheel);
+    }
+    boundMsgListEl = list;
+    list.addEventListener('touchstart', onMsgTouchStart, { passive: true });
+    list.addEventListener('touchmove', onMsgTouchMove, { passive: true });
+    list.addEventListener('touchend', onMsgTouchEnd, { passive: true });
+    list.addEventListener('touchcancel', onMsgTouchEnd, { passive: true });
+    list.addEventListener('wheel', onMsgWheel, { passive: true });
+  }
 }
 
 function unbindMaskAndDrawerGuards() {
@@ -1974,6 +2107,14 @@ function unbindMaskAndDrawerGuards() {
     boundDrawerEl.removeEventListener('transitionend', onDrawerTransitionEnd);
     boundDrawerEl = null;
   }
+  if (boundMsgListEl) {
+    boundMsgListEl.removeEventListener('touchstart', onMsgTouchStart);
+    boundMsgListEl.removeEventListener('touchmove', onMsgTouchMove);
+    boundMsgListEl.removeEventListener('touchend', onMsgTouchEnd);
+    boundMsgListEl.removeEventListener('touchcancel', onMsgTouchEnd);
+    boundMsgListEl.removeEventListener('wheel', onMsgWheel);
+    boundMsgListEl = null;
+  }
 }
 
 function bindMsgResizeObserver() {
@@ -1983,9 +2124,9 @@ function bindMsgResizeObserver() {
   const list = resolveMsgListEl();
   if (!content && !list) return;
   msgResizeObserver = new ResizeObserver(() => {
-    if (!autoFollow.value) return;
+    if (!autoFollow.value || userDraggingUp) return;
     if (!drawerOpen.value || aiRuntime.orbMode !== 'chat') return;
-    applyScrollToBottom();
+    applyScrollToBottom(false);
   });
   if (content) msgResizeObserver.observe(content);
   if (list) msgResizeObserver.observe(list);
@@ -2057,35 +2198,52 @@ function resolveMsgListEl(): HTMLElement | null {
   return null;
 }
 
-function applyScrollToBottom() {
+function applyScrollToBottom(smooth = false) {
   const el = resolveMsgListEl();
-  if (el) el.scrollTop = el.scrollHeight;
+  if (!el) return;
+  if (smooth && typeof el.scrollTo === 'function') {
+    smoothScrollLockUntil = Date.now() + 450;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  } else {
+    el.scrollTop = el.scrollHeight;
+  }
+}
+
+function onTapScrollBottom() {
+  const now = Date.now();
+  if (now - lastScrollBottomTapAt < 260) return;
+  lastScrollBottomTapAt = now;
+  userDraggingUp = false;
+  autoFollow.value = true;
+  applyScrollToBottom(true);
 }
 
 function onMsgListScroll() {
   const el = resolveMsgListEl();
   if (!el) return;
+  if (Date.now() < smoothScrollLockUntil) return;
   const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-  if (dist > 72) {
+  if (userDraggingUp || dist > 48) {
     autoFollow.value = false;
-  } else if (dist <= 48) {
+  } else if (dist <= 24 && !userDraggingUp) {
     autoFollow.value = true;
   }
 }
 
-function scrollToBottom(force = false) {
+function scrollToBottom(force = false, smooth = false) {
   if (force) {
+    userDraggingUp = false;
     autoFollow.value = true;
   }
   if (!force && (!aiRuntime.orbOpen || aiRuntime.orbMode !== 'chat')) return;
-  if (!autoFollow.value) return;
+  if (!autoFollow.value || userDraggingUp) return;
   nextTick(() => {
-    if (!autoFollow.value) return;
-    applyScrollToBottom();
-    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+    if (!autoFollow.value || userDraggingUp) return;
+    applyScrollToBottom(smooth);
+    if (!smooth && typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
       window.requestAnimationFrame(() => {
-        if (!autoFollow.value) return;
-        applyScrollToBottom();
+        if (!autoFollow.value || userDraggingUp) return;
+        applyScrollToBottom(false);
       });
     }
   });
@@ -2288,6 +2446,7 @@ onMounted(async () => {
   if (typeof window !== 'undefined') {
     window.addEventListener('resize', onViewportResize);
     window.addEventListener('paste', onPasteEvent);
+    window.addEventListener('keyboardchange', onOrbKeyboardChange);
   }
   if (settings.aiOrbEnabled && aiRuntime.orbVisibleToUser) {
     await nextTick();
@@ -2310,6 +2469,7 @@ onBeforeUnmount(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', onViewportResize);
     window.removeEventListener('paste', onPasteEvent);
+    window.removeEventListener('keyboardchange', onOrbKeyboardChange);
   }
   if (drawerUnmountTimer !== null) clearTimeout(drawerUnmountTimer);
   if (snapTimer !== null) clearTimeout(snapTimer);
@@ -2412,7 +2572,7 @@ onBeforeUnmount(() => {
   animation: aao-dot-blink 1.1s ease-in-out infinite;
 }
 
-/* ── 半屏透视玻璃抽屉：z-index 420；外层 mask 用 padding-bottom 直接锚定软键盘顶边 ── */
+/* ── 半屏透视玻璃抽屉：z-index 420；抽屉自身用 GPU transform 平滑锚定软键盘顶边 ── */
 .aao-drawer-mask {
   position: fixed;
   inset: 0;
@@ -2420,7 +2580,6 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding-bottom: var(--keyboard-height, 0px);
   box-sizing: border-box;
   overscroll-behavior: contain;
   background: rgba(10, 17, 27, 0.24);
@@ -2453,11 +2612,11 @@ onBeforeUnmount(() => {
   box-shadow: 0 -22px 52px -20px var(--shadow-dark), inset 0 1px 0 var(--glass-sheen);
   transform: translate3d(0, 100%, 0);
   opacity: 0.72;
-  transition: transform 230ms cubic-bezier(0.22, 1, 0.32, 1), opacity 190ms ease, height 220ms cubic-bezier(0.22, 1, 0.32, 1);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 190ms ease, height 220ms cubic-bezier(0.22, 1, 0.32, 1);
   will-change: transform, opacity;
 }
 .aao-drawer.is-open {
-  transform: translate3d(0, 0, 0);
+  transform: translate3d(0, calc(-1 * var(--keyboard-height, 0px)), 0);
   opacity: 1;
 }
 .aao-drawer.is-handle-dragging {
@@ -2728,6 +2887,7 @@ onBeforeUnmount(() => {
   position: relative;
   flex: 1;
   min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
 }
@@ -2737,7 +2897,7 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
-  padding: 8rpx 2rpx 12rpx;
+  padding: 8rpx 2rpx 16rpx;
 }
 .aao-msg-content {
   min-height: 100%;
@@ -2747,9 +2907,9 @@ onBeforeUnmount(() => {
 }
 .aao-scroll-bottom-pill {
   position: absolute;
-  right: 10rpx;
-  bottom: 10rpx;
-  z-index: 6;
+  right: 12rpx;
+  bottom: 16rpx;
+  z-index: 12;
   margin: 0;
   padding: 7rpx 16rpx;
   border-radius: 999rpx;
@@ -3001,6 +3161,19 @@ onBeforeUnmount(() => {
   opacity: 0.68;
   border-color: var(--line);
   background: var(--surface-soft);
+}
+.aao-receipt-card.is-clickable {
+  cursor: pointer;
+}
+.aao-receipt-card.is-clickable:active {
+  transform: scale(0.985);
+}
+.aao-receipt-jump {
+  color: var(--success);
+  font-size: 22rpx;
+  font-weight: 760;
+  margin-left: 2rpx;
+  opacity: 0.85;
 }
 .aao-receipt-main {
   flex: 1;

@@ -145,7 +145,7 @@ export const AI_TOOL_DEFINITIONS: Readonly<Record<AiToolId, OpenAiToolDefinition
           pos: { type: 'string', description: '可选词性，如 n. / v. / adj.' },
           example: { type: 'string', description: '可选例句' },
           note: { type: 'string', description: '可选助记或备注' },
-          favorite: { type: 'boolean', description: '是否同时加入生词收藏本，默认 true' },
+          favorite: { type: 'boolean', description: '是否同时加入生词收藏本，默认 false；仅当用户明确要求顺带收藏时设为 true' },
           mistake: { type: 'boolean', description: '是否同时加入错词本，默认 false' }
         },
         required: ['word', 'meaning'],
@@ -262,7 +262,7 @@ export function buildAgentSystemPrompt(
       }
       if (hasAddCustom) {
         steps.push(
-          '未在 2192 核心词库中的生词，结合考研英语大纲自动判定 tier（大纲/真题常考填 extended 扩展词，真正超纲生僻词填 beyond 超纲词）并调用 add_custom_word 真正入库'
+          '未在 2192 核心词库中的生词，结合考研英语大纲自动判定 tier（大纲/真题常考填 extended 扩展词，真正超纲生僻词填 beyond 超纲词）并调用 add_custom_word 真正入库（仅写入扩展生词库，默认不自动收藏，除非用户明确要求收藏）'
         );
       }
       visionGuidanceLines.push(
@@ -1080,7 +1080,7 @@ export async function executeAiToolCall(
       const pos = typeof args.pos === 'string' ? args.pos.trim() : undefined;
       const example = typeof args.example === 'string' ? args.example.trim() : undefined;
       const note = typeof args.note === 'string' ? args.note.trim() : undefined;
-      const favorite = args.favorite !== undefined ? Boolean(args.favorite) : true;
+      const favorite = args.favorite === true;
       const mistake = args.mistake === true;
       writeResult = await runtime.addCustomWord({
         word,

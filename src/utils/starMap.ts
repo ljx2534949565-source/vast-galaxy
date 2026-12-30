@@ -803,7 +803,8 @@ export function clampStarMapCamera(
 
 /**
  * 屏幕坐标 → 世界坐标命中检测：
- * 反投影 (wx, wy) 后按节点 radius + extraHitRadius / scale 检测最近星球。
+ * 反投影 (wx, wy) 后同时检测星球圆盘（radius + extraHitRadius / scale）
+ * 与星球正下方的课次胶囊标签（L08 · 58°），解决移动端点击标签不响应的问题。
  */
 export function hitTestStarNode(
   nodes: StarNode[],
@@ -812,7 +813,7 @@ export function hitTestStarNode(
   tx: number,
   ty: number,
   scale: number,
-  extraHitRadius = 14
+  extraHitRadius = 18
 ): StarNode | null {
   if (!nodes.length || !Number.isFinite(scale) || scale <= 0) return null;
   if (!Number.isFinite(screenX) || !Number.isFinite(screenY)) return null;
@@ -832,6 +833,20 @@ export function hitTestStarNode(
     if (dist <= hitR && dist < bestDist) {
       bestDist = dist;
       bestNode = node;
+      continue;
+    }
+
+    // 同步命中星球正下方的圆角胶囊标签（y: r + 7 .. r + 29）
+    const labelHalfW = Math.max(34, node.radius + 10);
+    const labelTop = node.y + node.radius + 5;
+    const labelBottom = node.y + node.radius + 31;
+    if (Math.abs(wx - node.x) <= labelHalfW && wy >= labelTop && wy <= labelBottom) {
+      const labelCenterY = node.y + node.radius + 18;
+      const labelDist = Math.hypot((wx - node.x) * 0.65, wy - labelCenterY) + node.radius * 0.4;
+      if (labelDist < bestDist) {
+        bestDist = labelDist;
+        bestNode = node;
+      }
     }
   }
 
