@@ -658,10 +658,17 @@ import {
   type StoredModel
 } from '@/utils/localModel';
 
+const props = withDefaults(defineProps<{
+  active?: boolean;
+}>(), {
+  active: true
+});
+
 const lab = useLabStore();
 const progress = useProgressStore();
 const settings = useSettingsStore();
 const aiRuntime = useAiRuntimeStore();
+const isPanelActive = computed(() => props.active && aiRuntime.fullScreenAiActive);
 
 const activeToolCount = computed(() => getActiveAiToolIds(settings.aiFeatures).length);
 const webSearchConfigured = computed(() => {
@@ -1413,20 +1420,23 @@ function stopGeneration() {
   aiRuntime.stopChat();
 }
 
-// 精确同步 fullScreenChatVisible（仅 tab === 1 && view === 'chat' 时为 true，防 models 页误吞未读）
+// 精确同步 fullScreenChatVisible（仅 tab === 1 && view === 'chat' 时为 true，防 models 页误吞未读），
+// 且使用 flush: 'sync' 确保在离开 AI Tab 或开始滑切瞬间立刻断开 ResizeObserver，杜绝滚底污染主页
 watch(
-  [() => view.value, () => aiRuntime.fullScreenAiActive],
-  ([v, active]) => {
-    const chatVisible = Boolean(active && v === 'chat');
+  [() => view.value, () => isPanelActive.value, () => aiRuntime.fullScreenAiActive],
+  ([v, panelActive, fullActive]) => {
+    const chatVisible = Boolean(fullActive && v === 'chat');
     setChatActive(chatVisible);
     aiRuntime.setFullScreenChatVisible(chatVisible);
-    if (v === 'chat') {
-      void nextTick(() => bindThreadResizeObserver());
+    if (panelActive && v === 'chat') {
+      void nextTick(() => {
+        if (isChatScrollActive()) bindThreadResizeObserver();
+      });
     } else {
       disconnectThreadResizeObserver();
     }
   },
-  { immediate: true }
+  { immediate: true, flush: 'sync' }
 );
 
 // 从悬浮球点「全屏展开」时自动切入 chat 视图并粘性贴底
@@ -1442,11 +1452,12 @@ watch(
     aiRuntime.setFullScreenChatVisible(true);
     autoFollow.value = true;
     void nextTick(() => {
+      if (!isChatScrollActive()) return;
       bindThreadResizeObserver();
       void scrollToEnd(true);
       if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
         window.requestAnimationFrame(() => {
-          if (autoFollow.value && view.value === 'chat') scrollChatToBottom(false);
+          if (autoFollow.value && isChatScrollActive()) scrollChatToBottom(false);
         });
       }
     });
@@ -1454,14 +1465,14 @@ watch(
   { immediate: true }
 );
 
-// 实时流式/回执/来源/追问更新时自动滚底（严格受 autoFollow 门控）
+// 实时流式/回执/来源/追问更新时自动滚底（严格受 isChatScrollActive + autoFollow 双门控）
 watch(
   () => {
     const last = aiRuntime.messages[aiRuntime.messages.length - 1];
     return `${aiRuntime.activeSessionId}:${aiRuntime.messages.length}:${last?.content?.length ?? 0}:${last?.receipts?.length ?? 0}:${last?.sources?.length ?? 0}:${last?.followUps?.length ?? 0}:${last?.truncated ? 1 : 0}:${last?.pending ? 1 : 0}`;
   },
   () => {
-    if (view.value === 'chat' && autoFollow.value) {
+    if (isChatScrollActive() && autoFollow.value) {
       void scrollToEnd(false);
     }
   }
@@ -1592,6 +1603,17 @@ async function doClear() {
   void playTapFeedback();
 }
 
+/** 只有 AI 面板真实激活、处于二级对话视图、且首页未处于滑切转场态时，才允许触碰滚动容器 */
+function isChatScrollActive(): boolean {
+  if (!isPanelActive.value || view.value !== 'chat') return false;
+  if (typeof document !== 'undefined') {
+    if (document.querySelector('.home-index-page.is-turning')) return false;
+    const panel = document.querySelector<HTMLElement>('.tab-panel[data-tab="1"]');
+    if (panel && !panel.classList.contains('is-on')) return false;
+  }
+  return true;
+}
+
 /** 聊天滚动宿主：只有 keyboard-chat（AI 聊天锁窗）时是 .page-content 内部容器，
  *  平时是 window。设置页弹窗虽然也会弹键盘，但不锁窗，仍走 window。 */
 function chatScrollHost(): HTMLElement | null {
@@ -1617,7 +1639,7 @@ let panelSmoothLockUntil = 0;
 let lastPanelScrollBottomTapAt = 0;
 
 function onPanelTouchStart(ev: TouchEvent) {
-  if (view.value !== 'chat') return;
+  if (!isChatScrollActive()) return;
   const t = ev.touches?.[0];
   if (!t) return;
   panelTouchStartY = t.clientY;
@@ -1625,7 +1647,7 @@ function onPanelTouchStart(ev: TouchEvent) {
 }
 
 function onPanelTouchMove(ev: TouchEvent) {
-  if (view.value !== 'chat') return;
+  if (!isChatScrollActive()) return;
   const t = ev.touches?.[0];
   if (!t) return;
   const dy = t.clientY - panelTouchStartY;
@@ -1643,7 +1665,7 @@ function onPanelTouchEnd() {
 }
 
 function onPanelWheel(ev: WheelEvent) {
-  if (view.value !== 'chat') return;
+  if (!isChatScrollActive()) return;
   if (ev.deltaY < 0) {
     panelDraggingUp = true;
     autoFollow.value = false;
@@ -1653,7 +1675,7 @@ function onPanelWheel(ev: WheelEvent) {
 }
 
 function updateAutoFollowFromScroll() {
-  if (view.value !== 'chat') return;
+  if (!isChatScrollActive()) return;
   if (Date.now() < panelSmoothLockUntil) return;
   const dist = chatDistanceFromBottom();
   if (panelDraggingUp || dist > 48) {
@@ -1664,6 +1686,7 @@ function updateAutoFollowFromScroll() {
 }
 
 function onInnerChatScroll() {
+  if (!isPanelActive.value) return;
   const host = chatScrollHost();
   if (host) {
     scrolled.value = host.scrollTop > 6;
@@ -1672,6 +1695,7 @@ function onInnerChatScroll() {
 }
 
 let threadResizeObserver: ResizeObserver | null = null;
+let lastObservedThreadHeight = 0;
 function resolveThreadEl(): HTMLElement | null {
   const raw = threadEl.value as unknown as { $el?: unknown } | null;
   if (raw instanceof HTMLElement) return raw;
@@ -1683,20 +1707,33 @@ function disconnectThreadResizeObserver() {
     threadResizeObserver.disconnect();
     threadResizeObserver = null;
   }
+  lastObservedThreadHeight = 0;
 }
 function bindThreadResizeObserver() {
   disconnectThreadResizeObserver();
-  if (typeof ResizeObserver === 'undefined' || view.value !== 'chat') return;
+  if (typeof ResizeObserver === 'undefined' || !isChatScrollActive()) return;
   const el = resolveThreadEl();
   if (!el) return;
-  threadResizeObserver = new ResizeObserver(() => {
-    if (view.value !== 'chat' || !autoFollow.value || panelDraggingUp) return;
+  lastObservedThreadHeight = Math.round(el.getBoundingClientRect().height || 0);
+  threadResizeObserver = new ResizeObserver((entries) => {
+    if (!isChatScrollActive() || !autoFollow.value || panelDraggingUp) return;
+    const entry = entries[0];
+    const nextHeight = Math.round(entry?.contentRect?.height ?? el.getBoundingClientRect().height ?? 0);
+    // display:none 隐藏坍缩到 0 或首次 observe 无高度变化时，绝不触发滚底，彻底杜绝切回主页被拽到底部
+    if (nextHeight <= 0) {
+      lastObservedThreadHeight = 0;
+      return;
+    }
+    const prevHeight = lastObservedThreadHeight;
+    lastObservedThreadHeight = nextHeight;
+    if (prevHeight <= 0 || Math.abs(nextHeight - prevHeight) <= 1) return;
     scrollChatToBottom(false);
   });
   threadResizeObserver.observe(el);
 }
 
 function scrollChatToBottom(smooth: boolean) {
+  if (!isChatScrollActive()) return;
   const host = chatScrollHost();
   if (smooth) panelSmoothLockUntil = Date.now() + 450;
   if (host) {
@@ -1707,6 +1744,7 @@ function scrollChatToBottom(smooth: boolean) {
 }
 
 function onTapScrollBottom() {
+  if (!isChatScrollActive()) return;
   const now = Date.now();
   if (now - lastPanelScrollBottomTapAt < 260) return;
   lastPanelScrollBottomTapAt = now;
@@ -1716,13 +1754,14 @@ function onTapScrollBottom() {
 }
 
 async function scrollToEnd(force = true, smooth = false) {
+  if (!isChatScrollActive()) return;
   if (force) {
     panelDraggingUp = false;
     autoFollow.value = true;
   }
   if (!autoFollow.value || panelDraggingUp) return;
   await nextTick();
-  if (typeof window === 'undefined' || !autoFollow.value || panelDraggingUp) return;
+  if (typeof window === 'undefined' || !isChatScrollActive() || !autoFollow.value || panelDraggingUp) return;
   scrollChatToBottom(smooth);
 }
 
@@ -1819,6 +1858,10 @@ function lockOuterScrollInKeyboard() {
 
 let restoreScrollY = 0;
 function onKeyboardChange(event: Event) {
+  if (!isPanelActive.value) {
+    restoreScrollY = 0;
+    return;
+  }
   const detail = (event as CustomEvent<{ open?: boolean; chat?: boolean; scrollBefore?: number }>).detail ?? {};
   if (detail.open) {
     // 只在聊天锁窗切换时接管滚动；设置页弹窗不碰 window，免得把首页滚走
@@ -1826,6 +1869,7 @@ function onKeyboardChange(event: Event) {
     restoreScrollY = Math.max(0, Math.round(Number(detail.scrollBefore) || 0));
     lockOuterScrollInKeyboard();
     requestAnimationFrame(() => {
+      if (!isPanelActive.value) return;
       lockOuterScrollInKeyboard();
       const host = chatScrollHost();
       if (host) {
@@ -1840,6 +1884,7 @@ function onKeyboardChange(event: Event) {
     const y = restoreScrollY;
     restoreScrollY = 0;
     requestAnimationFrame(() => {
+      if (!isPanelActive.value) return;
       window.scrollTo(0, y);
       scrolled.value = y > 6;
     });
@@ -1854,6 +1899,7 @@ const scrolled = ref(false);
 let scrollTick = 0;
 function readScroll() {
   scrollTick = 0;
+  if (!isPanelActive.value) return;
   lockOuterScrollInKeyboard();
   const host = chatScrollHost();
   scrolled.value = host

@@ -10,6 +10,7 @@ import {
 } from '@/utils/backNav';
 import {
   acquireScrollLock,
+  canScrollInsideOverlay,
   isScrollLocked,
   releaseScrollLock
 } from '@/utils/scrollLock';
@@ -186,6 +187,116 @@ describe('scrollLock reference counting', () => {
 
     relB();
     expect(isScrollLocked()).toBe(false);
+  });
+
+  it('locks background scroll without mutating html/body overflow or resetting window.scrollY', () => {
+    const addedClasses = new Set<string>();
+    const listeners = new Map<string, Array<(ev: unknown) => void>>();
+    const scrollToCalls: unknown[] = [];
+
+    const mockBody = {
+      tagName: 'BODY',
+      id: '',
+      classList: { contains: () => false },
+      parentElement: null
+    };
+    const mockRoot = {
+      tagName: 'HTML',
+      scrollTop: 520,
+      style: {
+        position: '',
+        overflow: '',
+        setProperty: () => {},
+        removeProperty: () => {}
+      },
+      classList: {
+        add: (cls: string) => addedClasses.add(cls),
+        remove: (cls: string) => addedClasses.delete(cls),
+        contains: (cls: string) => addedClasses.has(cls)
+      }
+    };
+    const prevWindow = globalThis.window;
+    const prevDocument = globalThis.document;
+
+    (globalThis as unknown as { window: unknown }).window = {
+      scrollY: 520,
+      scrollTo: (...args: unknown[]) => scrollToCalls.push(args),
+      getComputedStyle: (el: { __overflowY?: string; __overflowX?: string }) => ({
+        overflowY: el.__overflowY ?? 'visible',
+        overflowX: el.__overflowX ?? 'visible'
+      })
+    };
+    (globalThis as unknown as { document: unknown }).document = {
+      documentElement: mockRoot,
+      body: mockBody,
+      addEventListener: (type: string, fn: (ev: unknown) => void) => {
+        const list = listeners.get(type) ?? [];
+        list.push(fn);
+        listeners.set(type, list);
+      },
+      removeEventListener: (type: string, fn: (ev: unknown) => void) => {
+        const list = listeners.get(type) ?? [];
+        listeners.set(type, list.filter((item) => item !== fn));
+      }
+    };
+
+    try {
+      const release = acquireScrollLock('reading-word-sheet');
+      expect(addedClasses.has('overlay-scroll-locked')).toBe(true);
+      // 严禁改写 position/overflow 导致跳顶，也不主动调用 window.scrollTo(0, 0)
+      expect(mockRoot.style.position).toBe('');
+      expect(mockRoot.style.overflow).toBe('');
+      expect(scrollToCalls).toHaveLength(0);
+      expect(listeners.get('touchmove')?.length).toBe(1);
+      expect(listeners.get('wheel')?.length).toBe(1);
+
+      // 浮层外部背景节点拦截滚动穿透
+      const bgNode = {
+        nodeType: 1,
+        tagName: 'VIEW',
+        id: '',
+        classList: { contains: (c: string) => c === 'reading-word-sheet-mask' },
+        scrollHeight: 800,
+        clientHeight: 800,
+        scrollTop: 0,
+        scrollWidth: 400,
+        clientWidth: 400,
+        scrollLeft: 0,
+        parentElement: mockBody
+      };
+      expect(canScrollInsideOverlay(bgNode as unknown as EventTarget, 40)).toBe(false);
+
+      // 浮层内部 .rws-scroll 有滚动余量时放行，抵顶/抵底时拦截
+      const innerScroll = {
+        nodeType: 1,
+        tagName: 'VIEW',
+        id: '',
+        classList: { contains: (c: string) => c === 'rws-scroll' },
+        __overflowY: 'auto',
+        scrollHeight: 600,
+        clientHeight: 300,
+        scrollTop: 80,
+        scrollWidth: 360,
+        clientWidth: 360,
+        scrollLeft: 0,
+        parentElement: bgNode
+      };
+      expect(canScrollInsideOverlay(innerScroll as unknown as EventTarget, 24)).toBe(true);
+      expect(canScrollInsideOverlay(innerScroll as unknown as EventTarget, -24)).toBe(true);
+      innerScroll.scrollTop = 0;
+      expect(canScrollInsideOverlay(innerScroll as unknown as EventTarget, -24)).toBe(false);
+      innerScroll.scrollTop = 300;
+      expect(canScrollInsideOverlay(innerScroll as unknown as EventTarget, 24)).toBe(false);
+
+      release();
+      expect(addedClasses.has('overlay-scroll-locked')).toBe(false);
+      expect(listeners.get('touchmove')?.length).toBe(0);
+      expect(listeners.get('wheel')?.length).toBe(0);
+      expect(scrollToCalls).toHaveLength(0);
+    } finally {
+      (globalThis as unknown as { window: unknown }).window = prevWindow;
+      (globalThis as unknown as { document: unknown }).document = prevDocument;
+    }
   });
 });
 

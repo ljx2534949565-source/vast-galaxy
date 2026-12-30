@@ -1,5 +1,5 @@
 <template>
-  <view class="page home-index-page" :class="{ 'has-nav': experimental, 'is-turning': turning, 'has-entered': hasEntered }">
+  <view class="page home-index-page" :class="{ 'has-nav': experimental, 'is-turning': turning, 'is-glass-dimmed': glassDimmed, 'has-entered': hasEntered }">
     <view
       class="tab-track"
       :class="{ 'is-turning': turning, 'is-returning': returning }"
@@ -12,7 +12,7 @@
         <WordsPanel />
       </view>
       <view v-if="experimental" class="tab-panel" data-tab="1" :class="{ 'is-on': tab === 1, 'is-live': liveTabs.includes(1) }">
-        <AiPanel />
+        <AiPanel :active="tab === 1 && !turning && pageVisible" />
       </view>
       <view v-if="experimental" class="tab-panel" data-tab="3" :class="{ 'is-on': tab === 3, 'is-live': liveTabs.includes(3) }">
         <FavoritesPanel :embedded="true" />
@@ -43,6 +43,7 @@ import { useAiContextStore } from '@/stores/aiContext';
 import { useAiRuntimeStore } from '@/stores/aiRuntime';
 import {
   TAB_SETTLE_EASING,
+  createTabScrollMemory,
   dampBeyond,
   panelOpacity,
   poseTransform,
@@ -74,18 +75,102 @@ let enterMarkTimer = 0;
 
 /** 转场中：两个（跨格时三个）面板同时摆进 3D 场景，页面锁成一屏 */
 const turning = ref(false);
+/** 独立毛玻璃底板层淡出/恢复态：滑动期间淡出至全透明，落定后以 750ms GPU opacity 平滑恢复 */
+const glassDimmed = ref(false);
 /** 需要以 3D 层显示的面板（tab 值） */
 const liveTabs = ref<number[]>([]);
 /** 已经确定要翻过去、但 tab 还没提交：底栏胶囊提前跟着走 */
 const previewTab = ref<number | null>(null);
 
-/* ── 轻量纯色补偿转场（零额外 GPU 合成层）──
-   转场期间面板里的 backdrop-filter 被整片关掉（3D 变换下每帧重采样，必闪）。
-   不创建任何额外的 ::before 毛玻璃伪元素或全屏遮罩合成层，避免撑爆移动端显存
-   导致滑屏瓦片撕裂；仅在 .is-turning 期间通过纯色变量微补偿卡片底色对比度。 */
+let glassRestoreRaf1 = 0;
+let glassRestoreRaf2 = 0;
+let scrollRestoreRaf = 0;
+let scrollRestoreGuardOff: (() => void) | null = null;
+
+function cancelGlassRestore() {
+  if (glassRestoreRaf1 && typeof window !== 'undefined') {
+    window.cancelAnimationFrame(glassRestoreRaf1);
+  }
+  if (glassRestoreRaf2 && typeof window !== 'undefined') {
+    window.cancelAnimationFrame(glassRestoreRaf2);
+  }
+  glassRestoreRaf1 = 0;
+  glassRestoreRaf2 = 0;
+}
+
+function scheduleGlassRestore() {
+  cancelGlassRestore();
+  if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+    glassDimmed.value = false;
+    return;
+  }
+  // 等面板回归平面文档流并完成首帧提交，再将独立毛玻璃底板从 opacity: 0 以 750ms 平滑恢复至 1
+  glassRestoreRaf1 = window.requestAnimationFrame(() => {
+    glassRestoreRaf1 = 0;
+    if (turning.value || turn) return;
+    glassRestoreRaf2 = window.requestAnimationFrame(() => {
+      glassRestoreRaf2 = 0;
+      if (turning.value || turn) return;
+      glassDimmed.value = false;
+    });
+  });
+}
+
+function cancelPendingScrollRestore() {
+  if (scrollRestoreRaf && typeof window !== 'undefined') {
+    window.cancelAnimationFrame(scrollRestoreRaf);
+  }
+  scrollRestoreRaf = 0;
+  if (scrollRestoreGuardOff) {
+    scrollRestoreGuardOff();
+    scrollRestoreGuardOff = null;
+  }
+}
+
+function readWindowScrollY(): number {
+  if (typeof window === 'undefined') return 0;
+  const docTop = typeof document !== 'undefined'
+    ? (document.documentElement?.scrollTop || document.body?.scrollTop || 0)
+    : 0;
+  return Math.max(0, Math.round(window.scrollY || docTop || 0));
+}
+
+function restoreWindowScroll(targetY: number) {
+  cancelPendingScrollRestore();
+  if (typeof window === 'undefined') return;
+  const y = Math.max(0, Math.round(targetY));
+  window.scrollTo({ top: y, behavior: 'auto' });
+  if (typeof window.requestAnimationFrame !== 'function') return;
+  let userInteracted = false;
+  const onUserMove = () => {
+    userInteracted = true;
+    cancelPendingScrollRestore();
+  };
+  window.addEventListener('touchstart', onUserMove, { passive: true, once: true });
+  window.addEventListener('wheel', onUserMove, { passive: true, once: true });
+  scrollRestoreGuardOff = () => {
+    window.removeEventListener('touchstart', onUserMove);
+    window.removeEventListener('wheel', onUserMove);
+  };
+  scrollRestoreRaf = window.requestAnimationFrame(() => {
+    scrollRestoreRaf = 0;
+    const off = scrollRestoreGuardOff;
+    scrollRestoreGuardOff = null;
+    off?.();
+    if (userInteracted || turning.value || turn || !pageVisible.value) return;
+    if (Math.abs(readWindowScrollY() - y) > 2) {
+      window.scrollTo({ top: y, behavior: 'auto' });
+    }
+  });
+}
+
+/* ── 独立毛玻璃底板层 GPU opacity 750ms 平滑转场 ──
+   每个面板内的 .glass-card 通过独立 ::before 承载毛玻璃与半透明底色；
+   严禁在 .is-turning 时暴力硬切 backdrop-filter: none ↔ blur(...) 或突跳 --surface，
+   仅通过 .is-glass-dimmed 控制 ::before 的 GPU opacity（750ms cubic-bezier(0.22, 1, 0.36, 1)）。 */
 
 /**
- * 落地：面板回到文档流、页面解锁。
+ * 落地：面板回到文档流、页面解锁，随后柔和恢复毛玻璃底板不透明度。
  */
 function land(after?: () => void) {
   turning.value = false;
@@ -93,6 +178,7 @@ function land(after?: () => void) {
   turn = null;
   nextTick(() => {
     after?.();
+    scheduleGlassRestore();
   });
 }
 
@@ -114,16 +200,11 @@ let turn: TurnState | null = null;
 let raf = 0;
 let pending = 0;
 let savedScroll = 0;
-/** 每个板块各自记住离开时的滚动位置（tab 值 → window.scrollY）。
- *  面板是 display:none 切换、共用一条 window 滚动，切走再切回若不记住就会回到顶。
- *  横滑来回、点底栏来回都走这份记忆，只在本次会话内有效（冷启动各页从顶开始）。 */
-const scrollMemo: Record<number, number> = {};
-/** 单词主页（tab 值 0）不记位置：每次都从顶部开始，让顶部的励志语录和逐层飞入动画重新可见。
- *  否则从别的板块切回、主页停在下方时，会先看到一片空白，过一会儿动画才飞进来，很诡异。 */
-const HOME_TAB = 0;
-/** 切到某页应恢复的滚动位置：主页恒为 0，其余页用记忆值（没记过也是 0） */
+/** 每个板块（含单词主页 tab 0、AI、收藏、音乐）各自独立记住离开时的滚动位置。
+ *  横滑来回、点底栏来回都严格恢复各自记忆值，不再把主页强行归零或被其他板块污染。 */
+const scrollMemo = createTabScrollMemory();
 function restorePos(value: number): number {
-  return value === HOME_TAB ? 0 : (scrollMemo[value] ?? 0);
+  return scrollMemo.get(value);
 }
 
 function readTab(): number {
@@ -269,23 +350,28 @@ function beginTurn(to: number, dir: 1 | -1, span: number, blocked: boolean) {
   /* 兜底：实验性功能关着时只有一屏，不存在「翻到哪」这回事。
      正常路径已经在 onTouchStart 拦住了，这里防的是以后新加的调用点。 */
   if (!experimental.value) return;
+  cancelPendingScrollRestore();
+  cancelGlassRestore();
+  hasEntered.value = true;
+  const currentScroll = readWindowScrollY();
   turn = {
     from: tab.value,
     to,
     dir,
     span,
     progress: 0,
-    scroll: typeof window !== 'undefined' ? Math.max(0, window.scrollY || 0) : 0,
+    scroll: currentScroll,
     blocked
   };
   savedScroll = turn.scroll;
-  // 离开这一页前先把它此刻的位置存下来，之后切回来要用（主页不记，恒回顶）
-  if (turn.from !== HOME_TAB) scrollMemo[turn.from] = turn.scroll;
+  // 离开这一页前先把它此刻的滚动位置独立存下（所有 Tab 一视同仁，含主页 tab 0）
+  scrollMemo.save(turn.from, turn.scroll);
   const live = [tab.value];
   // 跨格时把中间那块也挂上，否则动画中途会露出空白
   for (let i = 1; i < span; i++) live.push(TAB_ORDER[visual(tab.value) + dir * i]);
   if (!blocked) live.push(to);
   liveTabs.value = live.filter((v) => typeof v === 'number');
+  glassDimmed.value = true;
   turning.value = true;
   nextTick(() => {
     if (!turn) return;
@@ -318,17 +404,18 @@ function finish(commit: boolean) {
     // 收尾期间可能已经被新手势接管
     if (turn !== state) return;
     previewTab.value = null;
-    // 翻过去：落到目标页该停的位置（主页恒回顶）；弹回来：回到起手页原位
+    // 翻过去：落到目标页各自记住的滚动位置；弹回来：回到起手页原位
     const y = commit ? restorePos(state.to) : savedScroll;
     if (commit) {
       tab.value = state.to;
       persist(state.to);
+      // 同步刷新全屏 AI 激活态，杜绝离开 AI Tab 时其 ResizeObserver 晚一拍污染新面板滚动
+      syncFullScreenAiActive();
     }
     clearPanels();
     // 面板回到文档流之后页面高度才恢复，这时再校正滚动位置并解锁页面
     land(() => {
-      if (typeof window === 'undefined') return;
-      window.scrollTo({ top: y, behavior: 'auto' });
+      restoreWindowScroll(y);
     });
   };
   whenSettled(animate, ms, done);
@@ -343,12 +430,15 @@ function go(next: number, options?: { skipScrollRestore?: boolean }) {
   const skipScroll = Boolean(options?.skipScrollRestore || (target === 1 && aiRuntime.pendingOpenChatView));
   const instant = !experimental.value || reduceMotion() || keyboardLocked();
   if (instant) {
-    // 这条路径不经过 beginTurn，离开页的位置要在这里自己记下（主页不记）
-    if (typeof window !== 'undefined' && tab.value !== HOME_TAB) scrollMemo[tab.value] = Math.max(0, window.scrollY || 0);
+    // 这条路径不经过 beginTurn，离开页的位置要在这里自己记下（含主页 tab 0）
+    cancelPendingScrollRestore();
+    hasEntered.value = true;
+    scrollMemo.save(tab.value, readWindowScrollY());
     tab.value = target;
     persist(target);
-    if (typeof window !== 'undefined' && !skipScroll) {
-      window.scrollTo({ top: restorePos(target), behavior: 'auto' });
+    syncFullScreenAiActive();
+    if (!skipScroll) {
+      nextTick(() => restoreWindowScroll(restorePos(target)));
     }
     return;
   }
@@ -377,11 +467,12 @@ function go(next: number, options?: { skipScrollRestore?: boolean }) {
         if (!turn || turn !== state) return;
         tab.value = target;
         persist(target);
+        syncFullScreenAiActive();
         previewTab.value = null;
         clearPanels();
         land(() => {
-          if (!skipScroll && typeof window !== 'undefined') {
-            window.scrollTo({ top: restorePos(target), behavior: 'auto' });
+          if (!skipScroll) {
+            restoreWindowScroll(restorePos(target));
           }
         });
       });
@@ -399,6 +490,8 @@ watch(experimental, (on) => {
     clearPanels();
     turn = null;
     turning.value = false;
+    cancelGlassRestore();
+    glassDimmed.value = false;
     liveTabs.value = [];
     previewTab.value = null;
   }
@@ -433,6 +526,8 @@ function flushRequestedTab() {
     clearPanels();
     turn = null;
     turning.value = false;
+    cancelGlassRestore();
+    glassDimmed.value = false;
     liveTabs.value = [];
     previewTab.value = null;
   }
@@ -452,14 +547,10 @@ function syncIndexContext() {
 
 function triggerReturnTransition() {
   if (typeof window === 'undefined') return;
-  const targetY = Math.max(0, savedSubPageScrollY || 0);
+  const targetY = Math.max(0, savedSubPageScrollY || scrollMemo.get(tab.value) || 0);
+  scrollMemo.save(tab.value, targetY);
   // 首帧渲染前同步恢复滚动位置，并在下一帧补一次兜底防止路由切换重写 scrollY
-  window.scrollTo({ top: targetY, behavior: 'auto' });
-  window.requestAnimationFrame(() => {
-    if (Math.abs((window.scrollY || 0) - targetY) > 2) {
-      window.scrollTo({ top: targetY, behavior: 'auto' });
-    }
-  });
+  restoreWindowScroll(targetY);
   if (reduceMotion() || keyboardLocked() || turning.value) return;
   if (returnAnimTimer) window.clearTimeout(returnAnimTimer);
   returning.value = true;
@@ -500,8 +591,10 @@ onShow(() => {
 
 onHide(() => {
   if (typeof window !== 'undefined') {
-    savedSubPageScrollY = Math.max(0, window.scrollY || 0);
+    savedSubPageScrollY = readWindowScrollY();
+    scrollMemo.save(tab.value, savedSubPageScrollY);
   }
+  cancelPendingScrollRestore();
   hasHiddenOnce = true;
   pageVisible.value = false;
   returning.value = false;
@@ -702,6 +795,9 @@ onBeforeUnmount(() => {
   aiRuntime.setFullScreenAiActive(false);
   cancelFrame();
   stopSettle();
+  cancelGlassRestore();
+  cancelPendingScrollRestore();
+  glassDimmed.value = false;
   if (returnAnimTimer) window.clearTimeout(returnAnimTimer);
   if (enterMarkTimer) window.clearTimeout(enterMarkTimer);
   previewTab.value = null;
@@ -768,13 +864,6 @@ onBeforeUnmount(() => {
   transform-origin: 50% 50%;
   will-change: transform;
 }
-/* 转场期间无条件关掉面板里的毛玻璃：perspective + rotateY 下 backdrop-filter
-   每帧都要在 3D 空间重采样背景，还会把另一块正在转的面板采进去 —— 这是采样
-   逻辑问题，不是算力问题。底栏不在面板里，不受这条影响。 */
-.page.is-turning :deep(.tab-panel *) {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-}
 /* 起手时页面滚到哪，转场层就从哪开始铺：内容整体上移同样的距离 */
 .tab-panel.is-live > :first-child {
   margin-top: calc(-1 * var(--tab-shift, 0px));
@@ -785,18 +874,55 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
-/* 转场期间仅做零成本纯色变量补偿（不新建任何 ::before / backdrop-filter 合成层），
-   缓解 3D 滑屏暂时关闭实时毛玻璃时的透明落差，同时杜绝显存爆裂导致的瓦片撕裂。 */
-.home-index-page.is-turning {
-  --surface: rgba(255, 255, 255, 0.78);
-  --surface-strong: rgba(255, 255, 255, 0.92);
-  --glass-tint: rgba(255, 255, 255, 0.72);
+/* ── 独立玻璃底板层（GPU opacity 750ms 平滑过渡，彻底消除滑切 Tab 毛玻璃硬闪）──
+   严禁直接过渡 backdrop-filter 或在滑动起止暴力硬切 backdrop-filter: none ↔ blur(...)；
+   将毛玻璃与半透明底色下沉到独立 ::before 底板层，滑动期间淡出至 opacity: 0，
+   落定后通过 GPU opacity 750ms cubic-bezier(0.22, 1, 0.36, 1) 丝滑恢复。 */
+.home-index-page .tab-panel .glass-card:not(.theme-epic):not(.theme-astra):not(.backup-modal):not(.session-drawer):not(.gws-panel) {
+  isolation: isolate;
+  background-color: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
-html[data-theme="dark"] .home-index-page.is-turning,
-html.has-photo.photo-dark .home-index-page.is-turning {
-  --surface: rgba(26, 38, 56, 0.80);
-  --surface-strong: rgba(32, 46, 66, 0.92);
-  --glass-tint: rgba(32, 46, 66, 0.74);
+.home-index-page .tab-panel .glass-card:not(.theme-epic):not(.theme-astra):not(.backup-modal):not(.session-drawer):not(.gws-panel):not(.player-card) {
+  position: relative;
+}
+.home-index-page .tab-panel .glass-card:not(.theme-epic):not(.theme-astra):not(.backup-modal):not(.session-drawer):not(.gws-panel)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: var(--surface);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
+  opacity: 1;
+  transition: opacity 750ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity;
+}
+html.glass-liquid .home-index-page .tab-panel .glass-card:not(.theme-epic):not(.theme-astra):not(.backup-modal):not(.session-drawer):not(.gws-panel)::before {
+  background-image: linear-gradient(135deg, rgba(255, 255, 255, .30), rgba(255, 255, 255, .04) 46%, rgba(255, 255, 255, .12));
+}
+html.glass-liquid[data-theme="dark"] .home-index-page .tab-panel .glass-card:not(.theme-epic):not(.theme-astra):not(.backup-modal):not(.session-drawer):not(.gws-panel)::before,
+html.glass-liquid.has-photo.photo-dark .home-index-page .tab-panel .glass-card:not(.theme-epic):not(.theme-astra):not(.backup-modal):not(.session-drawer):not(.gws-panel)::before {
+  background-image: linear-gradient(135deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .02) 46%, rgba(255, 255, 255, .06));
+}
+.home-index-page.is-glass-dimmed .tab-panel .glass-card:not(.theme-epic):not(.theme-astra):not(.backup-modal):not(.session-drawer):not(.gws-panel)::before {
+  opacity: 0;
+}
+/* 玻璃总开关关闭时退回实色纸面卡片，保持清晰无模糊 */
+html.glass-off .home-index-page .tab-panel .glass-card:not(.theme-epic):not(.theme-astra):not(.backup-modal):not(.session-drawer):not(.gws-panel)::before {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background-image: none !important;
+  opacity: 1 !important;
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-index-page .tab-panel .glass-card::before {
+    transition: none !important;
+  }
 }
 /* 首页首屏进场完成后，从二级页返回或动态显隐条目时一律禁用单卡错峰淡入，
    确保整页卡片以统一节奏一起显现，杜绝滚到中部返回时「一半实心一半空白」的闪烁空洞。 */

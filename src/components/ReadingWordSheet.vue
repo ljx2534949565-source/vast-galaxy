@@ -406,6 +406,8 @@ onBeforeUnmount(() => {
   justify-content: center;
   /* 透明轻量遮罩、零背景模糊：点词查义时保持上方英文原文与语境 100% 清晰可见 */
   background: rgba(8, 16, 30, 0.12);
+  overscroll-behavior: contain;
+  touch-action: none;
   animation: rws-mask-in 170ms ease both;
   will-change: opacity;
 }
@@ -569,6 +571,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior-y: contain;
+  touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
   padding: 18rpx 0 8rpx;
   display: flex;

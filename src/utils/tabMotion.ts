@@ -99,6 +99,51 @@ export function shouldCommit(progress: number, speed: number, rule: TurnRule = T
 /** 统一舒缓减速曲线：平滑减速、零回弹抖动，页面与底栏胶囊共用 */
 export const TAB_SETTLE_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 
+/** 独立毛玻璃底板层（全透明 ↔ 半透明毛玻璃）GPU opacity 过渡时长与缓动 */
+export const GLASS_FADE_MS = 750;
+export const GLASS_FADE_EASING = TAB_SETTLE_EASING;
+
+/**
+ * 各 Tab 独立的滚动位置记忆器（涵盖单词主页 tab 0、AI tab 1、音乐 tab 2、收藏 tab 3）：
+ * 所有 Tab 平等拥有独立隔离的 scrollTop 记忆，切走再划回均精确还原离开时位置，
+ * 既不重置到顶部，也不被其他 Tab（尤其是 AI 聊天滚底）污染。
+ */
+export interface TabScrollMemory {
+  save: (tabId: number, scrollTop: number) => number;
+  get: (tabId: number) => number;
+  clear: (tabId?: number) => void;
+  snapshot: () => Record<number, number>;
+}
+
+export function createTabScrollMemory(): TabScrollMemory {
+  const positions: Record<number, number> = {};
+  const clamp = (value: number): number =>
+    Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
+
+  return {
+    save(tabId: number, scrollTop: number): number {
+      const safe = clamp(scrollTop);
+      positions[tabId] = safe;
+      return safe;
+    },
+    get(tabId: number): number {
+      return positions[tabId] ?? 0;
+    },
+    clear(tabId?: number): void {
+      if (typeof tabId === 'number') {
+        delete positions[tabId];
+        return;
+      }
+      for (const key of Object.keys(positions)) {
+        delete positions[Number(key)];
+      }
+    },
+    snapshot(): Record<number, number> {
+      return { ...positions };
+    }
+  };
+}
+
 /**
  * 收尾动画时长：走得越远收得越久，统一落在 340~400ms 之间，
  * 轻甩与远距收尾均围绕 350ms 左右平滑落定，柔顺不急促也不拖沓。

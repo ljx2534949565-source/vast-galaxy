@@ -19,6 +19,8 @@
  *     动一份，内容跑得比手快一倍，节奏还不同步。
  */
 
+import { isScrollLocked } from '@/utils/scrollLock';
+
 /** 拉出的阻尼系数：手指走 100px → sqrt(100*22)=47px，走 300px → 81px */
 const RESIST_K = 22;
 /** 拉伸封顶，再拉就像整页被拽走 */
@@ -690,6 +692,7 @@ function onTouchStart(event: TouchEvent) {
   if (
     !event.touches
     || event.touches.length !== 1
+    || isScrollLocked()
     || isExemptTouch(event)
     || keyboardOpen()
     || isTurning()
@@ -807,7 +810,7 @@ function onTouchCancel() {
 }
 
 function onScroll() {
-  if (fling && !touching && !keyboardOpen()) checkFling();
+  if (fling && !touching && !keyboardOpen() && !isScrollLocked()) checkFling();
 }
 
 export function useContentBounce(): void {

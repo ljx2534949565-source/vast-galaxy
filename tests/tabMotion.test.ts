@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  GLASS_FADE_EASING,
+  GLASS_FADE_MS,
   POSE,
   TAB_SETTLE_EASING,
+  createTabScrollMemory,
   dampBeyond,
   panelOpacity,
   pillBlendProgress,
@@ -261,5 +264,40 @@ describe('4 Tab 跨格摆位与遮罩一致性（span=1/2/3）', () => {
     expect(transitionSurfaceOpacity(0)).toBe(0);
     expect(transitionSurfaceOpacity(1)).toBe(0);
     expect(transitionSurfaceOpacity(1.5 / 3)).toBeCloseTo(0.14, 4);
+  });
+});
+
+describe('v6.2.5 毛玻璃 750ms 过渡契约与全 Tab 独立滚动记忆', () => {
+  it('独立毛玻璃底板层过渡时长为 750ms 且使用统一缓动曲线', () => {
+    expect(GLASS_FADE_MS).toBe(750);
+    expect(GLASS_FADE_EASING).toBe('cubic-bezier(0.22, 1, 0.36, 1)');
+  });
+
+  it('单词主页(tab 0)与 AI/收藏/音乐平等拥有独立 scrollTop 记忆，互不污染', () => {
+    const memo = createTabScrollMemory();
+    expect(memo.get(0)).toBe(0);
+    expect(memo.get(1)).toBe(0);
+
+    // 主页滚动到 680px 后切去 AI（AI 滚到底部 2800px），切回主页严格还原 680px
+    memo.save(0, 680.4);
+    memo.save(1, 2800);
+    memo.save(3, 420);
+    memo.save(2, 190);
+
+    expect(memo.get(0)).toBe(680);
+    expect(memo.get(1)).toBe(2800);
+    expect(memo.get(3)).toBe(420);
+    expect(memo.get(2)).toBe(190);
+
+    // 负数与 NaN 被安全钳制到 0，不影响其他 Tab
+    memo.save(1, -50);
+    memo.save(2, Number.NaN);
+    expect(memo.get(1)).toBe(0);
+    expect(memo.get(2)).toBe(0);
+    expect(memo.get(0)).toBe(680);
+
+    memo.clear(1);
+    expect(memo.get(1)).toBe(0);
+    expect(memo.get(0)).toBe(680);
   });
 });

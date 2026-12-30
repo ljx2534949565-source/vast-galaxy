@@ -49,7 +49,7 @@ vi.mock('@/utils/webSearch', async (importOriginal) => {
   };
 });
 
-const { getExamPresets } = await import('@/utils/storage');
+const { getExamPresets, getLoreCards } = await import('@/utils/storage');
 const { useExamStore } = await import('@/stores/exam');
 const { useLabStore } = await import('@/stores/lab');
 const { useSettingsStore } = await import('@/stores/settings');
@@ -525,5 +525,89 @@ describe('exam store 后台状态机、精批未读红点、截断续写与多�
     const removed = exam.clearAutoCachedLoreCards();
     expect(removed).toBe(2);
     expect(exam.loreCards.map((c) => c.keyword)).toEqual(['凉宫春日']);
+  });
+
+  it('随机摇后手动改主角（如「泉此方」）清除随机标记，联网查设真实落盘并保持提示横幅与列表严格一致', async () => {
+    const exam = useExamStore();
+    const lab = useLabStore();
+    const settings = useSettingsStore();
+    exam.init();
+    lab.init();
+    settings.aiFeatures.webSearchLore = true;
+    lab.setNetwork(true);
+    lab.saveCloudProfile({
+      name: 'Cloud',
+      apiKey: 'sk-test-konata-key-1234',
+      apiBase: 'https://api.example.com/v1',
+      model: 'gpt-4o-mini'
+    });
+
+    resolveLoreWithCacheMock.mockResolvedValueOnce({
+      created: true,
+      card: {
+        id: 'lore_web_konata_1',
+        keyword: '泉此方',
+        summary: '《幸运☆星》主角，热爱二次元与游戏文化，吐槽犀利但脑洞极快。',
+        source: 'web',
+        updatedAt: Date.now()
+      }
+    });
+    streamChatMock.mockResolvedValueOnce({
+      ok: true,
+      text: '{"title":"Konata Policy Essay","sourceParagraph":"Cultural fandom reshapes local retail.","referenceTranslation":"粉丝文化重塑本地零售。"}',
+      truncated: false
+    });
+
+    // 随机摇出默认世界观后，用户手动将主角改为「泉此方」（fromRandomRoll 已清除）
+    const res = await exam.startBackgroundGenerate({
+      examType: 'translation',
+      config: {
+        ...DEFAULT_EXAM_CUSTOM_CONFIG,
+        protagonist: '泉此方',
+        worldview: '大都市公共交通调度与独立算法审计制度', // 未改动的随机种子，不应混入角色卡库
+        fromRandomRoll: false
+      }
+    });
+
+    expect(res.status).toBe('done');
+    // 仅对用户手动指定的「泉此方」联网查设，未改动的随机世界观不污染
+    expect(resolveLoreWithCacheMock).toHaveBeenCalledTimes(1);
+    expect(resolveLoreWithCacheMock.mock.calls[0][0].keyword).toBe('泉此方');
+    // 必须真实写入并持久化到角色设定卡列表
+    const storedCard = exam.loreCards.find((c) => c.keyword === '泉此方');
+    expect(storedCard).toBeDefined();
+    expect(getLoreCards().some((c) => c.keyword === '泉此方')).toBe(true);
+    // 横幅数据与列表严格一致：每条 lastAutoLoreCards 都在 exam.loreCards 中可见
+    expect(exam.lastAutoLoreCards).toHaveLength(1);
+    expect(exam.lastAutoLoreCards[0].id).toBe(storedCard!.id);
+
+    // 边界验证：若联网结果因摘要为空无法落盘，严禁向 lastAutoLoreCards 发出虚假收录提示
+    resolveLoreWithCacheMock.mockResolvedValueOnce({
+      created: true,
+      card: {
+        id: 'lore_web_empty_1',
+        keyword: '无效空卡',
+        summary: '   ',
+        source: 'web',
+        updatedAt: Date.now()
+      }
+    });
+    streamChatMock.mockResolvedValueOnce({
+      ok: true,
+      text: '{"title":"Empty Lore Guard","sourceParagraph":"Short academic paragraph.","referenceTranslation":"简短学术段落。"}',
+      truncated: false
+    });
+
+    const guardRes = await exam.startBackgroundGenerate({
+      examType: 'translation',
+      config: {
+        ...DEFAULT_EXAM_CUSTOM_CONFIG,
+        protagonist: '无效空卡',
+        worldview: ''
+      }
+    });
+    expect(guardRes.status).toBe('done');
+    expect(exam.loreCards.some((c) => c.keyword === '无效空卡')).toBe(false);
+    expect(exam.lastAutoLoreCards).toEqual([]);
   });
 });

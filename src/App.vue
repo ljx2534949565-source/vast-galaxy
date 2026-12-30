@@ -381,10 +381,11 @@ html[data-theme="dark"] .primary-button { color: var(--accent-contrast); }
    .page-content 这个内部容器自己滚；输入条仍 fixed 相对视口，没有 window
    滚动就没有任何东西能带着它漂。弹窗是 fixed 且不在这个容器里，不受影响。
    --keyboard-height 由原生 IME inset / H5 visualViewport 实时写入。 */
-/* ── 引用计数滚动锁（配合 src/utils/scrollLock.ts 阻断底层滚动穿透） ── */
+/* ── 引用计数滚动锁（配合 src/utils/scrollLock.ts 阻断底层滚动穿透） ──
+   严禁对 html / body 施加 overflow: hidden 或 position: fixed，避免 Android WebView
+   在打开阅读点词抽屉或半屏弹窗时重排把底层正文瞬间归零跳顶；由 scrollLock.ts 事件级精准拦截穿透。 */
 html.overlay-scroll-locked,
 html.overlay-scroll-locked body {
-  overflow: hidden !important;
   overscroll-behavior: none !important;
 }
 html.keyboard-open .nav-layer {

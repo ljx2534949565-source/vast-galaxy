@@ -212,7 +212,8 @@
             maxlength="120"
             placeholder="例如：近未来城市算法审计 / 传统博物馆数字化转型"
             aria-label="世界观"
-            @input="form.fromRandomRoll = false"
+            @input="onManualRoleEdit"
+            @change="onManualRoleEdit"
           />
 
           <text class="ecm-label ecm-label-gap">主角 / 切入对象（选填）</text>
@@ -222,7 +223,8 @@
             maxlength="60"
             placeholder="例如：公共政策研究员林然 / 策展人周明"
             aria-label="主角"
-            @input="form.fromRandomRoll = false"
+            @input="onManualRoleEdit"
+            @change="onManualRoleEdit"
           />
 
           <text class="ecm-label ecm-label-gap">核心冲突 / 情节梗概（选填）</text>
@@ -610,12 +612,12 @@ const unmatchedWebHint = computed(() => {
   if (unmatchedKeywords.value.length === 0) return '';
   const joined = unmatchedKeywords.value.map((k) => `「${k}」`).join('、');
   if (webSearchReady.value) {
-    return `输入框中的 ${joined} 仅作本次临时联网参考，不会自动混入自定义角色卡库（如需长期复用请点「+ 新建」）。`;
+    return `出题时将联网查设 ${joined} 并自动收录至你的角色设定卡库，方便后续复用。`;
   }
   if (settings.aiFeatures.webSearchLore !== true) {
-    return `输入框中的 ${joined} 未命中自定义角色卡（可点「+ 新建」长期保存）。`;
+    return `输入框中的 ${joined} 未命中自定义角色卡（可点「+ 新建」手动保存，或开启联网查设自动收录）。`;
   }
-  return `输入框中的 ${joined} 未命中自定义角色卡（可点「+ 新建」长期保存，或开启联网查设作当次临时参考）。`;
+  return `输入框中的 ${joined} 未命中自定义角色卡（可点「+ 新建」手动保存，或开启联网查设自动收录）。`;
 });
 
 const loreStatus = computed<{ kind: 'hit' | 'ready' | 'warn'; tag: string; text: string }>(() => {
@@ -625,8 +627,10 @@ const loreStatus = computed<{ kind: 'hit' | 'ready' | 'warn'; tag: string; text:
       kind: 'hit',
       tag: hasUnmatched ? '已选角色卡 · 混合' : '自定义角色卡就绪',
       text: hasUnmatched
-        ? `已选用 ${effectiveLoreCards.value.length} 张自定义角色卡，其余输入仅作本次临时参考。`
-        : `已选用 ${effectiveLoreCards.value.length} 张自定义角色卡，本次出题零联网消耗。`
+        ? (webSearchReady.value
+          ? `已选用 ${effectiveLoreCards.value.length} 张角色卡，其余自定义输入将联网查设并收录入库。`
+          : `已选用 ${effectiveLoreCards.value.length} 张角色卡，其余输入仅作本次出题参考。`)
+        : `已选用 ${effectiveLoreCards.value.length} 张角色卡，本次出题零联网消耗。`
     };
   }
   if (isTempRandomForm.value) {
@@ -640,20 +644,20 @@ const loreStatus = computed<{ kind: 'hit' | 'ready' | 'warn'; tag: string; text:
     return {
       kind: 'ready',
       tag: '自定义角色卡库',
-      text: '此处仅保存你手动新建的角色设定；勾选下方卡片即可注入出题上下文。'
+      text: '此处保存你新建或主动指定联网收录的角色设定；勾选下方卡片即可注入出题上下文。'
     };
   }
   if (webSearchReady.value) {
     return {
       kind: 'ready',
-      tag: '临时联网参考',
-      text: '将仅作本次临时联网参考，不会自动写入你的角色卡库。'
+      tag: '联网查设并收录',
+      text: '已识别自定义主角/世界观，出题时将联网查设并自动写入你的角色设定卡库。'
     };
   }
   return {
     kind: 'warn',
     tag: '仅本次生效',
-    text: '当前设定仅用于本次出题；如需长期保留角色，请点右上角「+ 新建」。'
+    text: '当前设定仅用于本次出题；如需长期保留角色，请点右上角「+ 新建」或开启联网查设。'
   };
 });
 
@@ -680,21 +684,44 @@ function filterValidLoreIds(ids?: string[]): string[] {
   return out;
 }
 
+let syncingForm = false;
+
+function onManualRoleEdit() {
+  if (syncingForm) return;
+  form.fromRandomRoll = false;
+}
+
+watch(
+  () => [form.protagonist, form.worldview] as const,
+  () => {
+    if (syncingForm) return;
+    if (form.fromRandomRoll) {
+      form.fromRandomRoll = false;
+    }
+  },
+  { flush: 'sync' }
+);
+
 function applyConfigToForm(cfg?: ExamCustomConfig | null) {
-  const source = cfg || DEFAULT_EXAM_CUSTOM_CONFIG;
-  form.style = source.style || DEFAULT_EXAM_CUSTOM_CONFIG.style;
-  form.topic = source.topic || DEFAULT_EXAM_CUSTOM_CONFIG.topic;
-  form.worldview = source.worldview || '';
-  form.protagonist = source.protagonist || '';
-  form.plot = source.plot || '';
-  form.embedMistakes = typeof source.embedMistakes === 'boolean' ? source.embedMistakes : true;
-  form.fromRandomRoll = source.fromRandomRoll === true;
-  form.selectedLoreCardIds = filterValidLoreIds(source.selectedLoreCardIds);
-  form.clozeBlankCount = source.clozeBlankCount === 20 ? 20 : 10;
-  form.newTypeSubtype = source.newTypeSubtype === 'matching' ? 'matching' : 'headings';
-  form.writingPart = source.writingPart === 'small' ? 'small' : 'big';
-  form.writingGenre = source.writingGenre || WRITING_GENRE_OPTIONS[0];
-  form.chartType = source.chartType || 'bar';
+  syncingForm = true;
+  try {
+    const source = cfg || DEFAULT_EXAM_CUSTOM_CONFIG;
+    form.style = source.style || DEFAULT_EXAM_CUSTOM_CONFIG.style;
+    form.topic = source.topic || DEFAULT_EXAM_CUSTOM_CONFIG.topic;
+    form.worldview = source.worldview || '';
+    form.protagonist = source.protagonist || '';
+    form.plot = source.plot || '';
+    form.embedMistakes = typeof source.embedMistakes === 'boolean' ? source.embedMistakes : true;
+    form.fromRandomRoll = source.fromRandomRoll === true;
+    form.selectedLoreCardIds = filterValidLoreIds(source.selectedLoreCardIds);
+    form.clozeBlankCount = source.clozeBlankCount === 20 ? 20 : 10;
+    form.newTypeSubtype = source.newTypeSubtype === 'matching' ? 'matching' : 'headings';
+    form.writingPart = source.writingPart === 'small' ? 'small' : 'big';
+    form.writingGenre = source.writingGenre || WRITING_GENRE_OPTIONS[0];
+    form.chartType = source.chartType || 'bar';
+  } finally {
+    syncingForm = false;
+  }
 }
 
 function snapshotForm(): ExamCustomConfig {

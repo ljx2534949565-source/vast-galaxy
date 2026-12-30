@@ -103,18 +103,18 @@
         </button>
       </view>
 
-      <!-- 联网自动收录设定卡提示条 -->
+      <!-- 联网自动收录设定卡提示条（仅当卡片已在角色设定卡列表中真实可见时展示） -->
       <view
-        v-if="recentWebLoreCards.length > 0"
+        v-if="visibleRecentWebLoreCards.length > 0"
         class="exam-lore-toast-banner glass-card"
         role="status"
       >
         <button
           class="exam-lore-toast-main"
-          @click="openLoreManager(recentWebLoreCards[0].id)"
+          @click="openLoreManager(visibleRecentWebLoreCards[0].id)"
         >
           <text class="exam-lore-toast-text">
-            🌐 已联网收录设定卡「{{ recentWebLoreCards.map((c) => c.keyword).join('、') }}」· 点此查看
+            🌐 已联网收录设定卡「{{ visibleRecentWebLoreCards.map((c) => c.keyword).join('、') }}」· 点此查看
           </text>
         </button>
         <button
@@ -1605,6 +1605,11 @@ const loreKeywordDraft = ref('');
 const loreSummaryDraft = ref('');
 const highlightedLoreId = ref('');
 const recentWebLoreCards = ref<LoreCard[]>([]);
+const visibleRecentWebLoreCards = computed<LoreCard[]>(() =>
+  recentWebLoreCards.value.filter((card) =>
+    exam.loreCards.some((live) => live.id === card.id)
+  )
+);
 
 // 生成管线状态（全部托管在 exam store，退出本页绝不中止）
 const generating = computed(() => exam.generating);
@@ -2520,8 +2525,11 @@ async function runGenerate(rawConfig: ExamCustomConfig) {
   // 页面卸载或切离后绝不吞掉未读红点，也不触发僵尸闭包切页或 toast
   if (!pageMounted) return;
   currentPromptText.value = exam.generatingPromptText || currentPromptText.value;
-  if (exam.lastAutoLoreCards.length > 0) {
-    recentWebLoreCards.value = [...exam.lastAutoLoreCards];
+  const persistedBannerCards = exam.lastAutoLoreCards.filter((card) =>
+    exam.loreCards.some((live) => live.id === card.id)
+  );
+  if (persistedBannerCards.length > 0) {
+    recentWebLoreCards.value = persistedBannerCards;
   }
   if (outcome.status === 'need_import') {
     importModalOpen.value = true;
@@ -2551,6 +2559,12 @@ async function retryLastGenerate() {
   });
   if (!pageMounted) return;
   currentPromptText.value = exam.generatingPromptText || currentPromptText.value;
+  const retryBannerCards = exam.lastAutoLoreCards.filter((card) =>
+    exam.loreCards.some((live) => live.id === card.id)
+  );
+  if (retryBannerCards.length > 0) {
+    recentWebLoreCards.value = retryBannerCards;
+  }
   if (outcome.status === 'need_import') {
     importModalOpen.value = true;
     uni.showToast({ title: '暂无可用 AI 引擎，已打开 Prompt 供外部出题导入', icon: 'none', duration: 2800 });

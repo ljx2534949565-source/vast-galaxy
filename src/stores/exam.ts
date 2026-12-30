@@ -1189,12 +1189,14 @@ export const useExamStore = defineStore('exam', {
           maxTotalChars: selectedChannel === 'local' ? 360 : 600
         };
 
-        // 1. 净化角色设定卡策略：
-        //    - 「角色卡」库仅保存用户主动新建/手动收藏的自定义角色，绝不自动写入随机摇梗或自动联网结果；
-        //    - 随机摇梗（fromRandomRoll 或命中 RANDOM_SCENARIO_SEEDS）仅作当次临时上下文，跳过自动联网与入库；
-        //    - 用户手动输入的非随机关键词若开启联网查设，仅作当次临时参考，绝不自动污染 this.loreCards。
+        // 1. 角色设定卡一致性策略：
+        //    - 纯「随机摇梗」（fromRandomRoll === true 且用户未手动改主角/世界观）仅作当次临时上下文，
+        //      跳过自动联网与入库，严禁污染角色设定卡库；
+        //    - 只要用户主动指定或手动改写了非随机主角/世界观（如随机摇后手动改主角为「泉此方」），
+        //      开启联网查设后真实写入并持久化到 this.loreCards；
+        //    - 一致性铁律：仅当设定卡已真实落盘并在 this.loreCards 列表中可见时，才写入 lastAutoLoreCards 供横幅提示。
         const loreCards: LoreCard[] = [...resolveSelectedLoreCards(this.loreCards, config)];
-        const fetchedLoreCards: LoreCard[] = [];
+        const persistedAutoLoreCards: LoreCard[] = [];
         const pushCard = (card: LoreCard | null) => {
           if (!card) return;
           const kwKey = card.keyword.trim().toLowerCase();
@@ -1225,13 +1227,30 @@ export const useExamStore = defineStore('exam', {
           }
           if (!allowWeb) continue;
           try {
-            this.generatingStatus = `正在临时联网查设「${keyword}」…`;
+            this.generatingStatus = `正在联网查设并收录「${keyword}」…`;
             const resolved = await resolveLoreWithCache({ keyword, cards: this.loreCards, config: wsConfig });
             if (resolved.card) {
-              // 仅用于本次出题上下文，严禁自动持久化写入用户自定义角色卡库
-              pushCard(resolved.card);
-              if (resolved.created && !fetchedLoreCards.some((c) => c.id === resolved.card!.id)) {
-                fetchedLoreCards.push(resolved.card);
+              if (resolved.created) {
+                const saved = this.upsertLoreCard({
+                  id: resolved.card.id,
+                  keyword: resolved.card.keyword,
+                  summary: resolved.card.summary,
+                  source: 'web'
+                });
+                const visibleInStore = saved
+                  ? this.loreCards.find((c) => c.id === saved.id) ?? null
+                  : null;
+                if (visibleInStore) {
+                  pushCard(visibleInStore);
+                  if (!persistedAutoLoreCards.some((c) => c.id === visibleInStore.id)) {
+                    persistedAutoLoreCards.push(visibleInStore);
+                  }
+                } else {
+                  // 若落盘失败，仅作本次出题参考，绝不加入 lastAutoLoreCards 发出虚假收录提示
+                  pushCard(resolved.card);
+                }
+              } else {
+                pushCard(resolved.card);
               }
             }
           } catch {
@@ -1239,7 +1258,7 @@ export const useExamStore = defineStore('exam', {
           }
         }
         if (token !== examGenSeq) return { status: 'cancelled' };
-        if (fetchedLoreCards.length > 0) this.lastAutoLoreCards = fetchedLoreCards;
+        if (persistedAutoLoreCards.length > 0) this.lastAutoLoreCards = persistedAutoLoreCards;
 
         // 2. 防重黑名单与结构轮换
         const blacklist = settings.aiFeatures.examAntiRepeat
