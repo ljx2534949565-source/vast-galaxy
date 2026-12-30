@@ -930,7 +930,7 @@ function confirmImport() {
   border-color: rgba(var(--accent-rgb), .32);
   background:
     radial-gradient(110% 140% at 0% 0%, rgba(var(--accent-rgb), .18), transparent 58%),
-    linear-gradient(135deg, rgba(var(--accent-2-rgb), .12), transparent 64%);
+    linear-gradient(135deg, rgba(var(--accent-2-rgb), .12), var(--surface) 64%);
   --fade-delay: 410ms;
   transition: transform 120ms ease;
 }
@@ -1461,14 +1461,14 @@ html.is-tablet.is-landscape .board-copy { display: none; }
   background:
     radial-gradient(110% 140% at 0% 0%, rgba(96, 140, 255, .20), transparent 58%),
     radial-gradient(90% 120% at 100% 100%, rgba(192, 132, 252, .16), transparent 62%),
-    linear-gradient(135deg, rgba(16, 28, 60, .20), transparent 66%);
+    linear-gradient(135deg, rgba(16, 28, 60, .20), var(--surface) 66%);
 }
 .words-panel .emergency-entry {
   --fade-delay: 435ms;
   border-color: rgba(235, 112, 92, .34);
   background:
     radial-gradient(110% 140% at 0% 0%, rgba(240, 118, 92, .18), transparent 58%),
-    linear-gradient(135deg, rgba(245, 164, 78, .12), transparent 66%);
+    linear-gradient(135deg, rgba(245, 164, 78, .12), var(--surface) 66%);
 }
 .words-panel .exam-entry {
   --fade-delay: 450ms;
@@ -1476,7 +1476,7 @@ html.is-tablet.is-landscape .board-copy { display: none; }
   background:
     radial-gradient(110% 140% at 0% 0%, rgba(67, 182, 141, .18), transparent 58%),
     radial-gradient(90% 120% at 100% 100%, rgba(var(--accent-rgb), .12), transparent 62%),
-    linear-gradient(135deg, rgba(67, 182, 141, .08), transparent 66%);
+    linear-gradient(135deg, rgba(67, 182, 141, .08), var(--surface) 66%);
 }
 .words-panel .favorites-entry.is-compact {
   --fade-delay: 465ms;
@@ -1485,7 +1485,7 @@ html.is-tablet.is-landscape .board-copy { display: none; }
   gap: 12rpx;
   border-radius: 20rpx;
   border-color: rgba(245, 158, 11, .28);
-  background: linear-gradient(135deg, rgba(245, 158, 11, .10), transparent 72%);
+  background: linear-gradient(135deg, rgba(245, 158, 11, .10), var(--surface) 72%);
 }
 .words-panel .favorites-entry.is-compact .favorites-entry-icon {
   width: 44rpx;
@@ -1675,7 +1675,7 @@ html.has-photo.photo-dark .words-panel .starmap-entry {
   background:
     radial-gradient(110% 140% at 0% 0%, rgba(96, 140, 255, .24), transparent 58%),
     radial-gradient(90% 120% at 100% 100%, rgba(192, 132, 252, .18), transparent 62%),
-    linear-gradient(135deg, rgba(16, 28, 60, .46), transparent 66%);
+    linear-gradient(135deg, rgba(16, 28, 60, .46), var(--surface) 66%);
 }
 html[data-theme="dark"] .words-panel .exam-entry,
 html.has-photo.photo-dark .words-panel .exam-entry {
@@ -1683,7 +1683,7 @@ html.has-photo.photo-dark .words-panel .exam-entry {
   background:
     radial-gradient(110% 140% at 0% 0%, rgba(67, 182, 141, .22), transparent 58%),
     radial-gradient(90% 120% at 100% 100%, rgba(var(--accent-rgb), .16), transparent 62%),
-    linear-gradient(135deg, rgba(14, 42, 36, .42), transparent 66%);
+    linear-gradient(135deg, rgba(14, 42, 36, .42), var(--surface) 66%);
 }
 html[data-theme="dark"] .words-panel .favorites-entry,
 html.has-photo.photo-dark .words-panel .favorites-entry {
@@ -1691,7 +1691,7 @@ html.has-photo.photo-dark .words-panel .favorites-entry {
   background:
     radial-gradient(110% 140% at 0% 0%, rgba(245, 158, 11, .22), transparent 58%),
     radial-gradient(90% 120% at 100% 100%, rgba(168, 85, 247, .16), transparent 62%),
-    linear-gradient(135deg, rgba(46, 28, 12, .44), transparent 66%);
+    linear-gradient(135deg, rgba(46, 28, 12, .44), var(--surface) 66%);
 }
 html[data-theme="dark"] .words-panel .starmap-entry-tag,
 html.has-photo.photo-dark .words-panel .starmap-entry-tag {
@@ -1842,7 +1842,7 @@ html.glass-off .words-panel .favorites-entry {
   background:
     radial-gradient(110% 140% at 0% 0%, rgba(56, 189, 248, .22), transparent 58%),
     radial-gradient(90% 120% at 100% 100%, rgba(37, 99, 235, .14), transparent 62%),
-    linear-gradient(135deg, rgba(14, 165, 233, .12), transparent 66%);
+    linear-gradient(135deg, rgba(14, 165, 233, .12), var(--surface) 66%);
   box-shadow:
     10rpx 14rpx 34rpx var(--shadow-dark),
     0 8rpx 22rpx -12rpx rgba(14, 165, 233, .30),
@@ -1868,7 +1868,7 @@ html.glass-off .words-panel .favorites-entry {
   background:
     radial-gradient(110% 140% at 0% 0%, rgba(45, 212, 191, .20), transparent 58%),
     radial-gradient(90% 120% at 100% 100%, rgba(6, 182, 212, .14), transparent 62%),
-    linear-gradient(135deg, rgba(6, 182, 212, .11), transparent 66%);
+    linear-gradient(135deg, rgba(6, 182, 212, .11), var(--surface) 66%);
   box-shadow:
     10rpx 14rpx 34rpx var(--shadow-dark),
     0 8rpx 22rpx -12rpx rgba(6, 182, 212, .28),
@@ -1889,7 +1889,7 @@ html.glass-off .words-panel .favorites-entry {
   background:
     radial-gradient(110% 140% at 0% 0%, rgba(249, 115, 22, .20), transparent 58%),
     radial-gradient(90% 120% at 100% 100%, rgba(234, 88, 12, .14), transparent 62%),
-    linear-gradient(135deg, rgba(249, 115, 22, .11), transparent 66%);
+    linear-gradient(135deg, rgba(249, 115, 22, .11), var(--surface) 66%);
   box-shadow:
     10rpx 14rpx 34rpx var(--shadow-dark),
     0 8rpx 22rpx -12rpx rgba(249, 115, 22, .30),
@@ -1915,7 +1915,7 @@ html.glass-off .words-panel .favorites-entry {
   background:
     radial-gradient(110% 140% at 0% 0%, rgba(251, 191, 36, .22), transparent 58%),
     radial-gradient(90% 120% at 100% 100%, rgba(217, 119, 6, .14), transparent 62%),
-    linear-gradient(135deg, rgba(245, 158, 11, .11), transparent 66%);
+    linear-gradient(135deg, rgba(245, 158, 11, .11), var(--surface) 66%);
   box-shadow:
     10rpx 14rpx 34rpx var(--shadow-dark),
     0 8rpx 22rpx -12rpx rgba(245, 158, 11, .28),
@@ -1937,7 +1937,7 @@ html.has-photo.photo-dark .words-panel .entry.glass-card.action-review {
   background:
     radial-gradient(110% 140% at 0% 0%, rgba(56, 189, 248, .24), transparent 58%),
     radial-gradient(90% 120% at 100% 100%, rgba(37, 99, 235, .18), transparent 62%),
-    linear-gradient(135deg, rgba(12, 42, 74, .46), transparent 66%);
+    linear-gradient(135deg, rgba(12, 42, 74, .46), var(--surface) 66%);
   box-shadow:
     10rpx 14rpx 34rpx var(--shadow-dark),
     0 8rpx 24rpx -12rpx rgba(56, 189, 248, .26),
@@ -1949,7 +1949,7 @@ html.has-photo.photo-dark .words-panel .entry.glass-card.action-words {
   background:
     radial-gradient(110% 140% at 0% 0%, rgba(45, 212, 191, .22), transparent 58%),
     radial-gradient(90% 120% at 100% 100%, rgba(6, 182, 212, .18), transparent 62%),
-    linear-gradient(135deg, rgba(10, 46, 54, .46), transparent 66%);
+    linear-gradient(135deg, rgba(10, 46, 54, .46), var(--surface) 66%);
   box-shadow:
     10rpx 14rpx 34rpx var(--shadow-dark),
     0 8rpx 24rpx -12rpx rgba(45, 212, 191, .24),
@@ -1961,7 +1961,7 @@ html.has-photo.photo-dark .words-panel .entry.glass-card.action-mistakes {
   background:
     radial-gradient(110% 140% at 0% 0%, rgba(249, 115, 22, .24), transparent 58%),
     radial-gradient(90% 120% at 100% 100%, rgba(234, 88, 12, .18), transparent 62%),
-    linear-gradient(135deg, rgba(58, 24, 10, .46), transparent 66%);
+    linear-gradient(135deg, rgba(58, 24, 10, .46), var(--surface) 66%);
   box-shadow:
     10rpx 14rpx 34rpx var(--shadow-dark),
     0 8rpx 24rpx -12rpx rgba(251, 146, 60, .26),
@@ -1973,7 +1973,7 @@ html.has-photo.photo-dark .words-panel .entry.glass-card.action-quiz {
   background:
     radial-gradient(110% 140% at 0% 0%, rgba(245, 158, 11, .24), transparent 58%),
     radial-gradient(90% 120% at 100% 100%, rgba(217, 119, 6, .18), transparent 62%),
-    linear-gradient(135deg, rgba(52, 34, 8, .46), transparent 66%);
+    linear-gradient(135deg, rgba(52, 34, 8, .46), var(--surface) 66%);
   box-shadow:
     10rpx 14rpx 34rpx var(--shadow-dark),
     0 8rpx 24rpx -12rpx rgba(251, 191, 36, .24),
@@ -2007,7 +2007,7 @@ html.glass-liquid .words-panel .entry.glass-card.action-review {
   background:
     linear-gradient(135deg, rgba(255, 255, 255, .28), rgba(255, 255, 255, .04) 46%, rgba(56, 189, 248, .12)),
     radial-gradient(110% 140% at 0% 0%, rgba(56, 189, 248, .22), transparent 60%),
-    linear-gradient(135deg, rgba(14, 165, 233, .12), transparent 68%);
+    linear-gradient(135deg, rgba(14, 165, 233, .12), var(--surface) 68%);
   box-shadow:
     10rpx 14rpx 34rpx var(--shadow-dark),
     0 8rpx 24rpx -12rpx rgba(14, 165, 233, .28),
@@ -2019,7 +2019,7 @@ html.glass-liquid .words-panel .entry.glass-card.action-words {
   background:
     linear-gradient(135deg, rgba(255, 255, 255, .28), rgba(255, 255, 255, .04) 46%, rgba(45, 212, 191, .12)),
     radial-gradient(110% 140% at 0% 0%, rgba(45, 212, 191, .20), transparent 60%),
-    linear-gradient(135deg, rgba(6, 182, 212, .11), transparent 68%);
+    linear-gradient(135deg, rgba(6, 182, 212, .11), var(--surface) 68%);
   box-shadow:
     10rpx 14rpx 34rpx var(--shadow-dark),
     0 8rpx 24rpx -12rpx rgba(6, 182, 212, .26),
@@ -2031,7 +2031,7 @@ html.glass-liquid .words-panel .entry.glass-card.action-mistakes {
   background:
     linear-gradient(135deg, rgba(255, 255, 255, .28), rgba(255, 255, 255, .04) 46%, rgba(249, 115, 22, .12)),
     radial-gradient(110% 140% at 0% 0%, rgba(249, 115, 22, .20), transparent 60%),
-    linear-gradient(135deg, rgba(249, 115, 22, .11), transparent 68%);
+    linear-gradient(135deg, rgba(249, 115, 22, .11), var(--surface) 68%);
   box-shadow:
     10rpx 14rpx 34rpx var(--shadow-dark),
     0 8rpx 24rpx -12rpx rgba(249, 115, 22, .28),
@@ -2043,7 +2043,7 @@ html.glass-liquid .words-panel .entry.glass-card.action-quiz {
   background:
     linear-gradient(135deg, rgba(255, 255, 255, .28), rgba(255, 255, 255, .04) 46%, rgba(245, 158, 11, .12)),
     radial-gradient(110% 140% at 0% 0%, rgba(251, 191, 36, .22), transparent 60%),
-    linear-gradient(135deg, rgba(245, 158, 11, .11), transparent 68%);
+    linear-gradient(135deg, rgba(245, 158, 11, .11), var(--surface) 68%);
   box-shadow:
     10rpx 14rpx 34rpx var(--shadow-dark),
     0 8rpx 24rpx -12rpx rgba(245, 158, 11, .28),
@@ -2057,7 +2057,7 @@ html.glass-liquid.has-photo.photo-dark .words-panel .entry.glass-card.action-rev
   background:
     linear-gradient(135deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .02) 46%, rgba(56, 189, 248, .10)),
     radial-gradient(110% 140% at 0% 0%, rgba(56, 189, 248, .22), transparent 60%),
-    linear-gradient(135deg, rgba(12, 42, 74, .34), transparent 68%);
+    linear-gradient(135deg, rgba(12, 42, 74, .34), var(--surface) 68%);
 }
 html.glass-liquid[data-theme="dark"] .words-panel .entry.glass-card.action-words,
 html.glass-liquid.has-photo.photo-dark .words-panel .entry.glass-card.action-words {
@@ -2065,7 +2065,7 @@ html.glass-liquid.has-photo.photo-dark .words-panel .entry.glass-card.action-wor
   background:
     linear-gradient(135deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .02) 46%, rgba(45, 212, 191, .10)),
     radial-gradient(110% 140% at 0% 0%, rgba(45, 212, 191, .20), transparent 60%),
-    linear-gradient(135deg, rgba(10, 46, 54, .34), transparent 68%);
+    linear-gradient(135deg, rgba(10, 46, 54, .34), var(--surface) 68%);
 }
 html.glass-liquid[data-theme="dark"] .words-panel .entry.glass-card.action-mistakes,
 html.glass-liquid.has-photo.photo-dark .words-panel .entry.glass-card.action-mistakes {
@@ -2073,7 +2073,7 @@ html.glass-liquid.has-photo.photo-dark .words-panel .entry.glass-card.action-mis
   background:
     linear-gradient(135deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .02) 46%, rgba(249, 115, 22, .10)),
     radial-gradient(110% 140% at 0% 0%, rgba(249, 115, 22, .22), transparent 60%),
-    linear-gradient(135deg, rgba(58, 24, 10, .34), transparent 68%);
+    linear-gradient(135deg, rgba(58, 24, 10, .34), var(--surface) 68%);
 }
 html.glass-liquid[data-theme="dark"] .words-panel .entry.glass-card.action-quiz,
 html.glass-liquid.has-photo.photo-dark .words-panel .entry.glass-card.action-quiz {
@@ -2081,7 +2081,7 @@ html.glass-liquid.has-photo.photo-dark .words-panel .entry.glass-card.action-qui
   background:
     linear-gradient(135deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .02) 46%, rgba(245, 158, 11, .10)),
     radial-gradient(110% 140% at 0% 0%, rgba(245, 158, 11, .22), transparent 60%),
-    linear-gradient(135deg, rgba(52, 34, 8, .34), transparent 68%);
+    linear-gradient(135deg, rgba(52, 34, 8, .34), var(--surface) 68%);
 }
 
 /* ── 关闭玻璃实色底适配（全主题保持 100% 不透明高对比 + 同色系描边与微光）── */

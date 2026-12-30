@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GLASS_FADE_EASING,
-  GLASS_FADE_MS,
   POSE,
   TAB_SETTLE_EASING,
   createTabScrollMemory,
   dampBeyond,
+  flatSlideTransform,
   panelOpacity,
   pillBlendProgress,
   poseTransform,
@@ -267,10 +266,15 @@ describe('4 Tab 跨格摆位与遮罩一致性（span=1/2/3）', () => {
   });
 });
 
-describe('v6.2.5 毛玻璃 750ms 过渡契约与全 Tab 独立滚动记忆', () => {
-  it('独立毛玻璃底板层过渡时长为 750ms 且使用统一缓动曲线', () => {
-    expect(GLASS_FADE_MS).toBe(750);
-    expect(GLASS_FADE_EASING).toBe('cubic-bezier(0.22, 1, 0.36, 1)');
+describe('v6.2.6 恒定玻璃纯 2D 平推摆位与全 Tab 独立滚动记忆', () => {
+  it('flatSlideTransform 严格输出纯 2D translate3d 水平平推，不含 rotateY / scale / Z 轴与 -0px', () => {
+    expect(flatSlideTransform(0, W)).toBe('translate3d(0px, 0, 0)');
+    expect(flatSlideTransform(1, W)).toBe(`translate3d(${W}px, 0, 0)`);
+    expect(flatSlideTransform(-1, W)).toBe(`translate3d(-${W}px, 0, 0)`);
+    expect(flatSlideTransform(0.5, 400)).toBe('translate3d(200px, 0, 0)');
+    expect(flatSlideTransform(-0.0001, W)).not.toContain('-0px');
+    expect(flatSlideTransform(0.4, W)).not.toContain('rotateY');
+    expect(flatSlideTransform(0.4, W)).not.toContain('scale');
   });
 
   it('单词主页(tab 0)与 AI/收藏/音乐平等拥有独立 scrollTop 记忆，互不污染', () => {

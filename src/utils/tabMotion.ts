@@ -96,12 +96,20 @@ export function shouldCommit(progress: number, speed: number, rule: TurnRule = T
   return progress >= rule.flickAt && speed >= rule.flickSpeed;
 }
 
+/**
+ * 纯 2D 水平平推摆位（无 rotateY / 无 perspective / 无 opacity 降级）：
+ * 左右滑切 Tab 全程维持用户当前「雾化与玻璃」参数不变，不创建 Backdrop Root，
+ * 彻底消除 Android WebView 3D 重采样导致的整屏闪空与卡片闪烁。
+ */
+export function flatSlideTransform(offset: number, width: number): string {
+  const safeOffset = Number.isFinite(offset) ? offset : 0;
+  const safeWidth = Number.isFinite(width) && width > 0 ? width : 0;
+  const x = round(safeOffset * safeWidth, 2);
+  return `translate3d(${x}px, 0, 0)`;
+}
+
 /** 统一舒缓减速曲线：平滑减速、零回弹抖动，页面与底栏胶囊共用 */
 export const TAB_SETTLE_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
-
-/** 独立毛玻璃底板层（全透明 ↔ 半透明毛玻璃）GPU opacity 过渡时长与缓动 */
-export const GLASS_FADE_MS = 750;
-export const GLASS_FADE_EASING = TAB_SETTLE_EASING;
 
 /**
  * 各 Tab 独立的滚动位置记忆器（涵盖单词主页 tab 0、AI tab 1、音乐 tab 2、收藏 tab 3）：

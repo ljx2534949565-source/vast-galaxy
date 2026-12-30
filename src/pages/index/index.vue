@@ -1,5 +1,5 @@
 <template>
-  <view class="page home-index-page" :class="{ 'has-nav': experimental, 'is-turning': turning, 'is-glass-dimmed': glassDimmed, 'has-entered': hasEntered }">
+  <view class="page home-index-page" :class="{ 'has-nav': experimental, 'is-turning': turning, 'has-entered': hasEntered }">
     <view
       class="tab-track"
       :class="{ 'is-turning': turning, 'is-returning': returning }"
@@ -45,8 +45,7 @@ import {
   TAB_SETTLE_EASING,
   createTabScrollMemory,
   dampBeyond,
-  panelOpacity,
-  poseTransform,
+  flatSlideTransform,
   settleMs,
   shouldCommit,
   spanMs
@@ -73,48 +72,15 @@ let savedSubPageScrollY = 0;
 let returnAnimTimer = 0;
 let enterMarkTimer = 0;
 
-/** 转场中：两个（跨格时三个）面板同时摆进 3D 场景，页面锁成一屏 */
+/** 转场中：相邻面板并排进入平面平推舞台，全程维持用户当前恒定玻璃参数 */
 const turning = ref(false);
-/** 独立毛玻璃底板层淡出/恢复态：滑动期间淡出至全透明，落定后以 750ms GPU opacity 平滑恢复 */
-const glassDimmed = ref(false);
-/** 需要以 3D 层显示的面板（tab 值） */
+/** 需要以平推层显示的面板（tab 值） */
 const liveTabs = ref<number[]>([]);
 /** 已经确定要翻过去、但 tab 还没提交：底栏胶囊提前跟着走 */
 const previewTab = ref<number | null>(null);
 
-let glassRestoreRaf1 = 0;
-let glassRestoreRaf2 = 0;
 let scrollRestoreRaf = 0;
 let scrollRestoreGuardOff: (() => void) | null = null;
-
-function cancelGlassRestore() {
-  if (glassRestoreRaf1 && typeof window !== 'undefined') {
-    window.cancelAnimationFrame(glassRestoreRaf1);
-  }
-  if (glassRestoreRaf2 && typeof window !== 'undefined') {
-    window.cancelAnimationFrame(glassRestoreRaf2);
-  }
-  glassRestoreRaf1 = 0;
-  glassRestoreRaf2 = 0;
-}
-
-function scheduleGlassRestore() {
-  cancelGlassRestore();
-  if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
-    glassDimmed.value = false;
-    return;
-  }
-  // 等面板回归平面文档流并完成首帧提交，再将独立毛玻璃底板从 opacity: 0 以 750ms 平滑恢复至 1
-  glassRestoreRaf1 = window.requestAnimationFrame(() => {
-    glassRestoreRaf1 = 0;
-    if (turning.value || turn) return;
-    glassRestoreRaf2 = window.requestAnimationFrame(() => {
-      glassRestoreRaf2 = 0;
-      if (turning.value || turn) return;
-      glassDimmed.value = false;
-    });
-  });
-}
 
 function cancelPendingScrollRestore() {
   if (scrollRestoreRaf && typeof window !== 'undefined') {
@@ -164,21 +130,22 @@ function restoreWindowScroll(targetY: number) {
   });
 }
 
-/* ── 独立毛玻璃底板层 GPU opacity 750ms 平滑转场 ──
-   每个面板内的 .glass-card 通过独立 ::before 承载毛玻璃与半透明底色；
-   严禁在 .is-turning 时暴力硬切 backdrop-filter: none ↔ blur(...) 或突跳 --surface，
-   仅通过 .is-glass-dimmed 控制 ::before 的 GPU opacity（750ms cubic-bezier(0.22, 1, 0.36, 1)）。 */
+/* ── 恒定玻璃参数 2D 平面平推转场（v6.2.6）──
+   严禁在横滑期间临时开关 backdrop-filter、改写 --surface、拆分 ::before 层或给面板设 opacity < 1：
+   让前后两页卡片 100% 保持用户当前设置页调好的玻璃 CSS 变量纯 2D translate3d 平推，
+   绝不反复拆建 WebView 合成层，彻底消除整屏闪空与卡片噼里啪啦闪烁。 */
 
 /**
- * 落地：面板回到文档流、页面解锁，随后柔和恢复毛玻璃底板不透明度。
+ * 落地：先让 Vue 原子切换 .is-on 并撤掉 .is-live/.is-turning，
+ * 在同一微任务 nextTick 内清理内联 transform 并校正滚动位置，杜绝 1 帧重叠或闪空。
  */
 function land(after?: () => void) {
   turning.value = false;
   liveTabs.value = [];
   turn = null;
   nextTick(() => {
+    clearPanels();
     after?.();
-    scheduleGlassRestore();
   });
 }
 
@@ -246,11 +213,9 @@ function panels(): HTMLElement[] {
   return Array.from(document.querySelectorAll('.tab-panel')) as HTMLElement[];
 }
 
-/** 把一个面板摆到 3D 场景里的 offset 位置 */
+/** 把一个面板摆到纯 2D 水平平推轨道的 offset 位置（严禁置 opacity < 1，避免创建 Backdrop Root） */
 function placePanel(el: HTMLElement, offset: number, width: number) {
-  el.style.transform = poseTransform(offset, width);
-  el.style.opacity = String(panelOpacity(offset));
-  // 越靠近镜头越靠上：换页时新页压在旧页上面，交界处不会闪（兼容 4 Tab 跨 3 格）
+  el.style.transform = flatSlideTransform(offset, width);
   el.style.zIndex = String(20 - Math.round(Math.min(3, Math.abs(offset)) * 5));
 }
 
@@ -351,7 +316,6 @@ function beginTurn(to: number, dir: 1 | -1, span: number, blocked: boolean) {
      正常路径已经在 onTouchStart 拦住了，这里防的是以后新加的调用点。 */
   if (!experimental.value) return;
   cancelPendingScrollRestore();
-  cancelGlassRestore();
   hasEntered.value = true;
   const currentScroll = readWindowScrollY();
   turn = {
@@ -370,14 +334,26 @@ function beginTurn(to: number, dir: 1 | -1, span: number, blocked: boolean) {
   // 跨格时把中间那块也挂上，否则动画中途会露出空白
   for (let i = 1; i < span; i++) live.push(TAB_ORDER[visual(tab.value) + dir * i]);
   if (!blocked) live.push(to);
-  liveTabs.value = live.filter((v) => typeof v === 'number');
-  glassDimmed.value = true;
+  const nextLive = live.filter((v) => typeof v === 'number');
+  // 在切出 display:none 之前，同步把参与平推的面板摆到起手位置与 --tab-shift，
+  // 避免首帧以 translate3d(0,0,0) 叠在屏幕上或闪空一帧
+  if (typeof window !== 'undefined') {
+    const width = window.innerWidth || 1;
+    const base = visual(turn.from);
+    for (const el of panels()) {
+      const value = Number(el.dataset.tab);
+      if (!nextLive.includes(value)) continue;
+      el.style.transition = 'none';
+      const shift = value === turn.from ? turn.scroll : restorePos(value);
+      el.style.setProperty('--tab-shift', `${shift}px`);
+      placePanel(el, visual(value) - base, width);
+    }
+  }
+  liveTabs.value = nextLive;
   turning.value = true;
   nextTick(() => {
     if (!turn) return;
-    // 首帧先不带过渡：起手就是要跟手，不能从上一处位置滑过来
-    for (const el of panels()) el.style.transition = 'none';
-    paint(0);
+    paint(turn.progress);
   });
 }
 
@@ -392,7 +368,7 @@ function finish(commit: boolean) {
   if (commit) previewTab.value = state.to;
   state.progress = target;
   const animate = panels().filter((el) => liveTabs.value.includes(Number(el.dataset.tab)));
-  const transitionCss = `transform ${ms}ms ${TAB_SETTLE_EASING}, opacity ${ms}ms ${TAB_SETTLE_EASING}`;
+  const transitionCss = `transform ${ms}ms ${TAB_SETTLE_EASING}`;
   for (const el of animate) {
     el.style.transition = transitionCss;
     // 读一次布局，让浏览器先把「起点」记下来，否则同一帧里改两端不会补间
@@ -412,8 +388,7 @@ function finish(commit: boolean) {
       // 同步刷新全屏 AI 激活态，杜绝离开 AI Tab 时其 ResizeObserver 晚一拍污染新面板滚动
       syncFullScreenAiActive();
     }
-    clearPanels();
-    // 面板回到文档流之后页面高度才恢复，这时再校正滚动位置并解锁页面
+    // 先由 land() 原子移除 .is-live/.is-turning，同一微任务再 clearPanels + 校正滚动，杜绝 1 帧闪空或跳位
     land(() => {
       restoreWindowScroll(y);
     });
@@ -456,7 +431,7 @@ function go(next: number, options?: { skipScrollRestore?: boolean }) {
     window.requestAnimationFrame(() => {
       if (!turn || turn !== state) return;
       const animate = panels().filter((el) => liveTabs.value.includes(Number(el.dataset.tab)));
-      const transitionCss = `transform ${ms}ms ${TAB_SETTLE_EASING}, opacity ${ms}ms ${TAB_SETTLE_EASING}`;
+      const transitionCss = `transform ${ms}ms ${TAB_SETTLE_EASING}`;
       for (const el of animate) {
         el.style.transition = transitionCss;
         void el.offsetWidth;
@@ -469,7 +444,6 @@ function go(next: number, options?: { skipScrollRestore?: boolean }) {
         persist(target);
         syncFullScreenAiActive();
         previewTab.value = null;
-        clearPanels();
         land(() => {
           if (!skipScroll) {
             restoreWindowScroll(restorePos(target));
@@ -490,8 +464,6 @@ watch(experimental, (on) => {
     clearPanels();
     turn = null;
     turning.value = false;
-    cancelGlassRestore();
-    glassDimmed.value = false;
     liveTabs.value = [];
     previewTab.value = null;
   }
@@ -526,8 +498,6 @@ function flushRequestedTab() {
     clearPanels();
     turn = null;
     turning.value = false;
-    cancelGlassRestore();
-    glassDimmed.value = false;
     liveTabs.value = [];
     previewTab.value = null;
   }
@@ -795,9 +765,7 @@ onBeforeUnmount(() => {
   aiRuntime.setFullScreenAiActive(false);
   cancelFrame();
   stopSettle();
-  cancelGlassRestore();
   cancelPendingScrollRestore();
-  glassDimmed.value = false;
   if (returnAnimTimer) window.clearTimeout(returnAnimTimer);
   if (enterMarkTimer) window.clearTimeout(enterMarkTimer);
   previewTab.value = null;
@@ -830,12 +798,10 @@ onBeforeUnmount(() => {
 .tab-panel { display: none; }
 .tab-panel.is-on { display: block; }
 
-/* ── 旋转木马转场（v3.6.0）────────────────────────────────────
-   面板脱离文档流、全部摆进同一个 3D 场景：镜头固定在屏幕中心，
-   当前页正对，邻页绕屏幕中轴转到侧后方。摆位由 tabMotion.ts 算，
-   这里只负责把「一屏、可裁剪、不留滚动」的舞台搭好。
-   注意：.page 此时必须锁成一屏并去掉上下 padding，让面板的 0 点
-   正好落在视口顶边 —— AI 顶栏是 fixed，差 28rpx 就会跳一下。 */
+/* ── 恒定玻璃参数 2D 平面平推转场（v6.2.6）────────────────────
+   严禁使用 perspective / rotateY / opacity < 1 / 临时关闭 backdrop-filter：
+   相邻面板并排以纯 translate3d(x, 0, 0) 平移，全程严格沿用用户当前设置的
+   雾化与玻璃 CSS 变量，不反复拆建合成层，彻底杜绝整屏闪空与卡片闪烁。 */
 .page.is-turning {
   height: 100vh;
   min-height: 0;
@@ -846,10 +812,7 @@ onBeforeUnmount(() => {
   position: relative;
   height: 100vh;
   min-height: 0;
-  /* .page 的 padding 已经归零，舞台天然铺满视口宽，不要再补负 margin，
-     否则每个面板会宽出 28rpx，两页交界处对不齐 */
-  perspective: 850px;
-  perspective-origin: 50% 50%;
+  overflow: hidden;
 }
 .tab-panel.is-live {
   display: block;
@@ -860,8 +823,6 @@ onBeforeUnmount(() => {
   height: 100vh;
   padding: var(--pad-t, 0px) var(--pad-x, 28rpx) 0;
   overflow: hidden;
-  backface-visibility: hidden;
-  transform-origin: 50% 50%;
   will-change: transform;
 }
 /* 起手时页面滚到哪，转场层就从哪开始铺：内容整体上移同样的距离 */
@@ -874,56 +835,6 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
-/* ── 独立玻璃底板层（GPU opacity 750ms 平滑过渡，彻底消除滑切 Tab 毛玻璃硬闪）──
-   严禁直接过渡 backdrop-filter 或在滑动起止暴力硬切 backdrop-filter: none ↔ blur(...)；
-   将毛玻璃与半透明底色下沉到独立 ::before 底板层，滑动期间淡出至 opacity: 0，
-   落定后通过 GPU opacity 750ms cubic-bezier(0.22, 1, 0.36, 1) 丝滑恢复。 */
-.home-index-page .tab-panel .glass-card:not(.theme-epic):not(.theme-astra):not(.backup-modal):not(.session-drawer):not(.gws-panel) {
-  isolation: isolate;
-  background-color: transparent;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-.home-index-page .tab-panel .glass-card:not(.theme-epic):not(.theme-astra):not(.backup-modal):not(.session-drawer):not(.gws-panel):not(.player-card) {
-  position: relative;
-}
-.home-index-page .tab-panel .glass-card:not(.theme-epic):not(.theme-astra):not(.backup-modal):not(.session-drawer):not(.gws-panel)::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  pointer-events: none;
-  background: var(--surface);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
-  opacity: 1;
-  transition: opacity 750ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: opacity;
-}
-html.glass-liquid .home-index-page .tab-panel .glass-card:not(.theme-epic):not(.theme-astra):not(.backup-modal):not(.session-drawer):not(.gws-panel)::before {
-  background-image: linear-gradient(135deg, rgba(255, 255, 255, .30), rgba(255, 255, 255, .04) 46%, rgba(255, 255, 255, .12));
-}
-html.glass-liquid[data-theme="dark"] .home-index-page .tab-panel .glass-card:not(.theme-epic):not(.theme-astra):not(.backup-modal):not(.session-drawer):not(.gws-panel)::before,
-html.glass-liquid.has-photo.photo-dark .home-index-page .tab-panel .glass-card:not(.theme-epic):not(.theme-astra):not(.backup-modal):not(.session-drawer):not(.gws-panel)::before {
-  background-image: linear-gradient(135deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .02) 46%, rgba(255, 255, 255, .06));
-}
-.home-index-page.is-glass-dimmed .tab-panel .glass-card:not(.theme-epic):not(.theme-astra):not(.backup-modal):not(.session-drawer):not(.gws-panel)::before {
-  opacity: 0;
-}
-/* 玻璃总开关关闭时退回实色纸面卡片，保持清晰无模糊 */
-html.glass-off .home-index-page .tab-panel .glass-card:not(.theme-epic):not(.theme-astra):not(.backup-modal):not(.session-drawer):not(.gws-panel)::before {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-  background-image: none !important;
-  opacity: 1 !important;
-  transition: none !important;
-}
-@media (prefers-reduced-motion: reduce) {
-  .home-index-page .tab-panel .glass-card::before {
-    transition: none !important;
-  }
-}
 /* 首页首屏进场完成后，从二级页返回或动态显隐条目时一律禁用单卡错峰淡入，
    确保整页卡片以统一节奏一起显现，杜绝滚到中部返回时「一半实心一半空白」的闪烁空洞。 */
 .home-index-page.has-entered .fade-up {

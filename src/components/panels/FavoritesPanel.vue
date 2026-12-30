@@ -1470,6 +1470,10 @@ onBeforeUnmount(() => {
 .favorites-panel.is-embedded .fav-list {
   padding-bottom: 36rpx;
 }
+/* 内嵌于首页横滑轨道时关闭 content-visibility 延迟绘制，避免滑切切入瞬间卡片闪空 */
+.favorites-panel.is-embedded .fav-card {
+  content-visibility: visible;
+}
 
 .fav-card {
   content-visibility: auto;

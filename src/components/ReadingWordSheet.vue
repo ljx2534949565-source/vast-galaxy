@@ -1,7 +1,7 @@
 <template>
   <view v-if="visible" class="reading-word-sheet-mask" @click="close">
     <view
-      class="reading-word-sheet glass-card"
+      class="reading-word-sheet"
       role="dialog"
       aria-modal="true"
       :aria-label="displayWord ? `查词：${displayWord}` : '阅读查词'"
@@ -425,14 +425,11 @@ onBeforeUnmount(() => {
   flex-direction: column;
   padding: 14rpx 26rpx calc(26rpx + max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
   border-radius: 34rpx 34rpx 0 0;
-  border: 1rpx solid var(--line);
+  /* 100% 不透明纯净暖白实底：彻底隔绝底层英文阅读正文透字叠影，同时不影响全局玻璃设置 */
+  background: #fcfdff;
+  border: 1rpx solid rgba(15, 23, 42, 0.08);
   border-bottom: 0;
-  background:
-    linear-gradient(162deg, var(--surface-strong), var(--surface) 76%) padding-box,
-    linear-gradient(145deg, var(--glass-sheen), rgba(255, 255, 255, 0.06) 46%, var(--glass-refract)) border-box;
-  -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
-  backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
-  box-shadow: 0 -22rpx 56rpx -22rpx var(--shadow-dark), inset 0 2rpx 0 var(--glass-sheen);
+  box-shadow: 0 -18rpx 48rpx -16rpx rgba(15, 23, 42, 0.22);
   animation: rws-sheet-in 230ms cubic-bezier(0.22, 1, 0.32, 1) both;
   will-change: transform, opacity;
 }
@@ -546,8 +543,8 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: 0;
   border-radius: 18rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
+  border: 1rpx solid rgba(15, 23, 42, 0.10);
+  background: #f2f5fa;
   color: var(--text-secondary);
   display: flex;
   align-items: center;
@@ -583,7 +580,7 @@ onBeforeUnmount(() => {
   padding: 18rpx;
   border-radius: 22rpx;
   border: 1rpx solid rgba(var(--accent-rgb), 0.24);
-  background: var(--surface-soft);
+  background: #f3f6fb;
   display: flex;
   flex-direction: column;
   gap: 12rpx;
@@ -697,8 +694,8 @@ onBeforeUnmount(() => {
 .rws-fav-card {
   padding: 16rpx 18rpx;
   border-radius: 22rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
+  border: 1rpx solid rgba(15, 23, 42, 0.08);
+  background: #f3f6fb;
   display: flex;
   flex-direction: column;
   gap: 12rpx;
@@ -817,7 +814,7 @@ onBeforeUnmount(() => {
   padding: 20rpx;
   border-radius: 22rpx;
   border: 1rpx solid rgba(var(--accent-rgb), 0.24);
-  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.10), rgba(var(--accent-2-rgb), 0.06));
+  background: #f3f6fc;
 }
 .rws-ext-icon {
   flex: 0 0 auto;
@@ -871,8 +868,8 @@ onBeforeUnmount(() => {
 .rws-btn::after { border: 0; }
 .rws-btn:active { transform: scale(0.97); }
 .rws-btn.is-secondary {
-  background: var(--surface-soft);
-  border-color: var(--line);
+  background: #f2f5fa;
+  border-color: rgba(15, 23, 42, 0.10);
   color: var(--text);
 }
 .rws-btn.is-secondary.is-recorded {
@@ -950,11 +947,45 @@ html.has-photo.photo-dark .reading-word-sheet-mask .rws-wrong-pill.is-nemesis {
   background: rgba(239, 83, 111, 0.24);
   border-color: rgba(255, 112, 136, 0.50);
 }
-html.glass-liquid .reading-word-sheet-mask .reading-word-sheet {
-  border-color: var(--glass-edge);
+html[data-theme="dark"] .reading-word-sheet-mask .reading-word-sheet,
+html.has-photo.photo-dark .reading-word-sheet-mask .reading-word-sheet {
+  background: #17202e;
+  border-color: rgba(176, 200, 230, 0.18);
+  box-shadow: 0 -22rpx 56rpx -18rpx rgba(0, 0, 0, 0.56);
+}
+html[data-theme="dark"] .reading-word-sheet-mask .rws-head,
+html.has-photo.photo-dark .reading-word-sheet-mask .rws-head {
+  border-bottom-color: rgba(176, 200, 230, 0.14);
+}
+html[data-theme="dark"] .reading-word-sheet-mask .rws-handle,
+html.has-photo.photo-dark .reading-word-sheet-mask .rws-handle {
+  background: rgba(176, 200, 230, 0.26);
+}
+html[data-theme="dark"] .reading-word-sheet-mask .rws-icon-btn,
+html.has-photo.photo-dark .reading-word-sheet-mask .rws-icon-btn,
+html[data-theme="dark"] .reading-word-sheet-mask .rws-loc-card,
+html.has-photo.photo-dark .reading-word-sheet-mask .rws-loc-card,
+html[data-theme="dark"] .reading-word-sheet-mask .rws-fav-card,
+html.has-photo.photo-dark .reading-word-sheet-mask .rws-fav-card,
+html[data-theme="dark"] .reading-word-sheet-mask .rws-ext-card,
+html.has-photo.photo-dark .reading-word-sheet-mask .rws-ext-card,
+html[data-theme="dark"] .reading-word-sheet-mask .rws-btn.is-secondary,
+html.has-photo.photo-dark .reading-word-sheet-mask .rws-btn.is-secondary {
+  background: #1f2b3d;
+  border-color: rgba(176, 200, 230, 0.16);
+}
+html[data-theme="dark"] .reading-word-sheet-mask .rws-jump-btn,
+html.has-photo.photo-dark .reading-word-sheet-mask .rws-jump-btn,
+html[data-theme="dark"] .reading-word-sheet-mask .rws-fav-toggle,
+html.has-photo.photo-dark .reading-word-sheet-mask .rws-fav-toggle,
+html[data-theme="dark"] .reading-word-sheet-mask .rws-note-preview,
+html.has-photo.photo-dark .reading-word-sheet-mask .rws-note-preview,
+html[data-theme="dark"] .reading-word-sheet-mask .rws-note-input,
+html.has-photo.photo-dark .reading-word-sheet-mask .rws-note-input {
+  background: #253449;
+  border-color: rgba(176, 200, 230, 0.20);
 }
 html.glass-off .reading-word-sheet-mask .reading-word-sheet {
-  background: var(--dialog-fill);
   border-color: var(--line);
 }
 </style>
