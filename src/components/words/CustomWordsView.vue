@@ -78,7 +78,7 @@
         :show-rare="false"
         :show-custom-meta="true"
         :show-note-feature="true"
-        :show-note-add-button="false"
+        :show-note-add-button="true"
         :show-delete-custom="true"
         tier-switch-mode="long"
         unmark-label="↺ 移回"
@@ -193,7 +193,7 @@ const emit = defineEmits<{
   font-size: 20rpx;
   font-weight: 720;
   line-height: 1;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .custom-action-btn::after { border: 0; }
 .custom-action-btn:active { transform: scale(.95); }
@@ -233,10 +233,10 @@ const emit = defineEmits<{
   font-size: 21rpx;
   font-weight: 650;
   line-height: 54rpx;
-  transition: background 160ms ease, color 160ms ease, border-color 160ms ease, transform 120ms ease;
+  transition: background 160ms ease, color 160ms ease, border-color 160ms ease, transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .control-pill::after { border: 0; }
-.control-pill:active { transform: scale(.96); }
+.control-pill:active { transform: scale(.95); }
 .control-pill.on {
   border-color: transparent;
   background: var(--accent-gradient);
