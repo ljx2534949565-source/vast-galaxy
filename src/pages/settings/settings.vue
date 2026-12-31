@@ -1,6 +1,7 @@
 <template>
   <view class="page settings-page">
-    <view class="page-content">
+    <!-- 常驻吸顶顶栏：兼容顶部安全区 var(--pad-t) 与静态通透毛玻璃底衬 -->
+    <view class="settings-head" :class="{ 'is-scrolled': scrolled }">
       <view class="top-bar settings-top-bar">
         <BackButton variant="default" :size="22" @click="goBack" />
         <view class="setting-heading">
@@ -24,7 +25,9 @@
           >功能</button>
         </view>
       </view>
+    </view>
 
+    <view class="page-content settings-body">
       <view v-if="activeTab === 'appearance'" class="settings-grid">
         <SettingsWallpaperCard
           ref="wallpaperCardRef"
@@ -89,7 +92,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { onShow } from '@dcloudio/uni-app';
 import AiSetupDialog from '@/components/AiSetupDialog.vue';
 import CheerBanner from '@/components/CheerBanner.vue';
@@ -123,6 +126,7 @@ const lab = useLabStore();
 const progress = useProgressStore();
 
 const activeTab = ref<SettingsTab>('appearance');
+const scrolled = ref(false);
 const wallpaperCardRef = ref<InstanceType<typeof SettingsWallpaperCard> | null>(null);
 const dialog = ref<WallpaperDialogRequest | null>(null);
 const promptDialog = ref(false);
@@ -132,14 +136,58 @@ const showBackup = ref(false);
 const backupMode = ref<'export' | 'import'>('export');
 const backupText = ref('');
 
+let scrollRaf = 0;
+
+function readScrollState() {
+  scrollRaf = 0;
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const y = window.scrollY || document.documentElement?.scrollTop || document.body?.scrollTop || 0;
+  scrolled.value = y > 8;
+}
+
+function onWindowScroll() {
+  if (scrollRaf || typeof window === 'undefined') return;
+  scrollRaf = window.requestAnimationFrame(readScrollState);
+}
+
+function scrollToSettingsTop() {
+  if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+    const y = window.scrollY || document.documentElement?.scrollTop || 0;
+    if (y > 0) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    return;
+  }
+  if (typeof uni !== 'undefined' && typeof uni.pageScrollTo === 'function') {
+    uni.pageScrollTo({ scrollTop: 0, duration: 220 });
+  }
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('scroll', onWindowScroll, { passive: true });
+    readScrollState();
+  }
+});
+
+onUnmounted(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('scroll', onWindowScroll);
+    if (scrollRaf) window.cancelAnimationFrame(scrollRaf);
+  }
+  scrollRaf = 0;
+});
+
 onShow(() => {
   lab.init();
+  readScrollState();
 });
 
 function switchTab(tab: SettingsTab) {
   if (activeTab.value === tab) return;
   activeTab.value = tab;
   if (settings.haptic) void playTapFeedback();
+  void nextTick(() => scrollToSettingsTop());
 }
 
 function goBack() {
@@ -231,10 +279,44 @@ function confirmImport() {
 </script>
 
 <style scoped>
+.settings-head {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 45;
+  padding: var(--pad-t, calc(28rpx + max(var(--inset-top, 0px), env(safe-area-inset-top, 0px)))) var(--pad-x, 28rpx) 16rpx;
+  background: linear-gradient(to bottom, var(--surface-strong) 0%, var(--surface) 100%);
+  border-bottom: 1rpx solid var(--line);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
+}
+.settings-head::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -24rpx;
+  height: 24rpx;
+  pointer-events: none;
+  background: linear-gradient(to bottom, var(--shadow-dark) 0%, transparent 100%);
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+.settings-head.is-scrolled::after {
+  opacity: 0.42;
+}
 .settings-top-bar {
+  width: 100%;
+  max-width: 760px;
+  min-height: 84rpx;
+  margin: 0 auto;
   display: flex;
   align-items: center;
   gap: 16rpx;
+}
+.settings-body {
+  padding-top: 108rpx;
 }
 .setting-heading {
   flex: 1;
@@ -262,10 +344,10 @@ function confirmImport() {
   font-size: 23rpx;
   font-weight: 700;
   line-height: 58rpx;
-  transition: transform 120ms ease, color 160ms ease, background 160ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), color 160ms ease, background 160ms ease;
 }
 .settings-seg-btn::after { border: 0; }
-.settings-seg-btn:active { transform: scale(.96); }
+.settings-seg-btn:active { transform: scale(.95); }
 .settings-seg-btn.is-active {
   background: var(--accent-gradient);
   color: var(--accent-contrast);
@@ -273,11 +355,40 @@ function confirmImport() {
 }
 .settings-grid { display: block; }
 .footnote { margin-top: 46rpx; text-align: center; color: var(--text-secondary); font-size: 20rpx; opacity: .72; }
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-head::after,
+  .settings-seg-btn {
+    transition: none;
+  }
+}
 </style>
 
 <style>
 html.is-wide .settings-page .settings-grid { columns: 2; column-gap: 28rpx; }
-html.is-tablet .settings-page .page-content { max-width: 980px; }
+html.is-tablet .settings-page .page-content,
+html.is-tablet .settings-page .settings-top-bar { max-width: 980px; }
+html[data-theme="dark"] .settings-page .settings-head,
+html.has-photo.photo-dark .settings-page .settings-head {
+  background: linear-gradient(to bottom, rgba(16, 25, 38, 0.86) 0%, rgba(16, 25, 38, 0.72) 100%);
+  border-bottom-color: rgba(186, 208, 238, 0.18);
+}
+html.glass-liquid .settings-page .settings-head {
+  background: linear-gradient(to bottom, rgba(255, 255, 255, 0.42) 0%, rgba(255, 255, 255, 0.18) 100%);
+  border-bottom-color: var(--glass-edge);
+  box-shadow: inset 0 -1rpx 0 rgba(255, 255, 255, 0.24);
+}
+html.glass-liquid[data-theme="dark"] .settings-page .settings-head,
+html.glass-liquid.has-photo.photo-dark .settings-page .settings-head {
+  background: linear-gradient(to bottom, rgba(24, 36, 54, 0.62) 0%, rgba(18, 28, 42, 0.42) 100%);
+  border-bottom-color: var(--glass-edge);
+}
+html.glass-off .settings-page .settings-head {
+  background: var(--surface);
+  border-bottom-color: var(--line);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 html.glass-off .settings-page .settings-seg {
   background: var(--surface-strong);
   border-color: var(--line);
