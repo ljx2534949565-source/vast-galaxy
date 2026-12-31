@@ -153,14 +153,15 @@ async function tryHaptic(kind: 'correct' | 'wrong') {
 .card-title-wrap { flex: 1; min-width: 0; }
 .card-title { font-size: 30rpx; font-weight: 700; color: var(--text); }
 .card-copy { margin-top: 8rpx; color: var(--text-secondary); font-size: 22rpx; }
-.toggle { position: relative; flex: 0 0 auto; width: 92rpx; height: 54rpx; margin-top: 4rpx; border-radius: 999rpx; background: rgba(126, 143, 167, .34); box-shadow: inset 0 2rpx 6rpx var(--shadow-dark); transition: background 200ms ease, box-shadow 200ms ease; }
+.toggle { position: relative; flex: 0 0 auto; width: 92rpx; height: 54rpx; margin-top: 4rpx; border-radius: 999rpx; background: rgba(126, 143, 167, .34); box-shadow: inset 0 2rpx 6rpx var(--shadow-dark); transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background 200ms ease, box-shadow 200ms ease; }
+.toggle:active { transform: scale(.94); }
 .toggle.on { background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
 .toggle-knob { position: absolute; top: 5rpx; left: 5rpx; width: 44rpx; height: 44rpx; border-radius: 50%; background: #fff; box-shadow: 0 2rpx 8rpx rgba(12, 18, 30, .22); transition: transform 200ms cubic-bezier(.32, .72, .24, 1); }
 .toggle.on .toggle-knob { transform: translateX(38rpx); }
 .haptic-row { display: flex; gap: 16rpx; margin-top: 22rpx; }
-.haptic-button { display: flex; flex: 1; align-items: center; justify-content: center; height: 84rpx; margin: 0; padding: 0; border-radius: 20rpx; border: 1rpx solid rgba(var(--accent-rgb), .38); background: var(--surface-soft); color: var(--accent-ink); font-size: 24rpx; font-weight: 650; }
+.haptic-button { display: flex; flex: 1; align-items: center; justify-content: center; height: 84rpx; margin: 0; padding: 0; border-radius: 20rpx; border: 1rpx solid rgba(var(--accent-rgb), .38); background: var(--surface-soft); color: var(--accent-ink); font-size: 24rpx; font-weight: 650; transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1); }
 .haptic-button::after { border: 0; }
-.haptic-button:active { transform: scale(.985); }
+.haptic-button:active { transform: scale(.96); }
 .sound-group { margin-top: 26rpx; }
 .sound-group-title { font-size: 25rpx; font-weight: 650; color: var(--text); margin-bottom: 14rpx; }
 .sound-options { display: flex; gap: 16rpx; }
@@ -169,9 +170,10 @@ async function tryHaptic(kind: 'correct' | 'wrong') {
   min-height: 96rpx; margin: 0; padding: 16rpx 20rpx; border-radius: 18rpx;
   border: 1rpx solid rgba(var(--accent-rgb), .38); background: var(--surface-soft);
   color: var(--text); text-align: left; line-height: 1.3;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .sound-option::after { border: 0; }
-.sound-option:active { transform: scale(.985); }
+.sound-option:active { transform: scale(.96); }
 .sound-option.chosen { border-color: var(--accent-ink); background: rgba(var(--accent-rgb), .16); box-shadow: 0 0 0 1rpx var(--accent) inset; }
 .sound-option-name { font-size: 26rpx; font-weight: 650; }
 .sound-option-tag { font-size: 21rpx; color: var(--text-secondary); margin-top: 6rpx; }

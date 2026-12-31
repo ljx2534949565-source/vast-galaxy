@@ -61,9 +61,9 @@ function pickTheme(mode: ThemeMode) {
 .card-copy { margin-top: 8rpx; color: var(--text-secondary); font-size: 22rpx; }
 .theme-chip { display: flex; flex: 0 0 auto; align-items: center; gap: 8rpx; padding: 10rpx 18rpx; border-radius: 999rpx; background: var(--surface-soft); border: 1rpx solid var(--line); color: var(--accent-ink); font-size: 21rpx; font-weight: 650; }
 .theme-row { display: flex; gap: 12rpx; margin-top: 22rpx; }
-.theme-option { display: flex; flex: 1; align-items: center; justify-content: center; gap: 10rpx; height: 78rpx; margin: 0; padding: 0 8rpx; border-radius: 18rpx; border: 1rpx solid var(--line); background: var(--surface-soft); color: var(--text-secondary); line-height: 1; font-size: 23rpx; font-weight: 650; transition: border-color 180ms ease, color 180ms ease, box-shadow 180ms ease, transform 120ms ease; }
+.theme-option { display: flex; flex: 1; align-items: center; justify-content: center; gap: 10rpx; height: 78rpx; margin: 0; padding: 0 8rpx; border-radius: 18rpx; border: 1rpx solid var(--line); background: var(--surface-soft); color: var(--text-secondary); line-height: 1; font-size: 23rpx; font-weight: 650; transition: border-color 180ms ease, color 180ms ease, box-shadow 180ms ease, transform 0.14s cubic-bezier(0.22, 1, 0.36, 1); }
 .theme-option::after { border: 0; }
-.theme-option:active { transform: scale(.98); }
+.theme-option:active { transform: scale(.95); }
 .theme-option.active { border-color: var(--accent-ink); color: var(--text); box-shadow: 0 0 0 3rpx var(--glow); }
 .theme-option-label { font-size: 23rpx; }
 .hint { margin-top: 18rpx; color: var(--text-secondary); font-size: 21rpx; line-height: 1.6; }

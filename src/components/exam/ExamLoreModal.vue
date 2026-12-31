@@ -509,7 +509,7 @@ function onSaveCard() {
   font-size: 20rpx;
   font-weight: 680;
   line-height: 1.25;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-mini-btn::after { border: 0; }
 .exam-mini-btn:active { transform: scale(0.95); }

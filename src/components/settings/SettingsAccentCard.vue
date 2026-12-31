@@ -58,9 +58,9 @@ function pickAccent(name: AccentThemeName) {
 .card-copy { margin-top: 8rpx; color: var(--text-secondary); font-size: 22rpx; }
 .accent-current { flex: 0 0 auto; padding: 9rpx 16rpx; border-radius: 999rpx; background: var(--accent-gradient-soft); color: var(--accent-ink); font-size: 20rpx; font-weight: 750; }
 .accent-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14rpx; margin-top: 24rpx; }
-.accent-option { position: relative; display: flex; min-width: 0; margin: 0; padding: 10rpx 10rpx 13rpx; flex-direction: column; align-items: center; gap: 10rpx; border: 1rpx solid var(--line); border-radius: 18rpx; background: var(--surface-soft); color: var(--text-secondary); line-height: 1.2; transition: transform 140ms ease, border-color 180ms ease, box-shadow 180ms ease, background 180ms ease; }
+.accent-option { position: relative; display: flex; min-width: 0; margin: 0; padding: 10rpx 10rpx 13rpx; flex-direction: column; align-items: center; gap: 10rpx; border: 1rpx solid var(--line); border-radius: 18rpx; background: var(--surface-soft); color: var(--text-secondary); line-height: 1.2; transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms ease, box-shadow 180ms ease, background 180ms ease; }
 .accent-option::after { border: 0; }
-.accent-option:active { transform: scale(.96); }
+.accent-option:active { transform: scale(.95); }
 .accent-option.active { border-color: var(--accent-ink); background: var(--accent-gradient-soft); color: var(--text); box-shadow: 0 0 0 3rpx var(--glow); }
 .accent-option.active::after { content: ''; position: absolute; left: auto; right: 10rpx; top: 10rpx; width: 11rpx; height: 11rpx; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3rpx rgba(255, 255, 255, .72); transform: none; transform-origin: center; }
 .accent-swatch { position: relative; width: 100%; height: 48rpx; overflow: hidden; border-radius: 12rpx; box-shadow: inset 0 1rpx 0 rgba(255, 255, 255, .48), 0 5rpx 12rpx var(--shadow-dark); }

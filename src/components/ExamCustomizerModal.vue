@@ -1751,10 +1751,10 @@ watch(
   align-items: center;
   justify-content: center;
   gap: 8rpx;
-  transition: transform 120ms ease, opacity 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .ecm-btn::after { border: 0; }
-.ecm-btn:active { transform: scale(0.97); }
+.ecm-btn:active { transform: scale(0.96); }
 .ecm-btn[disabled] { opacity: 0.45; }
 .ecm-btn.is-secondary {
   flex: 0 0 auto;

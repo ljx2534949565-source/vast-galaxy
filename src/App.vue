@@ -82,6 +82,9 @@ onShow(() => {
      不能有 backdrop-filter：模糊区域是矩形，mask 又不裁剪它，必然出现一条硬边。 */
   --head-glow: rgba(255, 255, 255, 0.72);
   --head-veil: linear-gradient(to bottom, rgba(233, 240, 250, 0.88) 0%, rgba(233, 240, 250, 0.78) 32%, rgba(233, 240, 250, 0.52) 58%, rgba(233, 240, 250, 0.18) 80%, rgba(233, 240, 250, 0) 100%);
+  /* 统一纯 GPU 按压微缩回弹物理曲线（仅驱动 transform，严禁过渡 backdrop-filter/border-radius/filter） */
+  --press-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --press-duration: 0.14s;
 }
 /* 液态玻璃：更薄、更亮、边缘更锐，照片能清楚地透上来 */
 html.glass-liquid {
@@ -362,7 +365,7 @@ html.glass-liquid .ai-panel {
   border: 1rpx solid var(--line);
   overflow: hidden;
   cursor: pointer;
-  transition: transform 120ms ease, opacity 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
   -webkit-tap-highlight-color: transparent;
 }
 .icon-button::before, .primary-button::before, .secondary-button::before, .choice-button::before, .grade-button::before {
@@ -372,7 +375,9 @@ html.glass-liquid .ai-panel {
   pointer-events: none;
   background: linear-gradient(145deg, rgba(255,255,255,.22), transparent 45%);
 }
-.icon-button:active, .primary-button:active, .secondary-button:active, .choice-button:active, .grade-button:active { transform: scale(.96); }
+.icon-button:active { transform: scale(.94); }
+.primary-button:active, .secondary-button:active, .choice-button:active, .grade-button:active { transform: scale(.96); }
+.icon-button[disabled]:active, .primary-button[disabled]:active, .secondary-button[disabled]:active, .choice-button[disabled]:active, .grade-button[disabled]:active { transform: none; }
 .icon-button { width: 76rpx; height: 76rpx; padding: 0; border-radius: 23rpx; background: var(--surface); box-shadow: 5rpx 7rpx 16rpx var(--shadow-dark), -3rpx -3rpx 10rpx var(--shadow-light); }
 .primary-button { min-height: 92rpx; padding: 0 32rpx; border-radius: 24rpx; background: var(--accent-gradient); color: var(--accent-contrast); font-weight: 700; box-shadow: 8rpx 12rpx 24rpx var(--glow), inset 0 1rpx 0 rgba(255,255,255,.32); }
 html[data-theme="dark"] .primary-button { color: var(--accent-contrast); }

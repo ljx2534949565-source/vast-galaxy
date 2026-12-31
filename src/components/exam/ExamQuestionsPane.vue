@@ -410,7 +410,7 @@ function optionClasses(q: ReadingQuestion, oIdx: number): Record<string, boolean
   color: var(--danger);
   font-size: 22rpx;
   font-weight: 720;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-retry-btn::after { border: 0; }
 .exam-retry-btn:active { transform: scale(0.95); }
@@ -507,7 +507,7 @@ function optionClasses(q: ReadingQuestion, oIdx: number): Record<string, boolean
   background: var(--surface-soft);
   color: var(--text);
   text-align: left;
-  transition: transform 120ms ease, opacity 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .exam-opt-btn::after { border: 0; }
 .exam-opt-btn:active { transform: scale(0.985); }
@@ -590,8 +590,10 @@ function optionClasses(q: ReadingQuestion, oIdx: number): Record<string, boolean
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-newtype-btn::after { border: 0; }
+.exam-newtype-btn:active { transform: scale(0.94); }
 .exam-newtype-btn.is-selected {
   border-color: var(--accent);
   background: rgba(var(--accent-rgb), 0.18);
@@ -752,7 +754,7 @@ function optionClasses(q: ReadingQuestion, oIdx: number): Record<string, boolean
   font-size: 20rpx;
   font-weight: 680;
   line-height: 1.25;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-locate-btn::after,
 .exam-ask-btn::after { border: 0; }
@@ -791,10 +793,10 @@ function optionClasses(q: ReadingQuestion, oIdx: number): Record<string, boolean
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-star-btn::after { border: 0; }
-.exam-star-btn:active { transform: scale(0.9); }
+.exam-star-btn:active { transform: scale(0.94); }
 .exam-star-btn.is-small {
   width: 50rpx;
   height: 50rpx;

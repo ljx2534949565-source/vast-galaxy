@@ -808,7 +808,7 @@ function tempBadgeStyle(temp: MemoryTempInfo): Record<string, string> | undefine
   font-weight: 720;
   line-height: 1.25;
   box-shadow: 0 6rpx 16rpx -8rpx var(--glow), inset 0 1rpx 0 var(--glass-sheen);
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .report-pill::after { border: 0; }
 .report-pill:active { transform: scale(.95); }
@@ -846,14 +846,20 @@ function tempBadgeStyle(temp: MemoryTempInfo): Record<string, string> | undefine
 .today-sort-list.is-fade-suppressed .fade-up {
   animation: none;
 }
+/* 防手势冲突：拖拽浮起态 (scale(1.03)) 或落位态下严格屏蔽内层卡片 :active 缩小 */
+.today-sort-item.is-dragging > .glass-card:active,
+.today-sort-item.is-settling > .glass-card:active,
+.today-sort-list.is-dragging-list .glass-card:active {
+  transform: none;
+}
 
 .today-favorites-wrap {
   margin-top: 16rpx;
 }
 
-.entry { width: 100%; min-height: 128rpx; display: flex; align-items: center; margin: 0; padding: 22rpx 26rpx; text-align: left; transition: transform 120ms ease; }
+.entry { width: 100%; min-height: 128rpx; display: flex; align-items: center; margin: 0; padding: 22rpx 26rpx; text-align: left; transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1); }
 .entry::after { border: 0; }
-.entry:active { transform: scale(.98); }
+.entry:active { transform: scale(.985); }
 .entry-icon { width: 76rpx; height: 76rpx; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; border-radius: 22rpx; color: var(--accent-contrast); background: var(--accent-gradient); box-shadow: 0 6rpx 14rpx -4rpx var(--glow); }
 .entry-copy { flex: 1; min-width: 0; margin-left: 22rpx; }
 .entry-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10rpx; }
@@ -882,10 +888,10 @@ function tempBadgeStyle(temp: MemoryTempInfo): Record<string, string> | undefine
   text-align: left;
   border-color: rgba(var(--accent-rgb), .32);
   background: linear-gradient(135deg, rgba(var(--accent-rgb), .16), rgba(var(--accent-2-rgb), .08) 44%, var(--surface) 74%);
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .radio-entry::after { border: 0; }
-.radio-entry:active { transform: scale(.98); }
+.radio-entry:active { transform: scale(.985); }
 .radio-entry-icon {
   width: 72rpx;
   height: 72rpx;
@@ -945,6 +951,8 @@ function tempBadgeStyle(temp: MemoryTempInfo): Record<string, string> | undefine
 .words-panel .today-sort-item > .glass-card {
   box-shadow: 0 8rpx 20rpx -6rpx var(--shadow-dark), inset 0 1rpx 0 var(--glass-sheen);
 }
+.words-panel .today-sort-item.is-dragging > .glass-card:active,
+.words-panel .today-sort-item.is-settling > .glass-card:active,
 .words-panel .today-sort-list.is-dragging-list .glass-card:active {
   transform: none;
 }
@@ -976,7 +984,7 @@ html.has-photo.photo-dark .words-panel .today-sort-item.is-dragging > .glass-car
   margin: 0;
   padding: 20rpx 26rpx;
   text-align: left;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .words-panel .starmap-entry::after,
 .words-panel .emergency-entry::after,
@@ -985,7 +993,7 @@ html.has-photo.photo-dark .words-panel .today-sort-item.is-dragging > .glass-car
 .words-panel .starmap-entry:active,
 .words-panel .emergency-entry:active,
 .words-panel .exam-entry:active,
-.words-panel .favorites-entry:active { transform: scale(.98); }
+.words-panel .favorites-entry:active { transform: scale(.985); }
 .words-panel .starmap-entry {
   border-color: rgba(126, 168, 255, .36);
   background: linear-gradient(135deg, rgba(96, 140, 255, .20), rgba(192, 132, 252, .11) 46%, var(--surface) 76%);
@@ -1322,7 +1330,7 @@ html.glass-off.has-photo.photo-dark .words-panel .entry.glass-card.action-quiz {
   display: flex; align-items: center; gap: 20rpx; width: 100%; padding: 22rpx 24rpx; border-radius: 30rpx;
   border-color: rgba(99, 102, 241, .34);
   background-image: linear-gradient(135deg, rgba(99, 102, 241, .14), rgba(139, 92, 246, .06) 68%, transparent);
-  transition: transform 140ms ease; cursor: pointer;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1); cursor: pointer;
 }
 .words-panel .custom-lexicon-banner:active { transform: scale(.985); }
 .words-panel .custom-banner-icon { flex: 0 0 auto; width: 72rpx; height: 72rpx; display: flex; align-items: center; justify-content: center; border-radius: 22rpx; background: linear-gradient(145deg, #6366f1, #8b5cf6); color: #ffffff; box-shadow: 0 6rpx 14rpx -4rpx rgba(99, 102, 241, .32); }
@@ -1335,8 +1343,9 @@ html.glass-off.has-photo.photo-dark .words-panel .entry.glass-card.action-quiz {
 .words-panel .custom-tier-chip.is-tier-beyond { background: rgba(217, 119, 6, .14); border-color: rgba(217, 119, 6, .36); color: #b45309; }
 .words-panel .custom-banner-note { color: var(--text-secondary); font-size: 18rpx; }
 .words-panel .custom-banner-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 10rpx; }
-.words-panel .custom-banner-study { margin: 0; padding: 8rpx 16rpx; border-radius: 999rpx; border: 0; background: linear-gradient(135deg, #6366f1, #8b5cf6); color: #ffffff; font-size: 19rpx; font-weight: 740; line-height: 1.3; }
+.words-panel .custom-banner-study { margin: 0; padding: 8rpx 16rpx; border-radius: 999rpx; border: 0; background: linear-gradient(135deg, #6366f1, #8b5cf6); color: #ffffff; font-size: 19rpx; font-weight: 740; line-height: 1.3; transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1); }
 .words-panel .custom-banner-study::after { border: 0; }
+.words-panel .custom-banner-study:active { transform: scale(.95); }
 .words-panel .custom-banner-arrow { color: #6366f1; }
 
 .words-panel .rare-banner {
@@ -1344,7 +1353,7 @@ html.glass-off.has-photo.photo-dark .words-panel .entry.glass-card.action-quiz {
   display: flex; align-items: center; gap: 20rpx; width: 100%; margin: 0; padding: 22rpx 24rpx; border-radius: 30rpx;
   border-color: rgba(217, 119, 6, .34);
   background-image: linear-gradient(135deg, rgba(245, 158, 11, .15), rgba(234, 88, 12, .06) 68%, transparent);
-  text-align: left; transition: transform 140ms ease;
+  text-align: left; transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .words-panel .rare-banner::after { border: 0; }
 .words-panel .rare-banner:active { transform: scale(.985); }
@@ -1380,7 +1389,7 @@ html.glass-off.has-photo.photo-dark .words-panel .rare-banner { background-color
   width: 100%; min-height: 118rpx; display: flex; align-items: center; margin: 0; padding: 20rpx 26rpx; text-align: left;
   border-color: rgba(168, 85, 247, .34);
   background-image: linear-gradient(135deg, rgba(168, 85, 247, .15), rgba(236, 72, 153, .06) 68%, transparent);
-  transition: transform 140ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .words-panel .story-entry::after { border: 0; }
 .words-panel .story-entry:active { transform: scale(.985); }

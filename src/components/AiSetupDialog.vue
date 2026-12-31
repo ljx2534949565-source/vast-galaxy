@@ -1017,9 +1017,9 @@ function submitKey() {
 .field-warn.is-alert { background: rgba(217, 85, 109, .12); color: #c85b6e; font-weight: 650; }
 
 .ai-actions { display: flex; gap: 14rpx; margin-top: 24rpx; }
-.ai-button { flex: 1; height: 84rpx; margin: 0; padding: 0; border-radius: 22rpx; border: 1rpx solid transparent; font-size: 26rpx; font-weight: 700; line-height: 84rpx; text-align: center; transition: transform 120ms ease, opacity 140ms ease; }
+.ai-button { flex: 1; height: 84rpx; margin: 0; padding: 0; border-radius: 22rpx; border: 1rpx solid transparent; font-size: 26rpx; font-weight: 700; line-height: 84rpx; text-align: center; transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease; }
 .ai-button::after { border: 0; }
-.ai-button:active { transform: scale(.975); }
+.ai-button:active { transform: scale(.96); }
 .ai-button.ghost { flex: 0 0 180rpx; background: var(--surface-soft); border-color: var(--line); color: var(--text-secondary); }
 .ai-button.primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--accent-contrast); box-shadow: 8rpx 12rpx 24rpx var(--glow); }
 .ai-foot { margin-top: 16rpx; color: var(--text-secondary); font-size: 19rpx; line-height: 1.6; opacity: .82; }

@@ -576,10 +576,10 @@ const dimensionEntries = computed(() => buildDimensionEntries(props.passage.grad
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-star-btn::after { border: 0; }
-.exam-star-btn:active { transform: scale(0.9); }
+.exam-star-btn:active { transform: scale(0.94); }
 .exam-star-btn.is-fav {
   border-color: rgba(217, 142, 20, 0.44);
   background: rgba(245, 179, 54, 0.16);
@@ -642,7 +642,7 @@ const dimensionEntries = computed(() => buildDimensionEntries(props.passage.grad
   color: var(--text-secondary);
   font-size: 21rpx;
   font-weight: 680;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-switch-chip::after { border: 0; }
 .exam-switch-chip:active { transform: scale(0.95); }
@@ -808,7 +808,7 @@ const dimensionEntries = computed(() => buildDimensionEntries(props.passage.grad
   font-size: 20rpx;
   font-weight: 680;
   line-height: 1.25;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-mini-btn::after { border: 0; }
 .exam-mini-btn:active { transform: scale(0.95); }
@@ -1005,10 +1005,10 @@ const dimensionEntries = computed(() => buildDimensionEntries(props.passage.grad
   align-items: center;
   justify-content: center;
   gap: 8rpx;
-  transition: transform 120ms ease, opacity 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .exam-page .exam-hw-primary-btn::after { border: 0; }
-.exam-page .exam-hw-primary-btn:active { transform: scale(0.97); }
+.exam-page .exam-hw-primary-btn:active { transform: scale(0.96); }
 .exam-page .exam-hw-primary-btn[disabled] { opacity: 0.48; }
 .exam-page .exam-hw-vision-hint {
   font-size: 20rpx;
@@ -1069,8 +1069,10 @@ const dimensionEntries = computed(() => buildDimensionEntries(props.passage.grad
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-page .exam-hw-remove-btn::after { border: 0; }
+.exam-page .exam-hw-remove-btn:active { transform: scale(0.94); }
 
 .exam-page .exam-subj-status-bar {
   display: flex;
@@ -1176,7 +1178,7 @@ const dimensionEntries = computed(() => buildDimensionEntries(props.passage.grad
   font-size: 21rpx;
   font-weight: 700;
   line-height: 1.25;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-page .exam-star-pill-btn::after { border: 0; }
 .exam-page .exam-star-pill-btn:active { transform: scale(0.95); }
@@ -1299,7 +1301,7 @@ const dimensionEntries = computed(() => buildDimensionEntries(props.passage.grad
   font-size: 24rpx;
   font-weight: 780;
   line-height: 1.3;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-page .exam-up-word-btn::after { border: 0; }
 .exam-page .exam-up-word-btn:active { transform: scale(0.95); }

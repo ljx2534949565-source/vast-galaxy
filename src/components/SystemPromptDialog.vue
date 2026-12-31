@@ -133,10 +133,10 @@ function save() {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .ai-button::after { border: 0; }
-.ai-button:active { transform: scale(.97); }
+.ai-button:active { transform: scale(.96); }
 .ai-button.ghost { background: var(--surface-soft); border-color: var(--line); color: var(--text-secondary); }
 .ai-button.primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--accent-contrast); box-shadow: 8rpx 12rpx 24rpx var(--glow); }
 </style>

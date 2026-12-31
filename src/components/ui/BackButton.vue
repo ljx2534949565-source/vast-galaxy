@@ -53,7 +53,7 @@ function onClick(event: Event) {
   line-height: 0;
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
-  transition: transform 120ms ease, opacity 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .ui-back-btn::after {
   border: 0;
@@ -63,6 +63,9 @@ function onClick(event: Event) {
 }
 .ui-back-btn[disabled] {
   opacity: 0.45;
+}
+.ui-back-btn[disabled]:active {
+  transform: none;
 }
 .ui-back-btn-icon {
   display: block;

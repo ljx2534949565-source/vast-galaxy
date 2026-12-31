@@ -493,21 +493,23 @@ defineExpose({ compactWallpapers });
 .history-count { color: var(--text-secondary); font-size: 20rpx; }
 .wallpaper-scroll { width: 100%; margin-top: 14rpx; white-space: nowrap; }
 .wallpaper-list { display: inline-flex; gap: 14rpx; padding: 4rpx 4rpx 14rpx; }
-.wallpaper-item { position: relative; flex: 0 0 auto; width: 218rpx; height: 142rpx; overflow: hidden; border: 3rpx solid transparent; border-radius: 18rpx; background: var(--surface-soft); box-shadow: 0 6rpx 16rpx var(--shadow-dark); transition: transform 160ms ease, border-color 160ms ease; }
+.wallpaper-item { position: relative; flex: 0 0 auto; width: 218rpx; height: 142rpx; overflow: hidden; border: 3rpx solid transparent; border-radius: 18rpx; background: var(--surface-soft); box-shadow: 0 6rpx 16rpx var(--shadow-dark); transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms ease; }
 .wallpaper-item:active { transform: scale(.96); }
 .wallpaper-item.active { border-color: var(--accent-ink); box-shadow: 0 0 0 3rpx var(--glow), 0 6rpx 16rpx var(--shadow-dark); }
 .wallpaper-thumb { width: 100%; height: 100%; display: block; }
 .wallpaper-shade { position: absolute; inset: 45% 0 0; pointer-events: none; background: linear-gradient(transparent, rgba(7, 12, 22, .68)); }
 .wallpaper-name { position: absolute; left: 12rpx; bottom: 10rpx; color: #fff; font-size: 19rpx; font-weight: 650; text-shadow: 0 1rpx 3rpx rgba(0, 0, 0, .5); }
 .wallpaper-current { position: absolute; left: 10rpx; top: 10rpx; padding: 4rpx 10rpx; border-radius: 999rpx; background: var(--accent); color: var(--accent-contrast); font-size: 16rpx; }
-.wallpaper-delete { position: absolute; right: 8rpx; top: 8rpx; display: flex; align-items: center; justify-content: center; width: 38rpx; height: 38rpx; margin: 0; padding: 0; border: 0; border-radius: 50%; background: rgba(8, 13, 23, .62); color: #fff; line-height: 1; }
+.wallpaper-delete { position: absolute; right: 8rpx; top: 8rpx; display: flex; align-items: center; justify-content: center; width: 38rpx; height: 38rpx; margin: 0; padding: 0; border: 0; border-radius: 50%; background: rgba(8, 13, 23, .62); color: #fff; line-height: 1; transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1); }
 .wallpaper-delete::after { border: 0; }
+.wallpaper-delete:active { transform: scale(.94); }
 .wallpaper-default { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10rpx; border-style: dashed; border-color: var(--line); background: radial-gradient(circle at 25% 20%, var(--orb-1), transparent 60%), linear-gradient(145deg, var(--bg), var(--bg-deep)); color: var(--text-secondary); font-size: 20rpx; }
 .wallpaper-default.active { border-color: var(--accent-ink); color: var(--accent-ink); }
 .storage-row { display: flex; align-items: center; justify-content: space-between; gap: 12rpx; margin-top: 16rpx; padding: 12rpx 18rpx; border-radius: 16rpx; background: var(--surface-soft); }
 .storage-text { flex: 1; min-width: 0; color: var(--text-secondary); font-size: 20rpx; line-height: 1.4; }
-.storage-action { flex: none; margin: 0; padding: 8rpx 18rpx; border: 1rpx solid var(--line); border-radius: 999rpx; background: transparent; color: var(--accent-ink); font-size: 20rpx; font-weight: 700; line-height: 1.4; }
+.storage-action { flex: none; margin: 0; padding: 8rpx 18rpx; border: 1rpx solid var(--line); border-radius: 999rpx; background: transparent; color: var(--accent-ink); font-size: 20rpx; font-weight: 700; line-height: 1.4; transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1); }
 .storage-action::after { border: 0; }
+.storage-action:active { transform: scale(.95); }
 .hint { margin-top: 18rpx; color: var(--text-secondary); font-size: 21rpx; line-height: 1.6; }
 
 /* ── 壁纸专属应援库（直挂自定义背景卡片正下方） ── */
@@ -619,10 +621,10 @@ defineExpose({ compactWallpapers });
   font-weight: 730;
   line-height: 1.3;
   box-shadow: 4rpx 8rpx 18rpx var(--glow);
-  transition: transform 120ms ease, opacity 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .wp-cheer-gen-btn::after { border: 0; }
-.wp-cheer-gen-btn:active { transform: scale(.98); }
+.wp-cheer-gen-btn:active { transform: scale(.96); }
 .wp-cheer-gen-btn[disabled] { opacity: 0.62; }
 .wp-cheer-gen-btn.is-secondary {
   border: 1rpx solid rgba(var(--accent-rgb), 0.34);
@@ -662,10 +664,10 @@ defineExpose({ compactWallpapers });
   font-size: 20rpx;
   font-weight: 720;
   line-height: 1.25;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .wp-cheer-config-btn::after { border: 0; }
-.wp-cheer-config-btn:active { transform: scale(.96); }
+.wp-cheer-config-btn:active { transform: scale(.95); }
 
 .wp-cheer-manage-bar {
   display: flex;
@@ -687,10 +689,10 @@ defineExpose({ compactWallpapers });
   font-size: 20rpx;
   font-weight: 680;
   line-height: 1.2;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .wp-cheer-manage-btn::after { border: 0; }
-.wp-cheer-manage-btn:active { transform: scale(.96); }
+.wp-cheer-manage-btn:active { transform: scale(.95); }
 .wp-cheer-manage-btn.is-preview {
   border-color: rgba(var(--accent-rgb), 0.36);
   background: rgba(var(--accent-rgb), 0.10);
@@ -751,10 +753,10 @@ defineExpose({ compactWallpapers });
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .wp-cheer-line-del::after { border: 0; }
-.wp-cheer-line-del:active { transform: scale(.9); color: var(--danger); }
+.wp-cheer-line-del:active { transform: scale(.94); color: var(--danger); }
 
 @media (prefers-reduced-motion: reduce) {
   .wp-cheer-gen-btn,

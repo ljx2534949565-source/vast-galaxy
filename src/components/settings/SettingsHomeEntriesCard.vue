@@ -121,10 +121,10 @@ function resetHomeOrder() {
 .card-head { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; }
 .home-vis-head-trigger {
   cursor: pointer;
-  transition: opacity 140ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
   -webkit-tap-highlight-color: transparent;
 }
-.home-vis-head-trigger:active { opacity: 0.78; }
+.home-vis-head-trigger:active { transform: scale(.985); opacity: 0.86; }
 .card-title-wrap { flex: 1; min-width: 0; }
 .card-title { font-size: 30rpx; font-weight: 700; color: var(--text); }
 .card-copy { margin-top: 8rpx; color: var(--text-secondary); font-size: 22rpx; line-height: 1.45; }
@@ -187,10 +187,10 @@ function resetHomeOrder() {
   font-size: 19rpx;
   font-weight: 700;
   line-height: 1.25;
-  transition: transform 120ms ease, opacity 160ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .home-vis-reset::after { border: 0; }
-.home-vis-reset:active { transform: scale(.96); }
+.home-vis-reset:active { transform: scale(.95); }
 .home-vis-reset.is-muted {
   border-color: var(--line);
   background: var(--surface-soft);
@@ -198,11 +198,13 @@ function resetHomeOrder() {
   opacity: 0.78;
 }
 .home-vis-list { display: flex; flex-direction: column; gap: 10rpx; }
-.home-vis-item { display: flex; align-items: center; gap: 14rpx; padding: 10rpx 2rpx; }
+.home-vis-item { display: flex; align-items: center; gap: 14rpx; padding: 10rpx 2rpx; transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1); }
+.home-vis-item:active .toggle { transform: scale(.94); }
 .home-vis-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }
 .home-vis-name { color: var(--text); font-size: 24rpx; font-weight: 700; line-height: 1.35; }
 .home-vis-sub { color: var(--text-secondary); font-size: 19rpx; line-height: 1.45; }
-.toggle { position: relative; flex: 0 0 auto; width: 92rpx; height: 54rpx; border-radius: 999rpx; background: rgba(126, 143, 167, .34); box-shadow: inset 0 2rpx 6rpx var(--shadow-dark); transition: background 200ms ease, box-shadow 200ms ease; }
+.toggle { position: relative; flex: 0 0 auto; width: 92rpx; height: 54rpx; border-radius: 999rpx; background: rgba(126, 143, 167, .34); box-shadow: inset 0 2rpx 6rpx var(--shadow-dark); transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background 200ms ease, box-shadow 200ms ease; }
+.toggle:active { transform: scale(.94); }
 .toggle.on { background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
 .toggle-knob { position: absolute; top: 5rpx; left: 5rpx; width: 44rpx; height: 44rpx; border-radius: 50%; background: #fff; box-shadow: 0 2rpx 8rpx rgba(12, 18, 30, .22); transition: transform 200ms cubic-bezier(.32, .72, .24, 1); }
 .toggle-sm { width: 78rpx; height: 46rpx; }

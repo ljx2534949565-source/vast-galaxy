@@ -130,7 +130,8 @@ function goMusic() {
 .card-title-wrap { flex: 1; min-width: 0; }
 .card-title { font-size: 30rpx; font-weight: 700; color: var(--text); }
 .card-copy { margin-top: 8rpx; color: var(--text-secondary); font-size: 22rpx; }
-.toggle { position: relative; flex: 0 0 auto; width: 92rpx; height: 54rpx; margin-top: 4rpx; border-radius: 999rpx; background: rgba(126, 143, 167, .34); box-shadow: inset 0 2rpx 6rpx var(--shadow-dark); transition: background 200ms ease, box-shadow 200ms ease; }
+.toggle { position: relative; flex: 0 0 auto; width: 92rpx; height: 54rpx; margin-top: 4rpx; border-radius: 999rpx; background: rgba(126, 143, 167, .34); box-shadow: inset 0 2rpx 6rpx var(--shadow-dark); transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background 200ms ease, box-shadow 200ms ease; }
+.toggle:active { transform: scale(.94); }
 .toggle.on { background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
 .toggle-knob { position: absolute; top: 5rpx; left: 5rpx; width: 44rpx; height: 44rpx; border-radius: 50%; background: #fff; box-shadow: 0 2rpx 8rpx rgba(12, 18, 30, .22); transition: transform 200ms cubic-bezier(.32, .72, .24, 1); }
 .toggle.on .toggle-knob { transform: translateX(38rpx); }
@@ -160,10 +161,10 @@ function goMusic() {
   font-size: 20rpx;
   font-weight: 700;
   line-height: 1.3;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .bgm-mood-link::after { border: 0; }
-.bgm-mood-link:active { transform: scale(.96); }
+.bgm-mood-link:active { transform: scale(.95); }
 .hint { margin-top: 18rpx; color: var(--text-secondary); font-size: 21rpx; line-height: 1.6; }
 </style>
 

@@ -395,10 +395,11 @@ function onItemClick(index: number) {
   background: transparent;
   color: var(--text-secondary);
   line-height: 1.1;
-  transition: transform 140ms ease, opacity 350ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 350ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .nav-item::after { border: 0; }
-.nav-item:active { transform: scale(.96); }
+.nav-item:active { transform: scale(.94); }
+.nav.is-dragging .nav-item:active { transform: none; }
 .nav-icon { position: relative; display: flex; align-items: center; justify-content: center; opacity: .72; transition: opacity 350ms cubic-bezier(0.22, 1, 0.36, 1), transform 350ms cubic-bezier(0.22, 1, 0.36, 1); will-change: transform, opacity; }
 .nav-badge {
   position: absolute;
