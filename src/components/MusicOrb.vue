@@ -53,6 +53,9 @@
           <view class="orb-plasma"></view>
           <view class="orb-fluid"></view>
           <view class="orb-nucleus"></view>
+          <view class="orb-emblem" aria-hidden="true">
+            <AppIcon class="orb-emblem-icon" name="music" :size="18" />
+          </view>
           <view class="orb-sheen"></view>
           <view class="orb-rim"></view>
         </view>
@@ -63,6 +66,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import AppIcon from '@/components/AppIcon.vue';
 import {
   emptyPlayerState,
   getPlayerState,
@@ -1014,16 +1018,34 @@ onBeforeUnmount(() => {
     inset 0 2rpx 5rpx rgba(255, 255, 255, .58),
     inset 0 -6rpx 12rpx rgba(20, 24, 54, .22);
   transform: translate3d(0, 0, 0) scale(var(--core-scale));
-  transition: box-shadow 140ms ease, filter 140ms ease;
+  transition: box-shadow 140ms ease;
   will-change: transform;
 }
 .music-orb.is-dragging .orb-core {
-  filter: saturate(1.16) brightness(1.08);
   box-shadow:
-    0 22rpx 44rpx rgba(var(--accent-rgb), .34),
-    0 6rpx 14rpx rgba(19, 27, 48, .20),
-    inset 0 2rpx 5rpx rgba(255, 255, 255, .66),
+    0 22rpx 44rpx rgba(var(--accent-rgb), .38),
+    0 6rpx 14rpx rgba(19, 27, 48, .22),
+    inset 0 2rpx 7rpx rgba(255, 255, 255, .78),
     inset 0 -6rpx 12rpx rgba(20, 24, 54, .18);
+}
+.orb-emblem {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, .94);
+  background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, .20) 0%, transparent 62%);
+  opacity: .88;
+  transition: opacity 160ms ease;
+  pointer-events: none;
+}
+.music-orb.is-playing .orb-emblem {
+  opacity: 1;
+}
+.orb-emblem-icon {
+  display: block;
+  pointer-events: none;
 }
 
 /* 等离子旋流层：柔和锥形渐变 + 纯旋转 transform，零 blur 滤镜。 */
@@ -1113,6 +1135,29 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
+html[data-theme="dark"] .music-orb .orb-core,
+html.has-photo.photo-dark .music-orb .orb-core {
+  border-color: rgba(255, 255, 255, .56);
+  box-shadow:
+    0 16rpx 36rpx rgba(0, 0, 0, .44),
+    0 6rpx 22rpx rgba(var(--accent-rgb), .42),
+    inset 0 2rpx 6rpx rgba(255, 255, 255, .52),
+    inset 0 -8rpx 14rpx rgba(8, 12, 32, .38);
+}
+html.glass-liquid .music-orb .orb-core {
+  border-color: rgba(255, 255, 255, .88);
+  box-shadow:
+    0 14rpx 32rpx rgba(var(--accent-rgb), .30),
+    0 3rpx 10rpx rgba(19, 27, 48, .18),
+    inset 0 2rpx 7rpx rgba(255, 255, 255, .82),
+    inset 0 -6rpx 12rpx rgba(var(--accent-3-rgb), .30);
+}
+html.glass-off .music-orb .orb-core {
+  background:
+    radial-gradient(circle at 26% 18%, rgba(255, 255, 255, .86), transparent 34%),
+    radial-gradient(circle at 74% 82%, rgba(var(--accent-2-rgb), .74), transparent 58%),
+    var(--accent-gradient);
+}
 html.radio-sleep-active .music-orb,
 html.radio-sleep-active .orb-trail-layer {
   opacity: 0 !important;

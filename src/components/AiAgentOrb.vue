@@ -15,8 +15,17 @@
       @click="onClickOrb"
     >
       <view class="aao-orb-body" :class="{ 'is-busy': orbBusy }">
+        <view class="aao-orb-aura" aria-hidden="true" />
+        <view class="aao-orb-halo" aria-hidden="true" />
         <view class="aao-orb-ring" aria-hidden="true" />
-        <AppIcon class="aao-orb-icon" name="sparkles" :size="22" />
+        <view class="aao-orb-sphere" aria-hidden="true">
+          <view class="aao-orb-pearl" />
+          <view class="aao-orb-sheen" />
+          <view class="aao-orb-rim" />
+        </view>
+        <view class="aao-orb-emblem" aria-hidden="true">
+          <AppIcon class="aao-orb-icon" name="sparkles" :size="20" />
+        </view>
         <view
           v-if="orbUnreadCount > 0 || orbBusy"
           class="aao-orb-dot"
@@ -1861,22 +1870,122 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--accent-contrast);
-  border: 1px solid rgba(255, 255, 255, 0.42);
-  background: var(--accent-gradient);
-  box-shadow: 0 8px 22px -6px var(--glow), 0 6px 16px -8px var(--shadow-dark), inset 0 1px 0 rgba(255, 255, 255, 0.46);
+  overflow: visible;
   transform: scale(1);
-  transition: transform 140ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform;
 }
+.aao-orb-anchor:active .aao-orb-body { transform: scale(0.94); }
 .aao-orb-anchor.is-dragging .aao-orb-body { transform: scale(0.92); }
+/* 星璃珠光外晕（纯多段径向渐变，零 filter: blur()） */
+.aao-orb-aura {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 96px;
+  height: 96px;
+  margin: -48px 0 0 -48px;
+  border-radius: 50%;
+  background:
+    radial-gradient(
+      circle closest-side at 50% 50%,
+      rgba(var(--accent-2-rgb), 0.34) 0%,
+      rgba(var(--accent-3-rgb), 0.16) 40%,
+      rgba(var(--accent-rgb), 0.04) 64%,
+      transparent 78%
+    );
+  pointer-events: none;
+}
+/* 细腻星环微光描边 */
+.aao-orb-halo {
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.36);
+  box-shadow: 0 0 10px rgba(var(--accent-3-rgb), 0.24);
+  opacity: 0.72;
+  pointer-events: none;
+}
 .aao-orb-body.is-busy .aao-orb-ring { animation: aao-ring-pulse 1.3s ease-in-out infinite; }
-.aao-orb-ring { position: absolute; inset: -4px; border-radius: 50%; border: 1.5px solid rgba(var(--accent-rgb), 0.56); opacity: 0; pointer-events: none; will-change: transform, opacity; }
-@keyframes aao-ring-pulse { 0% { transform: scale(0.95); opacity: 0.8; } 100% { transform: scale(1.28); opacity: 0; } }
-.aao-orb-icon { pointer-events: none; }
-.aao-orb-dot { position: absolute; top: 2px; right: 2px; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid #ffffff; pointer-events: none; }
-.aao-orb-dot.is-unread { background: #ef4444; }
-.aao-orb-dot.is-running { background: #f59e0b; animation: aao-dot-blink 1.1s ease-in-out infinite; }
+.aao-orb-ring { position: absolute; inset: -5px; border-radius: 50%; border: 1.5px solid rgba(var(--accent-3-rgb), 0.68); opacity: 0; pointer-events: none; will-change: transform, opacity; }
+@keyframes aao-ring-pulse { 0% { transform: scale(0.95); opacity: 0.84; } 100% { transform: scale(1.32); opacity: 0; } }
+/* 3D 半透明珠光星璃球体（与音乐悬浮球同源光照模型） */
+.aao-orb-sphere {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.74);
+  background:
+    radial-gradient(circle at 27% 19%, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0.30) 26%, transparent 50%),
+    radial-gradient(circle at 76% 82%, rgba(var(--accent-3-rgb), 0.76) 0%, rgba(var(--accent-2-rgb), 0.34) 44%, transparent 72%),
+    linear-gradient(140deg, rgba(var(--accent-rgb), 0.86) 0%, rgba(var(--accent-2-rgb), 0.84) 55%, rgba(var(--accent-3-rgb), 0.78) 100%);
+  box-shadow:
+    0 10px 24px -5px rgba(var(--accent-rgb), 0.42),
+    0 3px 9px rgba(18, 26, 48, 0.22),
+    inset 0 2px 5px rgba(255, 255, 255, 0.68),
+    inset 0 -6px 12px rgba(20, 24, 58, 0.26);
+  pointer-events: none;
+}
+.aao-orb-pearl {
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 32% 26%, rgba(255, 255, 255, 0.48), transparent 44%),
+    linear-gradient(145deg, rgba(var(--accent-3-rgb), 0.34), rgba(var(--accent-2-rgb), 0.14));
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow: inset 0 0 10px rgba(255, 255, 255, 0.22);
+  pointer-events: none;
+}
+.aao-orb-sheen {
+  position: absolute;
+  left: 8px;
+  top: 5px;
+  width: 19px;
+  height: 7.5px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 35% 50%, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0.34) 50%, rgba(255, 255, 255, 0) 82%);
+  transform: rotate(-24deg);
+  pointer-events: none;
+}
+.aao-orb-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow:
+    inset 0 -5px 9px rgba(var(--accent-3-rgb), 0.44),
+    inset 2.5px 2.5px 6px rgba(255, 255, 255, 0.36);
+  pointer-events: none;
+}
+.aao-orb-emblem {
+  position: relative;
+  z-index: 2;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.24) 0%, transparent 68%);
+  pointer-events: none;
+}
+.aao-orb-icon { display: block; pointer-events: none; }
+.aao-orb-dot {
+  position: absolute;
+  z-index: 3;
+  top: -1px;
+  right: -1px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.94);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.28), inset 0 1px 1px rgba(255, 255, 255, 0.65);
+  pointer-events: none;
+}
+.aao-orb-dot.is-unread { background: linear-gradient(135deg, #ff6b6b, #e11d48); }
+.aao-orb-dot.is-running { background: linear-gradient(135deg, #fbbf24, #f59e0b); animation: aao-dot-blink 1.1s ease-in-out infinite; }
 
 /* ── 半屏透视玻璃抽屉：z-index 420 ── */
 .aao-drawer-mask {
@@ -2170,6 +2279,60 @@ html.glass-off[data-theme="dark"] .ai-agent-orb-root .aao-drawer,
 html.glass-off.has-photo.photo-dark .ai-agent-orb-root .aao-drawer {
   background: #16202e;
   border-color: var(--line);
+}
+html[data-theme="dark"] .ai-agent-orb-root .aao-orb-sphere,
+html.has-photo.photo-dark .ai-agent-orb-root .aao-orb-sphere {
+  border-color: rgba(232, 242, 255, 0.58);
+  background:
+    radial-gradient(circle at 27% 19%, rgba(255, 255, 255, 0.86) 0%, rgba(255, 255, 255, 0.24) 26%, transparent 50%),
+    radial-gradient(circle at 76% 82%, rgba(var(--accent-3-rgb), 0.68) 0%, rgba(var(--accent-2-rgb), 0.34) 46%, transparent 74%),
+    linear-gradient(142deg, rgba(var(--accent-rgb), 0.82) 0%, rgba(var(--accent-2-rgb), 0.82) 56%, rgba(16, 26, 48, 0.88) 100%);
+  box-shadow:
+    0 12px 28px -4px rgba(0, 0, 0, 0.54),
+    0 4px 18px rgba(var(--accent-rgb), 0.44),
+    inset 0 2px 5px rgba(255, 255, 255, 0.56),
+    inset 0 -7px 14px rgba(6, 10, 26, 0.46);
+}
+html[data-theme="dark"] .ai-agent-orb-root .aao-orb-halo,
+html.has-photo.photo-dark .ai-agent-orb-root .aao-orb-halo {
+  border-color: rgba(214, 232, 255, 0.32);
+  box-shadow: 0 0 12px rgba(var(--accent-3-rgb), 0.34);
+}
+html[data-theme="dark"] .ai-agent-orb-root .aao-orb-dot,
+html.has-photo.photo-dark .ai-agent-orb-root .aao-orb-dot {
+  border-color: rgba(16, 24, 38, 0.92);
+}
+html.glass-liquid .ai-agent-orb-root .aao-orb-sphere {
+  border-color: rgba(255, 255, 255, 0.90);
+  box-shadow:
+    0 10px 24px -5px rgba(var(--accent-rgb), 0.38),
+    0 3px 10px rgba(18, 26, 48, 0.20),
+    inset 0 2px 6px rgba(255, 255, 255, 0.86),
+    inset 0 -5px 10px rgba(var(--accent-3-rgb), 0.36);
+}
+html.glass-liquid[data-theme="dark"] .ai-agent-orb-root .aao-orb-sphere,
+html.glass-liquid.has-photo.photo-dark .ai-agent-orb-root .aao-orb-sphere {
+  border-color: rgba(232, 244, 255, 0.72);
+  box-shadow:
+    0 12px 28px -4px rgba(0, 0, 0, 0.52),
+    0 4px 18px rgba(var(--accent-3-rgb), 0.42),
+    inset 0 2px 6px rgba(255, 255, 255, 0.68),
+    inset 0 -6px 12px rgba(var(--accent-3-rgb), 0.34);
+}
+html.glass-off .ai-agent-orb-root .aao-orb-sphere {
+  background:
+    radial-gradient(circle at 27% 19%, rgba(255, 255, 255, 0.84) 0%, rgba(255, 255, 255, 0.24) 28%, transparent 52%),
+    radial-gradient(circle at 76% 82%, rgba(var(--accent-3-rgb), 0.66) 0%, transparent 64%),
+    var(--accent-gradient);
+  border-color: rgba(255, 255, 255, 0.64);
+}
+html.glass-off[data-theme="dark"] .ai-agent-orb-root .aao-orb-sphere,
+html.glass-off.has-photo.photo-dark .ai-agent-orb-root .aao-orb-sphere {
+  background:
+    radial-gradient(circle at 27% 19%, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.20) 28%, transparent 52%),
+    radial-gradient(circle at 76% 82%, rgba(var(--accent-3-rgb), 0.56) 0%, transparent 64%),
+    linear-gradient(142deg, var(--accent) 0%, var(--accent-2) 60%, #1d2842 100%);
+  border-color: rgba(226, 238, 255, 0.48);
 }
 html.radio-sleep-active .ai-agent-orb-root {
   opacity: 0 !important;

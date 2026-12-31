@@ -11,7 +11,16 @@
       @click="onClickOrb"
     >
       <view class="mistake-orb-body" :class="{ 'is-bouncing': isBouncing }">
-        <AppIcon class="mistake-orb-icon" name="target" :size="22" />
+        <view class="mistake-orb-aura" aria-hidden="true" />
+        <view class="mistake-orb-halo" aria-hidden="true" />
+        <view class="mistake-orb-sphere" aria-hidden="true">
+          <view class="mistake-orb-pearl" />
+          <view class="mistake-orb-sheen" />
+          <view class="mistake-orb-rim" />
+        </view>
+        <view class="mistake-orb-emblem" aria-hidden="true">
+          <AppIcon class="mistake-orb-icon" name="target" :size="20" />
+        </view>
         <view class="mistake-orb-badge" aria-hidden="true">{{ badgeText }}</view>
       </view>
     </view>
@@ -584,23 +593,16 @@ defineExpose({ close });
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--danger);
-  border: 1rpx solid transparent;
-  background:
-    linear-gradient(155deg, var(--glass-tint) 0%, var(--glass-tint-2) 55%, var(--glass-tint) 100%) padding-box,
-    linear-gradient(140deg, var(--glass-sheen), rgba(255, 255, 255, 0.08) 42%, var(--glass-refract)) border-box;
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
-  box-shadow:
-    0 12rpx 28rpx -10rpx var(--shadow-dark),
-    0 0 0 1rpx rgba(220, 113, 135, 0.28),
-    inset 0 2rpx 0 var(--glass-sheen);
+  overflow: visible;
   transform: scale(1);
-  transition: transform 140ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform;
 }
-.mistake-orb-anchor.is-dragging .mistake-orb-body {
+.mistake-orb-anchor:active .mistake-orb-body {
   transform: scale(0.94);
+}
+.mistake-orb-anchor.is-dragging .mistake-orb-body {
+  transform: scale(0.92);
 }
 .mistake-orb-body.is-bouncing {
   animation: mistake-orb-bounce 420ms cubic-bezier(0.22, 1.38, 0.36, 1);
@@ -613,27 +615,123 @@ defineExpose({ close });
   100% { transform: scale(1); }
 }
 
+/* 星璃珠光外晕（绯珊瑚柔光，纯径向渐变零 filter: blur()） */
+.mistake-orb-aura {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 176rpx;
+  height: 176rpx;
+  margin: -88rpx 0 0 -88rpx;
+  border-radius: 50%;
+  background:
+    radial-gradient(
+      circle closest-side at 50% 50%,
+      rgba(244, 92, 126, 0.34) 0%,
+      rgba(251, 146, 108, 0.16) 40%,
+      rgba(235, 76, 108, 0.04) 64%,
+      transparent 78%
+    );
+  pointer-events: none;
+}
+.mistake-orb-halo {
+  position: absolute;
+  inset: -5rpx;
+  border-radius: 50%;
+  border: 1.5rpx solid rgba(255, 224, 232, 0.44);
+  box-shadow: 0 0 16rpx rgba(244, 92, 126, 0.28);
+  opacity: 0.76;
+  pointer-events: none;
+}
+/* 3D 半透明珠光星璃球体（绯红珊瑚光晕，告别平涂灰底） */
+.mistake-orb-sphere {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1.5rpx solid rgba(255, 255, 255, 0.78);
+  background:
+    radial-gradient(circle at 27% 19%, rgba(255, 255, 255, 0.92) 0%, rgba(255, 240, 244, 0.34) 26%, transparent 50%),
+    radial-gradient(circle at 76% 82%, rgba(255, 186, 132, 0.76) 0%, rgba(244, 102, 134, 0.38) 46%, transparent 74%),
+    linear-gradient(140deg, rgba(246, 102, 132, 0.88) 0%, rgba(228, 66, 102, 0.86) 55%, rgba(248, 138, 104, 0.82) 100%);
+  box-shadow:
+    0 14rpx 30rpx -6rpx rgba(228, 66, 102, 0.42),
+    0 4rpx 12rpx rgba(36, 14, 24, 0.22),
+    inset 0 2rpx 6rpx rgba(255, 255, 255, 0.72),
+    inset 0 -8rpx 14rpx rgba(116, 20, 46, 0.28);
+  pointer-events: none;
+}
+.mistake-orb-pearl {
+  position: absolute;
+  inset: 7rpx;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 32% 26%, rgba(255, 255, 255, 0.46), transparent 44%),
+    linear-gradient(145deg, rgba(255, 198, 168, 0.34), rgba(244, 92, 126, 0.16));
+  border: 1rpx solid rgba(255, 255, 255, 0.30);
+  box-shadow: inset 0 0 14rpx rgba(255, 255, 255, 0.22);
+  pointer-events: none;
+}
+.mistake-orb-sheen {
+  position: absolute;
+  left: 14rpx;
+  top: 9rpx;
+  width: 34rpx;
+  height: 13rpx;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 35% 50%, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0.34) 50%, rgba(255, 255, 255, 0) 82%);
+  transform: rotate(-24deg);
+  pointer-events: none;
+}
+.mistake-orb-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow:
+    inset 0 -8rpx 14rpx rgba(255, 194, 146, 0.44),
+    inset 4rpx 4rpx 10rpx rgba(255, 255, 255, 0.38);
+  pointer-events: none;
+}
+.mistake-orb-emblem {
+  position: relative;
+  z-index: 2;
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.24) 0%, transparent 68%);
+  pointer-events: none;
+}
 .mistake-orb-icon {
+  display: block;
   pointer-events: none;
 }
 
 .mistake-orb-badge {
   position: absolute;
+  z-index: 3;
   top: -8rpx;
   right: -8rpx;
-  min-width: 36rpx;
-  height: 36rpx;
-  padding: 0 9rpx;
+  min-width: 38rpx;
+  height: 38rpx;
+  padding: 0 10rpx;
   border-radius: 999rpx;
-  background: linear-gradient(135deg, #f25f3a, #e23f63);
+  background:
+    radial-gradient(circle at 30% 22%, rgba(255, 255, 255, 0.46), transparent 56%),
+    linear-gradient(138deg, #ff6c4c 0%, #df2954 100%);
   color: #ffffff;
   font-size: 20rpx;
   font-weight: 800;
-  line-height: 36rpx;
+  line-height: 34rpx;
   text-align: center;
   font-variant-numeric: tabular-nums;
-  border: 2rpx solid rgba(255, 255, 255, 0.88);
-  box-shadow: 0 6rpx 14rpx rgba(226, 63, 99, 0.38);
+  border: 2rpx solid rgba(255, 255, 255, 0.94);
+  box-shadow:
+    0 6rpx 16rpx rgba(223, 41, 84, 0.46),
+    inset 0 2rpx 2rpx rgba(255, 255, 255, 0.56);
   pointer-events: none;
 }
 
@@ -911,29 +1009,67 @@ html.has-photo.photo-dark .mistake-tag.is-nemesis {
   background: rgba(239, 83, 111, 0.28);
   border-color: rgba(255, 112, 136, 0.58);
 }
-html[data-theme="dark"] .mistake-orb-badge,
-html.has-photo.photo-dark .mistake-orb-badge {
-  border-color: rgba(20, 30, 46, 0.85);
-}
-html.glass-liquid .mistake-orb-body {
-  border-color: var(--glass-edge);
+html[data-theme="dark"] .session-mistake-root .mistake-orb-sphere,
+html.has-photo.photo-dark .session-mistake-root .mistake-orb-sphere {
+  border-color: rgba(255, 232, 238, 0.58);
+  background:
+    radial-gradient(circle at 27% 19%, rgba(255, 255, 255, 0.86) 0%, rgba(255, 234, 240, 0.26) 26%, transparent 50%),
+    radial-gradient(circle at 76% 82%, rgba(255, 168, 120, 0.68) 0%, rgba(235, 76, 108, 0.36) 46%, transparent 74%),
+    linear-gradient(142deg, rgba(242, 92, 124, 0.86) 0%, rgba(210, 48, 86, 0.86) 56%, rgba(88, 20, 42, 0.90) 100%);
   box-shadow:
-    0 12rpx 28rpx -10rpx var(--shadow-dark),
-    0 0 0 1rpx rgba(220, 113, 135, 0.30),
-    inset 0 2rpx 0 var(--glass-sheen);
+    0 16rpx 36rpx -6rpx rgba(0, 0, 0, 0.56),
+    0 6rpx 22rpx rgba(235, 76, 108, 0.44),
+    inset 0 2rpx 6rpx rgba(255, 255, 255, 0.58),
+    inset 0 -10rpx 16rpx rgba(48, 8, 22, 0.46);
 }
-html.glass-liquid .mistake-sheet {
+html[data-theme="dark"] .session-mistake-root .mistake-orb-halo,
+html.has-photo.photo-dark .session-mistake-root .mistake-orb-halo {
+  border-color: rgba(255, 210, 222, 0.34);
+  box-shadow: 0 0 18rpx rgba(244, 92, 126, 0.36);
+}
+html[data-theme="dark"] .session-mistake-root .mistake-orb-badge,
+html.has-photo.photo-dark .session-mistake-root .mistake-orb-badge {
+  border-color: rgba(20, 28, 42, 0.92);
+  box-shadow:
+    0 6rpx 16rpx rgba(0, 0, 0, 0.46),
+    0 2rpx 10rpx rgba(235, 64, 96, 0.46),
+    inset 0 2rpx 2rpx rgba(255, 255, 255, 0.52);
+}
+html.glass-liquid .session-mistake-root .mistake-orb-sphere {
+  border-color: rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 14rpx 30rpx -6rpx rgba(228, 66, 102, 0.40),
+    0 4rpx 12rpx rgba(36, 14, 24, 0.18),
+    inset 0 2rpx 7rpx rgba(255, 255, 255, 0.86),
+    inset 0 -8rpx 14rpx rgba(255, 192, 144, 0.38);
+}
+html.glass-liquid[data-theme="dark"] .session-mistake-root .mistake-orb-sphere,
+html.glass-liquid.has-photo.photo-dark .session-mistake-root .mistake-orb-sphere {
+  border-color: rgba(255, 236, 242, 0.72);
+}
+html.glass-off .session-mistake-root .mistake-orb-sphere {
+  background:
+    radial-gradient(circle at 27% 19%, rgba(255, 255, 255, 0.84) 0%, rgba(255, 238, 242, 0.24) 28%, transparent 52%),
+    radial-gradient(circle at 76% 82%, rgba(255, 178, 128, 0.66) 0%, transparent 64%),
+    linear-gradient(140deg, #f46684 0%, #df3b64 58%, #f48668 100%);
+  border-color: rgba(255, 255, 255, 0.66);
+}
+html.glass-off[data-theme="dark"] .session-mistake-root .mistake-orb-sphere,
+html.glass-off.has-photo.photo-dark .session-mistake-root .mistake-orb-sphere {
+  background:
+    radial-gradient(circle at 27% 19%, rgba(255, 255, 255, 0.78) 0%, rgba(255, 236, 242, 0.20) 28%, transparent 52%),
+    radial-gradient(circle at 76% 82%, rgba(255, 166, 118, 0.56) 0%, transparent 64%),
+    linear-gradient(142deg, #e85878 0%, #c83258 60%, #5c1930 100%);
+  border-color: rgba(255, 224, 234, 0.48);
+}
+html.glass-liquid .session-mistake-root .mistake-sheet {
   border-color: var(--glass-edge);
 }
-html.glass-off .mistake-orb-body {
-  background: var(--surface);
-  border-color: var(--line);
-}
-html.glass-off .mistake-sheet {
+html.glass-off .session-mistake-root .mistake-sheet {
   background: var(--dialog-fill);
   border-color: var(--line);
 }
-html.is-wide .mistake-sheet {
+html.is-wide .session-mistake-root .mistake-sheet {
   max-width: 520px;
 }
 </style>
