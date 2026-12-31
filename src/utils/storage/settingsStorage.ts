@@ -1,7 +1,9 @@
 import { ACCENT_THEME_DEFAULT, normalizeAccentTheme, type AccentThemeName } from '../accentTheme';
 import { DEFAULT_DIRECTION, normalizeDirection, type DirectionMode } from '../direction';
 import {
+  sanitizeWallpaperCheerMap,
   sanitizeWallpaperCheerPack,
+  type WallpaperCheerMap,
   type WallpaperCheerPack
 } from '../cheer';
 import {
@@ -226,8 +228,10 @@ export interface Settings {
   direction: DirectionMode;
   /** 学习应援浮层总开关（默认开启，仅明确 false 关闭） */
   cheerEnabled: boolean;
-  /** 壁纸人物识图生成的专属应援台词库（纯文本轻量结构，严禁任何 Base64） */
+  /** 壁纸人物识图生成的专属应援台词库（兼容旧版单对象字段，严禁任何 Base64） */
   wallpaperCheer: WallpaperCheerPack | null;
+  /** 按壁纸 ID 索引的多份独立壁纸专属应援台词库（纯文本字典，严禁任何 Base64） */
+  wallpaperCheerMap: WallpaperCheerMap;
   /** 是否按学习模式自动切换 BGM（默认关闭） */
   bgmAutoSwitch: boolean;
   /** 舒缓曲库（曲目 ID 列表） */
@@ -278,6 +282,7 @@ export function defaultSettings(): Settings {
     direction: DEFAULT_DIRECTION,
     cheerEnabled: true,
     wallpaperCheer: null,
+    wallpaperCheerMap: {},
     bgmAutoSwitch: false,
     bgmChillIds: [],
     bgmHypeIds: [],
@@ -325,6 +330,8 @@ export function getSettings(): Settings {
     value.aiMaxTokens,
     presetDefaultMaxTokens(aiOutputLength, DEFAULT_AI_MAX_TOKENS)
   );
+  const legacyCheer = sanitizeWallpaperCheerPack(value.wallpaperCheer);
+  const wallpaperCheerMap = sanitizeWallpaperCheerMap(value.wallpaperCheerMap, legacyCheer);
   return {
     theme: normalizeTheme(value.theme),
     accent: normalizeAccentTheme(value.accent),
@@ -341,7 +348,8 @@ export function getSettings(): Settings {
     wrongSound: value.wrongSound === 'soft_wood_tap' ? 'soft_wood_tap' : 'muted_double',
     direction: normalizeDirection(value.direction),
     cheerEnabled: value.cheerEnabled !== false,
-    wallpaperCheer: sanitizeWallpaperCheerPack(value.wallpaperCheer),
+    wallpaperCheer: legacyCheer,
+    wallpaperCheerMap,
     bgmAutoSwitch: value.bgmAutoSwitch === true,
     bgmChillIds: sanitizeTrackIdList(value.bgmChillIds),
     bgmHypeIds: sanitizeTrackIdList(value.bgmHypeIds),
@@ -361,9 +369,12 @@ export function getSettings(): Settings {
 }
 
 export function saveSettings(settings: Settings): void {
+  const legacyCheer = sanitizeWallpaperCheerPack(settings.wallpaperCheer);
+  const wallpaperCheerMap = sanitizeWallpaperCheerMap(settings.wallpaperCheerMap, legacyCheer);
   write(STORAGE_KEYS.settings, {
     ...settings,
-    wallpaperCheer: sanitizeWallpaperCheerPack(settings.wallpaperCheer)
+    wallpaperCheer: legacyCheer,
+    wallpaperCheerMap
   });
 }
 
@@ -400,6 +411,19 @@ export function mergeImportedSettings(current: Settings, incomingSettings: Parti
     ? rawWebSearchKey.trim()
     : current.webSearchKey;
 
+  const hasIncomingCheerMap = incomingSettings?.wallpaperCheerMap !== undefined;
+  const hasIncomingLegacyCheer = incomingSettings?.wallpaperCheer !== undefined;
+  const nextWallpaperCheerMap = hasIncomingCheerMap
+    ? sanitizeWallpaperCheerMap(incomingSettings?.wallpaperCheerMap, incomingSettings?.wallpaperCheer)
+    : hasIncomingLegacyCheer
+      ? sanitizeWallpaperCheerMap(undefined, incomingSettings?.wallpaperCheer)
+      : sanitizeWallpaperCheerMap(current.wallpaperCheerMap, current.wallpaperCheer);
+  const nextLegacyCheer = hasIncomingLegacyCheer
+    ? sanitizeWallpaperCheerPack(incomingSettings?.wallpaperCheer)
+    : hasIncomingCheerMap
+      ? null
+      : sanitizeWallpaperCheerPack(current.wallpaperCheer);
+
   return {
     theme: incomingSettings?.theme === undefined ? current.theme : normalizeTheme(incomingSettings.theme),
     accent: incomingSettings?.accent === undefined ? current.accent : normalizeAccentTheme(incomingSettings.accent),
@@ -424,9 +448,8 @@ export function mergeImportedSettings(current: Settings, incomingSettings: Parti
     cheerEnabled: incomingSettings?.cheerEnabled === undefined
       ? current.cheerEnabled
       : incomingSettings.cheerEnabled !== false,
-    wallpaperCheer: incomingSettings?.wallpaperCheer === undefined
-      ? sanitizeWallpaperCheerPack(current.wallpaperCheer)
-      : sanitizeWallpaperCheerPack(incomingSettings.wallpaperCheer),
+    wallpaperCheer: nextLegacyCheer,
+    wallpaperCheerMap: nextWallpaperCheerMap,
     bgmAutoSwitch: incomingSettings?.bgmAutoSwitch === undefined
       ? current.bgmAutoSwitch
       : incomingSettings.bgmAutoSwitch === true,

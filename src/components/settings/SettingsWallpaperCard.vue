@@ -82,15 +82,15 @@
         </view>
       </view>
 
-      <!-- 已生成的角色称谓、台词条数与指纹匹配状态 -->
+      <!-- 已生成的当前壁纸角色称谓、台词条数与多壁纸缓存状态 -->
       <view v-if="wallpaperPack" class="wp-cheer-persona-card">
         <view class="wp-cheer-persona-row">
           <text class="wp-cheer-persona-pill">✦ {{ wallpaperPack.personaName }}</text>
           <text class="wp-cheer-count-pill">{{ wallpaperPack.lines.length }} 条专属台词</text>
           <text
-            v-if="isWallpaperMismatched"
-            class="wp-cheer-mismatch-pill"
-          >壁纸已更换</text>
+            v-if="otherCachedCount > 0"
+            class="wp-cheer-cache-pill"
+          >另有 {{ otherCachedCount }} 张已缓存</text>
         </view>
         <text v-if="wallpaperPack.personaTone" class="wp-cheer-tone">{{ wallpaperPack.personaTone }}</text>
       </view>
@@ -163,7 +163,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import { useLabStore } from '@/stores/lab';
 import { useSettingsStore } from '@/stores/settings';
@@ -212,16 +212,23 @@ const CHEER_DEMO_EVENTS: ReadonlyArray<CheerEvent> = [
 
 const wallpaperPack = computed(() => settings.wallpaperCheer);
 const currentWpMeta = computed(() => settings.currentWallpaperMeta);
-
-const isWallpaperMismatched = computed(() => {
-  if (!wallpaperPack.value || !currentWpMeta.value) return false;
-  return wallpaperPack.value.wallpaperId !== currentWpMeta.value.id;
+const totalCachedCount = computed(() => settings.cachedWallpaperCheerCount);
+const otherCachedCount = computed(() => {
+  const total = totalCachedCount.value;
+  return wallpaperPack.value ? Math.max(0, total - 1) : total;
 });
 
-/** 当前已选用自定义壁纸，且尚未生成专属词库或壁纸已更换导致指纹不一致 */
+watch(
+  () => currentWpMeta.value?.id,
+  () => {
+    linesExpanded.value = false;
+  }
+);
+
+/** 当前已选用自定义壁纸，且这张壁纸尚未生成专属应援词库 */
 const needsFreshVision = computed(() => {
   if (!settings.background) return false;
-  return !wallpaperPack.value || isWallpaperMismatched.value;
+  return !wallpaperPack.value;
 });
 
 const hasAnyCloudApiKey = computed(() => {
@@ -231,17 +238,16 @@ const hasAnyCloudApiKey = computed(() => {
 
 const wallpaperPackSummary = computed(() => {
   if (!settings.background) {
-    return wallpaperPack.value
-      ? '当前已切回默认渐变背景；原有壁纸专属台词仍保留在本机，可继续轮播或随时清空。'
+    return totalCachedCount.value > 0
+      ? `当前为默认渐变背景；本机已为 ${totalCachedCount.value} 张历史壁纸保留独立专属词库，切换回对应壁纸即可自动跟随。`
       : '在上方导入或选择一张自定义壁纸后，即可 1 次识图定制画中人物专属口吻应援词。';
   }
   if (!wallpaperPack.value) {
-    return '点击下方按钮仅发起 1 次多模态识图，识别画中人物或意境生成 15～20 条专属应援台词，平时 0 Token 轮播。';
+    return otherCachedCount.value > 0
+      ? `当前壁纸尚未定制专属词库（其余 ${otherCachedCount.value} 张历史壁纸的词库已独立保留，切换自动跟随）；点击下方按钮仅发起 1 次识图即可为这张壁纸定制。`
+      : '点击下方按钮仅发起 1 次多模态识图，识别画中人物或意境生成 15～20 条专属应援台词，平时 0 Token 轮播。';
   }
-  if (isWallpaperMismatched.value) {
-    return '检测到当前壁纸与缓存词库指纹不一致，可立即重新识图定制，或继续沿用现有台词。';
-  }
-  return '已绑定当前壁纸并缓存至本机纯文本词库，平时刷词与打卡轮播零延迟、0 Token。';
+  return '已独立绑定当前壁纸并缓存至本机纯文本词库，切换历史壁纸自动跟随、平时 0 Token 轮播。';
 });
 
 const visionButtonText = computed(() => {
@@ -296,15 +302,15 @@ function removeSingleLine(lineId: string) {
 
 function confirmClearWallpaperCheer() {
   uni.showModal({
-    title: '清空壁纸专属应援词库',
-    content: '清空后不会影响壁纸本身，开启应援总开关时将保持安静直至下次识图生成。确认清空吗？',
+    title: '清空当前壁纸专属词库',
+    content: '仅清空当前壁纸的专属应援词库，不影响壁纸本身与其他历史壁纸已缓存的词库。确认清空吗？',
     confirmText: '清空',
     cancelText: '取消',
     success: (res) => {
       if (!res.confirm) return;
       settings.clearWallpaperCheer();
       linesExpanded.value = false;
-      uni.showToast({ title: '已清空壁纸专属词库', icon: 'none', duration: 1200 });
+      uni.showToast({ title: '已清空当前壁纸词库', icon: 'none', duration: 1200 });
     }
   });
 }
@@ -589,12 +595,12 @@ defineExpose({ compactWallpapers });
   font-size: 19rpx;
   font-weight: 660;
 }
-.wp-cheer-mismatch-pill {
+.wp-cheer-cache-pill {
   padding: 2rpx 10rpx;
   border-radius: 999rpx;
-  border: 1rpx solid rgba(183, 120, 34, 0.36);
-  background: rgba(183, 120, 34, 0.12);
-  color: var(--warning);
+  border: 1rpx solid rgba(var(--accent-rgb), 0.30);
+  background: rgba(var(--accent-rgb), 0.12);
+  color: var(--accent-ink);
   font-size: 18rpx;
   font-weight: 700;
 }
@@ -780,11 +786,11 @@ html.has-photo.photo-dark .settings-wallpaper-block .wp-cheer-error {
   background: rgba(255, 130, 149, 0.14);
   border-color: rgba(255, 130, 149, 0.36);
 }
-html[data-theme="dark"] .settings-wallpaper-block .wp-cheer-mismatch-pill,
-html.has-photo.photo-dark .settings-wallpaper-block .wp-cheer-mismatch-pill {
-  background: rgba(239, 189, 107, 0.18);
-  border-color: rgba(239, 189, 107, 0.40);
-  color: #efbd6b;
+html[data-theme="dark"] .settings-wallpaper-block .wp-cheer-cache-pill,
+html.has-photo.photo-dark .settings-wallpaper-block .wp-cheer-cache-pill {
+  background: rgba(var(--accent-rgb), 0.22);
+  border-color: rgba(var(--accent-rgb), 0.42);
+  color: var(--accent-ink);
 }
 html.glass-off .settings-wallpaper-block .wp-cheer-persona-card,
 html.glass-off .settings-wallpaper-block .wp-cheer-line-item,

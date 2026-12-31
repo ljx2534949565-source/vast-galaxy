@@ -49,6 +49,9 @@ const statusText = computed(() => {
   if (settings.wallpaperCheer && settings.wallpaperCheer.lines.length > 0) {
     return `已启用「${settings.wallpaperCheer.personaName}」专属词库（${settings.wallpaperCheer.lines.length} 条），0 耗费本地轮播；可在「外观 → 自定义背景」下方管理。`;
   }
+  if (settings.cachedWallpaperCheerCount > 0) {
+    return `当前壁纸尚未生成专属词库（本机已为其他 ${settings.cachedWallpaperCheerCount} 张历史壁纸保留独立词库，切回自动跟随）；可前往「外观 → 自定义背景」为当前壁纸定制。`;
+  }
   return '尚未生成壁纸专属应援词，生成前将保持安静不打扰；可前往「外观 → 自定义背景」下方 1 次识图定制。';
 });
 

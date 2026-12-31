@@ -23,6 +23,9 @@ export interface WallpaperCheerPack {
   lines: WallpaperCheerLine[];
 }
 
+/** 按壁纸轻量 ID 索引的多壁纸专属应援词库缓存（纯文本，严禁存入任何 Base64） */
+export type WallpaperCheerMap = Record<string, WallpaperCheerPack>;
+
 export type CheerEventKind = 'combo' | 'record' | 'nemesis' | 'stumble' | 'streak';
 
 export interface CheerEvent {
@@ -50,6 +53,7 @@ export interface CheerMessage {
 }
 
 export const WALLPAPER_CHEER_MAX_LINES = 24;
+export const WALLPAPER_CHEER_MAX_PACKS = 50;
 
 export const WALLPAPER_CHEER_SCENE_LABELS: Record<WallpaperCheerScene, string> = {
   general: '通用',
@@ -193,6 +197,73 @@ export function sanitizeWallpaperCheerPack(value: unknown): WallpaperCheerPack |
     ...(model ? { model } : {}),
     lines
   };
+}
+
+/**
+ * 清洗并归一化多壁纸专属应援词库字典（wallpaperId → WallpaperCheerPack）：
+ * - 强制拒绝任何 Base64 / data:image key 或内容；
+ * - 同步把旧版单对象 legacyPack 自动迁移进字典（若同 ID 已存在则以字典内新版为准）；
+ * - 保证每个条目的键名与 pack.wallpaperId 严格一致，并限制最大条目数保护本机配额。
+ */
+export function sanitizeWallpaperCheerMap(
+  value: unknown,
+  legacyPack?: unknown
+): WallpaperCheerMap {
+  const entries: Array<[string, WallpaperCheerPack]> = [];
+  const indexByKey = new Map<string, number>();
+
+  const upsert = (rawKey: string, pack: WallpaperCheerPack, overwrite: boolean) => {
+    const cleanKey = /^data:/i.test(rawKey.trim()) ? '' : stripBase64Plain(rawKey, 80);
+    const key = cleanKey && cleanKey !== 'wp_custom' ? cleanKey : pack.wallpaperId;
+    if (!key || /^data:/i.test(key)) return;
+    const normalized: WallpaperCheerPack = { ...pack, wallpaperId: key };
+    const existingIdx = indexByKey.get(key);
+    if (existingIdx !== undefined) {
+      if (overwrite) entries[existingIdx] = [key, normalized];
+      return;
+    }
+    indexByKey.set(key, entries.length);
+    entries.push([key, normalized]);
+  };
+
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    for (const [rawKey, rawPack] of Object.entries(value as Record<string, unknown>)) {
+      if (/^data:/i.test(rawKey.trim())) continue;
+      const clean = sanitizeWallpaperCheerPack(rawPack);
+      if (!clean) continue;
+      upsert(rawKey, clean, true);
+    }
+  }
+
+  const migratedLegacy = sanitizeWallpaperCheerPack(legacyPack);
+  if (migratedLegacy) {
+    upsert(migratedLegacy.wallpaperId, migratedLegacy, false);
+  }
+
+  const bounded = entries.length > WALLPAPER_CHEER_MAX_PACKS
+    ? [...entries]
+      .sort((a, b) => (b[1].generatedAt || 0) - (a[1].generatedAt || 0))
+      .slice(0, WALLPAPER_CHEER_MAX_PACKS)
+    : entries;
+
+  const out: WallpaperCheerMap = {};
+  for (const [key, pack] of bounded) {
+    out[key] = pack;
+  }
+  return out;
+}
+
+/** 按当前激活壁纸 ID 精准解析对应专属应援词库；未命中时返回 null，不串用其他壁纸词库 */
+export function resolveWallpaperCheerPack(
+  map: WallpaperCheerMap | null | undefined,
+  wallpaperId?: string | null
+): WallpaperCheerPack | null {
+  if (!map || typeof map !== 'object') return null;
+  const key = typeof wallpaperId === 'string' ? wallpaperId.trim() : '';
+  if (!key || /^data:/i.test(key)) return null;
+  const hit = map[key];
+  if (!hit || !Array.isArray(hit.lines) || hit.lines.length === 0) return null;
+  return hit;
 }
 
 /** 连对里程碑：5, 10, 15, 20, 30, 40, 50... */
