@@ -88,6 +88,10 @@ let absPull = 0;
 let lastOver = 0;
 /** 本次手势已推回原位、把滚动交还给浏览器；之后不再接管 */
 let released = false;
+/** 本趟手势中 blockNativeScroll 是否真的成功 preventDefault 过原生滚动 */
+let nativeBlocked = false;
+/** 最近一次 touchmove 是否可取消；false 表示浏览器合成器已接管原生滚动，绝不再叠加 transform/jsScroll 抢夺控制权 */
+let lastMoveCancelable = true;
 /**
  * 推回原位后，浏览器在本趟手势里已被 preventDefault 过、不会再接管原生滚动。
  * 这个模式下改由 JS 把手指位移 1:1 同步到 window.scrollTo，接上"归零→正常滚动"
@@ -95,7 +99,6 @@ let released = false;
  */
 let jsScroll = false;
 /** jsScroll 接管那一刻的手指 Y 与真实滚动位置，位移从这儿算起 */
-let jsScrollEdge: Edge | null = null;
 let jsScrollAnchorY = 0;
 let jsScrollBase = 0;
 let frame = 0;
@@ -281,7 +284,7 @@ function setScroll(y: number) {
   debug.scroll = Math.round(clamped);
 }
 
-/** 最多能滚多远：只在一开始算一次 */
+/** 最多能滚多远：只统计真实滚动宿主的溢出量，不为短页/空页伪造虚假可滚距离 */
 function measureMax(): number {
   const view = window.innerHeight || document.documentElement.clientHeight || 0;
   let max = 0;
@@ -290,10 +293,6 @@ function measureMax(): number {
     const c = n.clientHeight || 0;
     const visible = c > 0 ? Math.max(c, view) : view;
     max = Math.max(max, Math.max(0, h - visible));
-  }
-  if (max <= AXIS_SLOP) {
-    const c = document.querySelector<HTMLElement>('.page-content, .page');
-    if (c) max = Math.max(max, Math.max(0, c.getBoundingClientRect().height - view));
   }
   return max;
 }
@@ -334,6 +333,11 @@ function prepare() {
   prepared = true;
 }
 
+/** 判断当前手势是否允许由橡皮筋接管：必须原生滚动尚未接管（cancelable）或已被成功阻断，严禁与合成器抢夺控制权 */
+export function canEngageEdgeDrag(cancelable: boolean, isNativeBlocked: boolean): boolean {
+  return cancelable || isNativeBlocked;
+}
+
 /** 拉出曲线：开方阻尼，越拉越沉，封顶 MAX_PULL（88px） */
 export function resistPull(over: number): number {
   return Math.min(MAX_PULL, Math.sqrt(Math.max(0, over) * RESIST_K));
@@ -366,24 +370,29 @@ function cancelFrame() {
   }
 }
 
-/** 手指还在屏幕上、推回原位：立刻归零（内容跟手），并接管接下来的原生滚动 */
+/** 手指还在屏幕上、推回原位：立刻归零（内容跟手），仅在原生已被阻断时才由 JS 接管后续滚动 */
 function handBack() {
   cancelFrame();
   for (const el of targets) {
     el.style.setProperty('transition', 'none', 'important');
     el.style.setProperty('transform', '', 'important');
   }
-  // v3.7.11：浏览器在本趟手势里被 preventDefault 过、归零后不会再接管滚动。
-  // 记下这一刻的手指位置和真实滚动位置，改由 JS 把后续位移 1:1 同步过去。
-  jsScrollEdge = edge;
-  jsScrollAnchorY = lastY;
-  jsScrollBase = measureScroll();
-  jsScrollOwner = scrollOwner();
-  jsScroll = true;
   edge = null;
   absPull = 0;
   lastWritten = Number.NaN;
   released = true;
+  if (!nativeBlocked) {
+    jsScroll = false;
+    jsScrollOwner = null;
+    log();
+    return;
+  }
+  // v3.7.11：浏览器在本趟手势里被 preventDefault 过、归零后不会再接管滚动。
+  // 记下这一刻的手指位置和真实滚动位置，改由 JS 把后续位移 1:1 同步过去。
+  jsScrollAnchorY = lastY;
+  jsScrollBase = measureScroll();
+  jsScrollOwner = scrollOwner();
+  jsScroll = true;
   log({ scroll: Math.round(jsScrollBase) });
 }
 
@@ -397,6 +406,8 @@ function release(spring = REBOUND, cleanupMs = CLEANUP_MS) {
   lastWritten = Number.NaN;
   jsScroll = false;
   jsScrollOwner = null;
+  nativeBlocked = false;
+  lastMoveCancelable = true;
   debug.mode = 'none';
   log();
   if (!list.length) return;
@@ -435,6 +446,8 @@ function cleanup() {
   lastWritten = Number.NaN;
   jsScroll = false;
   jsScrollOwner = null;
+  nativeBlocked = false;
+  lastMoveCancelable = true;
   moveDir = 0;
   debug.mode = 'none';
   log();
@@ -459,22 +472,24 @@ function tick() {
   const expected = startScroll - dy;
   log({ dy: Math.round(dy), expected: Math.round(expected) });
 
-  // v3.7.11：橡皮筋归零后的空滑区。浏览器已被 preventDefault、本趟手势不会自己滚，
-  // 这里把手指位移 1:1 同步成真实滚动，接上"归零→正常滚动"那段真空。
+  // v3.7.11：橡皮筋归零后的空滑区。仅当原生滚动确实被 preventDefault 阻断时由 JS 1:1 同步，
+  // 绝不与浏览器原生滚动抢夺 scrollTop；两端边界均支持平滑再拉出，并重锚消除死区。
   if (jsScroll) {
+    if (!nativeBlocked) {
+      jsScroll = false;
+      jsScrollOwner = null;
+      return;
+    }
     const target = jsScrollBase + (jsScrollAnchorY - lastY);
     const clamped = Math.min(maxScroll, Math.max(0, target));
-    // 反向拉回边界外：顶部又往下拉、底部又往上推 → 退出接管，就地重建橡皮筋。
-    // 这里已由 clamped 确认页面贴在边界，不再走下面 expected 的粗筛（那用的是整趟手势 dy）。
-    const pullOutAgain = jsScrollEdge === 'top'
-      ? clamped <= EDGE_EPS && lastY > prevY
-      : clamped >= maxScroll - EDGE_EPS && lastY < prevY;
-    if (pullOutAgain) {
+    const pullTopAgain = clamped <= EDGE_EPS && moveDir > 0;
+    const pullBottomAgain = maxScroll > EDGE_EPS && clamped >= maxScroll - EDGE_EPS && moveDir < 0;
+    if (pullTopAgain || pullBottomAgain) {
       jsScroll = false;
       released = false;
       prepare();
       if (targets.length) {
-        edge = jsScrollEdge;
+        edge = pullTopAgain ? 'top' : 'bottom';
         anchorY = lastY;
         lastOver = 0;
         absPull = 0;
@@ -483,13 +498,19 @@ function tick() {
       }
       return;
     }
-    setScroll(target);
+    if (target !== clamped) {
+      jsScrollBase = clamped;
+      jsScrollAnchorY = lastY;
+    }
+    setScroll(clamped);
     debug.mode = 'js-scroll';
     log({ scroll: Math.round(clamped) });
     return;
   }
 
   if (!edge) {
+    // 原生合成器已接管本趟滚动时（cancelable=false 且未阻断过原生），绝不半路插入 transform 抢手势
+    if (!canEngageEdgeDrag(lastMoveCancelable, nativeBlocked)) return;
     // 还没到边：先按推算位置 + 手指方向快速过滤。
     // 非边缘阶段、或虽在边缘附近但正顺着可滚方向离开边界时，绝不触发 getBoundingClientRect()！
     const pullingDown = moveDir > 0 || lastY > prevY;
@@ -549,15 +570,20 @@ function tick() {
  * 抢先挡住「朝边界外拉」的第一帧；已经触边则一律挡住。
  */
 function blockNativeScroll(event: TouchEvent) {
-  if (!touching || !event.cancelable) return;
+  if (!touching) return;
+  if (!event.cancelable) {
+    lastMoveCancelable = false;
+    return;
+  }
   // jsScroll 阶段由 JS 单独驱动滚动，继续挡住原生，避免双份位移
-  if (jsScroll) {
+  if (jsScroll && nativeBlocked) {
     event.preventDefault();
     return;
   }
   if (released) return;
   if (edge) {
     event.preventDefault();
+    nativeBlocked = true;
     return;
   }
   if (axis !== 'y') return;
@@ -565,6 +591,7 @@ function blockNativeScroll(event: TouchEvent) {
   if ((startScroll <= EDGE_EPS && dy > 0)
     || (maxScroll > EDGE_EPS && startScroll >= maxScroll - EDGE_EPS && dy < 0)) {
     event.preventDefault();
+    nativeBlocked = true;
   }
 }
 
@@ -724,6 +751,8 @@ function onTouchStart(event: TouchEvent) {
   moveDir = 0;
   axis = null;
   released = false;
+  nativeBlocked = false;
+  lastMoveCancelable = true;
   startScroll = measureScroll();
   maxScroll = max;
   // 在静止的 touchstart 阶段只记录目标节点与初始 top，不挂 will-change，
@@ -742,6 +771,7 @@ function onTouchMove(event: TouchEvent) {
     return;
   }
   const p = event.touches[0];
+  lastMoveCancelable = event.cancelable !== false;
   // prevY 保留本帧之前的手指位置，moveDir 记录最近一次非零移动方向
   prevY = lastY;
   lastY = p.clientY;

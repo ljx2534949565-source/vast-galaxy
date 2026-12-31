@@ -4,7 +4,7 @@
     <CheerBanner :message="cheerMessage" />
     <view class="page-content">
       <view class="top-bar">
-        <button class="icon-button" aria-label="返回" @click="goBack"><AppIcon name="back" :size="25" /></button>
+        <BackButton :size="25" @click="goBack" />
         <view class="quiz-heading">
           <view class="top-title">{{ heading }}</view>
           <view class="top-subtitle">{{ subtitle }}</view>
@@ -277,6 +277,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
+import BackButton from '@/components/ui/BackButton.vue';
 import CheerBanner from '@/components/CheerBanner.vue';
 import ConfusableCompare from '@/components/ConfusableCompare.vue';
 import DailyReportModal from '@/components/DailyReportModal.vue';

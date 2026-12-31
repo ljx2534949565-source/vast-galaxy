@@ -2,9 +2,7 @@
   <view class="page ai-guide-page">
     <view class="page-content">
       <view class="top-bar">
-        <button class="icon-button" aria-label="返回" @click="goBack">
-          <AppIcon name="back" :size="25" />
-        </button>
+        <BackButton :size="25" @click="goBack" />
         <view class="guide-heading">
           <view class="top-title">本地模型部署</view>
           <view class="top-subtitle">离线 / 断网应急备胎 · 三步配好</view>
@@ -177,6 +175,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
+import BackButton from '@/components/ui/BackButton.vue';
 import { useLabStore } from '@/stores/lab';
 import { LOCAL_MODEL_RECOMMENDATIONS } from '@/utils/localModel';
 

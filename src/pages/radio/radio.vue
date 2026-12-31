@@ -3,9 +3,7 @@
     <view class="page-content radio-content">
       <!-- 顶栏 -->
       <view class="top-bar radio-topbar">
-        <button class="icon-button" aria-label="返回" @click="goBack">
-          <AppIcon name="back" :size="24" />
-        </button>
+        <BackButton :size="24" @click="goBack" />
         <view class="radio-heading">
           <view class="top-title">听词电台</view>
           <view class="top-subtitle">
@@ -384,6 +382,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
+import BackButton from '@/components/ui/BackButton.vue';
 import { useTTS } from '@/composables/useTTS';
 import { getRareMeaning, getRareMeaningWords } from '@/data/rareMeanings';
 import words from '@/data/wordsData';

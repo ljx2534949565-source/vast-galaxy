@@ -2,7 +2,7 @@
   <view class="page words-page">
     <view class="page-content">
       <view class="top-bar">
-        <button class="icon-button" aria-label="返回" @click="goBack"><AppIcon name="back" :size="25" /></button>
+        <BackButton :size="25" @click="goBack" />
         <view class="words-heading">
           <view class="top-title">看单词</view>
           <view class="top-subtitle">{{ headerSubtitle }}</view>
@@ -117,654 +117,113 @@
         </view>
 
         <view class="word-sheet">
-          <view
+          <WordRowItem
             v-for="(row, index) in searchRows"
             :key="row.word.id"
-            class="word-row"
-            :class="[
-              `is-temp-${row.temp.level}`,
-              {
-                'has-temp': row.temp.level !== 'unlearned',
-                'has-rare': !!row.rare,
-                'is-expanded': row.rare && expandedRareId === row.word.id,
-                'is-maskable': maskMode !== 'none',
-                'is-revealed': isRowRevealed(row.word.id),
-                'is-known-row': row.isKnown
-              }
-            ]"
-            :style="rowTempStyle(row.temp)"
-            @click="onRowTap(row)"
-          >
-            <text class="row-no serif">{{ index + 1 }}</text>
-            <view class="row-copy">
-              <view class="row-head">
-                <view
-                  class="row-mask-wrap row-en-wrap"
-                  :class="{ 'is-masked': isEnMasked(row.word.id) }"
-                >
-                  <view class="row-mask-content row-en-content">
-                    <text class="row-word serif">{{ row.word.word }}</text>
-                    <text v-if="row.word.phonetic" class="row-phonetic serif">{{ row.word.phonetic }}</text>
-                  </view>
-                  <view v-if="maskMode === 'en'" class="mask-cover" aria-hidden="true">
-                    <text class="mask-cover-text">轻点揭晓</text>
-                  </view>
-                </view>
-                <text
-                  class="row-loc-badge"
-                  :class="wordTierClass(row.word)"
-                >{{ formatWordLoc(row.word) }}</text>
-                <text
-                  v-if="row.temp.level !== 'unlearned'"
-                  class="row-temp-badge"
-                  :class="`is-${row.temp.level}`"
-                  :style="{
-                    color: row.temp.color,
-                    background: row.temp.bgColor,
-                    borderColor: row.temp.borderColor
-                  }"
-                >
-                  {{ row.temp.icon }} {{ row.temp.score }}° {{ row.temp.label }}
-                </text>
-                <text v-if="row.rare" class="row-rare-badge">僻义</text>
-                <text
-                  v-if="row.badge.level !== 'none'"
-                  class="row-wrong-badge"
-                  :class="`is-${row.badge.level}`"
-                >
-                  {{ row.badge.label }}
-                </text>
-                <text v-if="row.isKnown" class="row-known-tag">已学会</text>
-              </view>
-              <view
-                class="row-mask-wrap row-meaning-wrap"
-                :class="{ 'is-masked': isZhMasked(row.word.id) }"
-              >
-                <view class="row-mask-content">
-                  <view class="row-meaning">
-                    <text v-if="row.word.pos" class="row-pos">{{ row.word.pos }}</text>{{ row.word.meaning }}
-                  </view>
-                  <view v-if="row.rare" class="row-rare-box">
-                    <view class="row-rare-line" @click.stop="onRareLineTap(row.word.id)">
-                      <text class="row-rare-label">考研常考：</text>
-                      <text class="row-rare-highlight">{{ row.rare.highlight }}</text>
-                      <text class="row-rare-toggle">{{ expandedRareId === row.word.id ? '收起' : '避坑' }}</text>
-                    </view>
-                    <view v-if="expandedRareId === row.word.id" class="row-rare-detail">
-                      熟义：{{ row.rare.common }} → 考研常考：{{ row.rare.highlight }} · {{ row.rare.tip }}
-                    </view>
-                  </view>
-                </view>
-                <view v-if="maskMode === 'zh'" class="mask-cover" aria-hidden="true">
-                  <text class="mask-cover-text">轻点揭晓</text>
-                </view>
-              </view>
-              <view v-if="editingNoteWordId === row.word.id" class="row-note-editor" @click.stop>
-                <input
-                  v-model="noteDraft"
-                  class="row-note-input"
-                  type="text"
-                  maxlength="200"
-                  confirm-type="done"
-                  placeholder="写一句助记笔记（最多 200 字）"
-                  :aria-label="`${row.word.word} 助记笔记`"
-                  @confirm="saveNote(row.word)"
-                />
-                <button class="row-note-act is-save" @click.stop="saveNote(row.word)">保存</button>
-                <button class="row-note-act is-cancel" @click.stop="cancelNoteEditor">取消</button>
-              </view>
-              <view
-                v-else-if="favoriteNoteOf(row.word.id)"
-                class="row-note-preview"
-                @click.stop="openNoteEditor(row.word)"
-              >
-                <text class="row-note-tag">笔记</text>
-                <text class="row-note-text">{{ favoriteNoteOf(row.word.id) }}</text>
-              </view>
-              <button
-                v-else-if="store.isWordFavorite(row.word.id)"
-                class="row-note-add"
-                @click.stop="openNoteEditor(row.word)"
-              >
-                + 添加助记笔记
-              </button>
-            </view>
-            <view class="row-actions">
-              <view class="row-actions-top">
-                <button
-                  class="row-fav"
-                  :class="{ on: store.isWordFavorite(row.word.id) }"
-                  :aria-label="store.isWordFavorite(row.word.id) ? `取消收藏 ${row.word.word}` : `收藏 ${row.word.word}`"
-                  :aria-pressed="store.isWordFavorite(row.word.id)"
-                  @click.stop="toggleFavorite(row.word)"
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" :fill="store.isWordFavorite(row.word.id) ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-                  </svg>
-                </button>
-                <button
-                  class="row-sound"
-                  :aria-label="`播放 ${row.word.word} 发音`"
-                  @click.stop="playWord(row.word.word)"
-                >
-                  <AppIcon name="volume" :size="19" />
-                </button>
-              </view>
-              <view class="row-actions-bottom">
-                <button
-                  v-if="!row.isKnown"
-                  class="row-known-btn is-mark"
-                  :aria-label="`将 ${row.word.word} 标为已学会`"
-                  @click.stop="markKnown(row.word)"
-                >
-                  <text>✓ 已会</text>
-                </button>
-                <button
-                  v-else
-                  class="row-known-btn is-unmark"
-                  :aria-label="`将 ${row.word.word} 移回未学会`"
-                  @click.stop="unmarkKnown(row.word)"
-                >
-                  <text>↺ 移回</text>
-                </button>
-                <button
-                  v-if="isCustomWord(row.word)"
-                  class="row-tier-switch-btn"
-                  :aria-label="`将 ${row.word.word} 切换为${row.word.tier === 'beyond' ? '扩展词' : '超纲词'}`"
-                  @click.stop="toggleCustomTier(row.word)"
-                >
-                  <text>{{ row.word.tier === 'beyond' ? '→ 扩展词' : '→ 超纲词' }}</text>
-                </button>
-                <button
-                  class="row-ai-btn"
-                  :class="{ 'has-note': row.hasAiNote }"
-                  :aria-label="`AI 助记 ${row.word.word}`"
-                  @click.stop="openAiHelper(row.word)"
-                >
-                  <AppIcon name="sparkles" :size="13" />
-                  <text class="row-ai-text">{{ row.hasAiNote ? '有助记' : 'AI 助记' }}</text>
-                </button>
-              </view>
-            </view>
-          </view>
+            :row="row"
+            :index="index"
+            :mask-mode="maskMode"
+            :is-revealed="isRowRevealed(row.word.id)"
+            :is-expanded="expandedRareId === row.word.id"
+            :show-loc-badge="true"
+            :show-known-tag="true"
+            :show-rare="true"
+            :show-note-feature="true"
+            :show-note-add-button="true"
+            tier-switch-mode="short"
+            unmark-label="↺ 移回"
+            :is-favorite="store.isWordFavorite(row.word.id)"
+            :favorite-note="favoriteNoteOf(row.word.id)"
+            :is-editing-note="editingNoteWordId === row.word.id"
+            :note-draft="noteDraft"
+            @row-tap="onRowTap"
+            @rare-tap="onRareLineTap"
+            @toggle-favorite="toggleFavorite"
+            @play-word="playWord"
+            @mark-known="markKnown"
+            @unmark-known="unmarkKnown"
+            @toggle-custom-tier="toggleCustomTier"
+            @open-ai="openAiHelper"
+            @open-note="openNoteEditor"
+            @save-note="saveNote"
+            @cancel-note="cancelNoteEditor"
+            @update:note-draft="(v) => (noteDraft = v)"
+          />
           <view v-if="!searchRows.length" class="row-empty">全库未找到与「{{ trimmedQuery }}」匹配的单词</view>
         </view>
         <view class="footer-note">清空搜索框即可无缝回到原 Unit / Lesson 视图</view>
       </view>
 
       <!-- 已学会单词专属视图 -->
-      <view v-else-if="learnTab === 'known'" class="word-browser known-browser">
-        <view class="known-summary glass-card fade-up">
-          <view class="summary-copy-wrap">
-            <view class="summary-title">已学会单词 · {{ knownCount }} 词</view>
-            <view class="summary-copy">
-              {{ knownRows.length > 0
-                ? `当前筛选展示 ${knownRows.length} 词；在学习/测验中若答错，会自动移回「未学会」。`
-                : (knownCount > 0 ? '当前筛选下没有匹配的已学会词。' : '还没有标为已学会的单词；在「未学会」词卡点「✓ 已会」即可收拢于此。')
-              }}
-            </view>
-          </view>
-          <button
-            class="known-fav-link"
-            aria-label="打开收藏夹"
-            @click="openFavoritesPage"
-          >
-            <text>⭐ 收藏夹</text>
-          </button>
-        </view>
-
-        <view v-if="knownCount > 0" class="known-filter-box">
-          <view class="known-search-bar glass-card">
-            <input
-              v-model="knownQuery"
-              class="known-search-input"
-              type="text"
-              confirm-type="search"
-              placeholder="在已学会词中筛选英文或释义…"
-              aria-label="筛选已学会单词"
-            />
-            <button
-              v-if="knownQuery"
-              class="search-clear"
-              aria-label="清空已学会筛选"
-              @click="knownQuery = ''"
-            >
-              <AppIcon name="close" :size="14" />
-            </button>
-          </view>
-
-          <scroll-view scroll-x class="unit-scroll known-unit-scroll" :show-scrollbar="false">
-            <view class="unit-list">
-              <button
-                class="unit-chip known-unit-chip"
-                :class="{ active: knownUnitFilter === 'all' }"
-                @click="knownUnitFilter = 'all'"
-              >
-                全部 {{ knownCount }}
-              </button>
-              <button
-                v-if="knownCustomCount > 0"
-                class="unit-chip known-unit-chip"
-                :class="{ active: knownUnitFilter === 'custom' }"
-                @click="knownUnitFilter = 'custom'"
-              >
-                扩展 {{ knownCustomCount }}
-              </button>
-              <button
-                v-for="unit in units"
-                :key="`known-u-${unit}`"
-                class="unit-chip known-unit-chip"
-                :class="{ active: knownUnitFilter === unit, empty: !knownCountByUnit(unit) }"
-                @click="knownUnitFilter = unit"
-              >
-                U{{ unit }} {{ knownCountByUnit(unit) }}
-              </button>
-            </view>
-          </scroll-view>
-        </view>
-
-        <view v-if="knownRows.length" class="word-sheet fade-up">
-          <view
-            v-for="(row, index) in knownRows"
-            :id="`word-row-${row.word.id}`"
-            :key="`known-${row.word.id}`"
-            class="word-row is-known-row"
-            :class="[
-              `is-temp-${row.temp.level}`,
-              {
-                'has-temp': row.temp.level !== 'unlearned',
-                'has-rare': !!row.rare,
-                'is-expanded': row.rare && expandedRareId === row.word.id,
-                'is-highlighted': highlightedWordId === row.word.id
-              }
-            ]"
-            :style="rowTempStyle(row.temp)"
-            @click="row.rare ? toggleRareDetail(row.word.id) : undefined"
-          >
-            <text class="row-no serif">{{ index + 1 }}</text>
-            <view class="row-copy">
-              <view class="row-head">
-                <text class="row-word serif">{{ row.word.word }}</text>
-                <text v-if="row.word.phonetic" class="row-phonetic serif">{{ row.word.phonetic }}</text>
-                <text
-                  class="row-loc-badge"
-                  :class="wordTierClass(row.word)"
-                >{{ formatWordLoc(row.word) }}</text>
-                <text
-                  v-if="row.temp.level !== 'unlearned'"
-                  class="row-temp-badge"
-                  :class="`is-${row.temp.level}`"
-                  :style="{
-                    color: row.temp.color,
-                    background: row.temp.bgColor,
-                    borderColor: row.temp.borderColor
-                  }"
-                >
-                  {{ row.temp.icon }} {{ row.temp.score }}° {{ row.temp.label }}
-                </text>
-                <text v-if="row.rare" class="row-rare-badge">僻义</text>
-                <text
-                  v-if="row.badge.level !== 'none'"
-                  class="row-wrong-badge"
-                  :class="`is-${row.badge.level}`"
-                >
-                  {{ row.badge.label }}
-                </text>
-              </view>
-              <view class="row-meaning">
-                <text v-if="row.word.pos" class="row-pos">{{ row.word.pos }}</text>{{ row.word.meaning }}
-              </view>
-              <view v-if="row.rare" class="row-rare-box">
-                <view class="row-rare-line" @click.stop="toggleRareDetail(row.word.id)">
-                  <text class="row-rare-label">考研常考：</text>
-                  <text class="row-rare-highlight">{{ row.rare.highlight }}</text>
-                  <text class="row-rare-toggle">{{ expandedRareId === row.word.id ? '收起' : '避坑' }}</text>
-                </view>
-                <view v-if="expandedRareId === row.word.id" class="row-rare-detail">
-                  熟义：{{ row.rare.common }} → 考研常考：{{ row.rare.highlight }} · {{ row.rare.tip }}
-                </view>
-              </view>
-            </view>
-            <view class="row-actions">
-              <view class="row-actions-top">
-                <button
-                  class="row-fav"
-                  :class="{ on: store.isWordFavorite(row.word.id) }"
-                  :aria-label="store.isWordFavorite(row.word.id) ? `取消收藏 ${row.word.word}` : `收藏 ${row.word.word}`"
-                  :aria-pressed="store.isWordFavorite(row.word.id)"
-                  @click.stop="toggleFavorite(row.word)"
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" :fill="store.isWordFavorite(row.word.id) ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-                  </svg>
-                </button>
-                <button
-                  class="row-sound"
-                  :aria-label="`播放 ${row.word.word} 发音`"
-                  @click.stop="playWord(row.word.word)"
-                >
-                  <AppIcon name="volume" :size="19" />
-                </button>
-              </view>
-              <view class="row-actions-bottom">
-                <button
-                  class="row-known-btn is-unmark"
-                  :aria-label="`将 ${row.word.word} 移回未学会`"
-                  @click.stop="unmarkKnown(row.word)"
-                >
-                  <text>↺ 移回未学会</text>
-                </button>
-                <button
-                  class="row-ai-btn"
-                  :class="{ 'has-note': row.hasAiNote }"
-                  :aria-label="`AI 助记 ${row.word.word}`"
-                  @click.stop="openAiHelper(row.word)"
-                >
-                  <AppIcon name="sparkles" :size="13" />
-                  <text class="row-ai-text">{{ row.hasAiNote ? '有助记' : 'AI 助记' }}</text>
-                </button>
-              </view>
-            </view>
-          </view>
-        </view>
-        <view v-else class="known-empty glass-card fade-up">
-          <view class="known-empty-title">{{ knownCount > 0 ? '没有匹配的已学会单词' : '还没有标为已学会的单词' }}</view>
-          <view class="known-empty-copy">
-            {{ knownCount > 0 ? '可以清空筛选词或切换回「全部」Unit 查看。' : '浏览「未学会」词表时，点右侧「✓ 已会」即可把熟词移到这里，答错会自动拉回。' }}
-          </view>
-          <button class="primary-button known-empty-btn" @click="setLearnTab('unlearned')">去「未学会」看看</button>
-        </view>
-      </view>
+      <KnownWordsView
+        v-else-if="learnTab === 'known'"
+        :known-count="knownCount"
+        :known-custom-count="knownCustomCount"
+        :known-query="knownQuery"
+        :known-unit-filter="knownUnitFilter"
+        :units="units"
+        :known-rows="knownRows"
+        :expanded-rare-id="expandedRareId"
+        :highlighted-word-id="highlightedWordId"
+        :known-count-by-unit="knownCountByUnit"
+        :is-favorite="store.isWordFavorite"
+        @update:known-query="(v) => (knownQuery = v)"
+        @update:known-unit-filter="(v) => (knownUnitFilter = v)"
+        @open-favorites="openFavoritesPage"
+        @go-unlearned="setLearnTab('unlearned')"
+        @toggle-rare="toggleRareDetail"
+        @toggle-favorite="toggleFavorite"
+        @play-word="playWord"
+        @unmark-known="unmarkKnown"
+        @open-ai="openAiHelper"
+      />
 
       <!-- 从首页进入先选范围；只保留 Lesson 粒度，一次查看一课 -->
-      <template v-else-if="view === 'scope'">
-        <view class="scope-card glass-card fade-up">
-          <view class="scope-head">
-            <view>
-              <view class="scope-title">选择要看的课文</view>
-              <view class="scope-copy">选择一课查看词义和发音，不写进背诵进度。</view>
-            </view>
-          </view>
-
-          <view class="scope-actions">
-            <text class="scope-picked">当前 Lesson {{ lesson }} · {{ pool.length }} 词</text>
-          </view>
-
-          <view class="scope-grid">
-            <view v-for="unit in units" :key="unit" class="scope-row">
-              <text class="scope-unit">U{{ unit }}</text>
-              <view class="scope-lessons">
-                <button
-                  v-for="item in lessonsOf(unit)"
-                  :key="item"
-                  class="scope-chip"
-                  :class="{ on: item === lesson, done: store.lessonStatus(item).left === 0 }"
-                  :aria-pressed="item === lesson"
-                  @click="selectLesson(item)"
-                >
-                  <text class="chip-name">L{{ item }}</text>
-                  <text class="chip-sub">{{ store.lessonStatus(item).total }} 词</text>
-                </button>
-              </view>
-            </view>
-          </view>
-
-          <button class="primary-button scope-next" @click="openWords">开始看单词 · {{ pool.length }} 词</button>
-          <view class="hint">每次从首页进入都会先选范围；看单词不记录成绩，也不改动掌握状态。</view>
-        </view>
-      </template>
+      <WordScopePicker
+        v-else-if="view === 'scope'"
+        :units="units"
+        :lesson="lesson"
+        :pool-count="pool.length"
+        :lesson-status="store.lessonStatus"
+        @select-lesson="selectLesson"
+        @open-words="openWords"
+      />
 
       <!-- 扩展生词库专属视图（支持全部/扩展词/超纲词筛选与一键手动切换分类） -->
-      <view v-else-if="view === 'custom'" class="word-browser custom-browser">
-        <view class="custom-summary glass-card fade-up">
-          <view class="summary-copy-wrap">
-            <view class="summary-title">扩展生词库 · {{ store.customWordsCount }} 词</view>
-            <view class="summary-copy">
-              扩展词 {{ store.extendedWordsCount }} · 超纲词 {{ store.beyondWordsCount }} · 独立于 2192 核心词库，可随时切换分类或专练。
-            </view>
-          </view>
-          <view v-if="store.customWordsCount > 0" class="custom-summary-acts">
-            <button class="custom-action-btn is-primary" @click="startCustomPractice(customTierFilter)">
-              <AppIcon name="book" :size="14" />
-              <text>刷{{ customTierFilter === 'extended' ? '扩展词' : customTierFilter === 'beyond' ? '超纲词' : '扩展生词' }}</text>
-            </button>
-            <button class="custom-action-btn is-radio" @click="openCustomRadio">
-              <AppIcon name="music" :size="14" />
-              <text>电台磨耳朵</text>
-            </button>
-          </view>
-        </view>
+      <CustomWordsView
+        v-else-if="view === 'custom'"
+        :custom-words-count="store.customWordsCount"
+        :extended-words-count="store.extendedWordsCount"
+        :beyond-words-count="store.beyondWordsCount"
+        :custom-tier-filter="customTierFilter"
+        :mask-mode="maskMode"
+        :custom-rows="customRows"
+        :highlighted-word-id="highlightedWordId"
+        :editing-note-word-id="editingNoteWordId"
+        :note-draft="noteDraft"
+        :is-row-revealed="isRowRevealed"
+        :is-favorite="store.isWordFavorite"
+        :favorite-note-of="favoriteNoteOf"
+        @update:custom-tier-filter="(v) => (customTierFilter = v)"
+        @update:note-draft="(v) => (noteDraft = v)"
+        @set-mask-mode="setMaskMode"
+        @start-practice="startCustomPractice"
+        @open-radio="openCustomRadio"
+        @back-to-scope="backToScope"
+        @row-tap="onRowTap"
+        @toggle-favorite="toggleFavorite"
+        @play-word="playWord"
+        @mark-known="markKnown"
+        @unmark-known="unmarkKnown"
+        @toggle-custom-tier="toggleCustomTier"
+        @delete-custom="confirmDeleteCustomWord"
+        @open-ai="openAiHelper"
+        @open-note="openNoteEditor"
+        @save-note="saveNote"
+        @cancel-note="cancelNoteEditor"
+      />
 
-        <view class="words-controls custom-controls">
-          <view class="custom-tier-pills" role="group" aria-label="扩展词分类筛选">
-            <button
-              class="control-pill custom-filter-pill"
-              :class="{ on: customTierFilter === 'all' }"
-              :aria-pressed="customTierFilter === 'all'"
-              @click="customTierFilter = 'all'"
-            >
-              <text>全部</text>
-              <text class="fav-pill-count serif">{{ store.customWordsCount }}</text>
-            </button>
-            <button
-              class="control-pill custom-filter-pill is-tier-extended"
-              :class="{ on: customTierFilter === 'extended' }"
-              :aria-pressed="customTierFilter === 'extended'"
-              @click="customTierFilter = 'extended'"
-            >
-              <text>扩展词</text>
-              <text class="fav-pill-count serif">{{ store.extendedWordsCount }}</text>
-            </button>
-            <button
-              class="control-pill custom-filter-pill is-tier-beyond"
-              :class="{ on: customTierFilter === 'beyond' }"
-              :aria-pressed="customTierFilter === 'beyond'"
-              @click="customTierFilter = 'beyond'"
-            >
-              <text>超纲词</text>
-              <text class="fav-pill-count serif">{{ store.beyondWordsCount }}</text>
-            </button>
-          </view>
-          <view class="mask-pills" role="group" aria-label="遮挡自测模式">
-            <button
-              v-for="opt in MASK_MODE_OPTIONS"
-              :key="opt.value"
-              class="control-pill mask-pill"
-              :class="{ on: maskMode === opt.value }"
-              :aria-pressed="maskMode === opt.value"
-              @click="setMaskMode(opt.value)"
-            >
-              {{ opt.label }}
-            </button>
-          </view>
-        </view>
-
-        <view v-if="customRows.length" class="word-sheet fade-up">
-          <view
-            v-for="(row, index) in customRows"
-            :id="`word-row-${row.word.id}`"
-            :key="`custom-${row.word.id}`"
-            class="word-row"
-            :class="[
-              `is-temp-${row.temp.level}`,
-              {
-                'has-temp': row.temp.level !== 'unlearned',
-                'is-maskable': maskMode !== 'none',
-                'is-revealed': isRowRevealed(row.word.id),
-                'is-highlighted': highlightedWordId === row.word.id,
-                'is-known-row': row.isKnown
-              }
-            ]"
-            :style="rowTempStyle(row.temp)"
-            @click="onRowTap(row)"
-          >
-            <text class="row-no serif">{{ index + 1 }}</text>
-            <view class="row-copy">
-              <view class="row-head">
-                <view
-                  class="row-mask-wrap row-en-wrap"
-                  :class="{ 'is-masked': isEnMasked(row.word.id) }"
-                >
-                  <view class="row-mask-content row-en-content">
-                    <text class="row-word serif">{{ row.word.word }}</text>
-                    <text v-if="row.word.phonetic" class="row-phonetic serif">{{ row.word.phonetic }}</text>
-                  </view>
-                  <view v-if="maskMode === 'en'" class="mask-cover" aria-hidden="true">
-                    <text class="mask-cover-text">轻点揭晓</text>
-                  </view>
-                </view>
-                <text
-                  class="row-loc-badge"
-                  :class="wordTierClass(row.word)"
-                >{{ formatWordLoc(row.word) }}</text>
-                <text
-                  v-if="row.temp.level !== 'unlearned'"
-                  class="row-temp-badge"
-                  :class="`is-${row.temp.level}`"
-                  :style="{
-                    color: row.temp.color,
-                    background: row.temp.bgColor,
-                    borderColor: row.temp.borderColor
-                  }"
-                >
-                  {{ row.temp.icon }} {{ row.temp.score }}° {{ row.temp.label }}
-                </text>
-                <text
-                  v-if="row.badge.level !== 'none'"
-                  class="row-wrong-badge"
-                  :class="`is-${row.badge.level}`"
-                >
-                  {{ row.badge.label }}
-                </text>
-                <text v-if="row.isKnown" class="row-known-tag">已学会</text>
-              </view>
-              <view
-                class="row-mask-wrap row-meaning-wrap"
-                :class="{ 'is-masked': isZhMasked(row.word.id) }"
-              >
-                <view class="row-mask-content">
-                  <view class="row-meaning">
-                    <text v-if="row.word.pos" class="row-pos">{{ row.word.pos }}</text>{{ row.word.meaning }}
-                  </view>
-                  <view v-if="row.word.example" class="row-custom-example">
-                    <text class="row-custom-label">例句</text>
-                    <text class="row-custom-text">{{ row.word.example }}</text>
-                  </view>
-                  <view v-if="row.word.note" class="row-custom-note">
-                    <text class="row-custom-label is-note">备注</text>
-                    <text class="row-custom-text">{{ row.word.note }}</text>
-                  </view>
-                </view>
-                <view v-if="maskMode === 'zh'" class="mask-cover" aria-hidden="true">
-                  <text class="mask-cover-text">轻点揭晓</text>
-                </view>
-              </view>
-              <view v-if="editingNoteWordId === row.word.id" class="row-note-editor" @click.stop>
-                <input
-                  v-model="noteDraft"
-                  class="row-note-input"
-                  type="text"
-                  maxlength="200"
-                  confirm-type="done"
-                  placeholder="写一句助记笔记（最多 200 字）"
-                  :aria-label="`${row.word.word} 助记笔记`"
-                  @confirm="saveNote(row.word)"
-                />
-                <button class="row-note-act is-save" @click.stop="saveNote(row.word)">保存</button>
-                <button class="row-note-act is-cancel" @click.stop="cancelNoteEditor">取消</button>
-              </view>
-              <view
-                v-else-if="favoriteNoteOf(row.word.id)"
-                class="row-note-preview"
-                @click.stop="openNoteEditor(row.word)"
-              >
-                <text class="row-note-tag">笔记</text>
-                <text class="row-note-text">{{ favoriteNoteOf(row.word.id) }}</text>
-              </view>
-            </view>
-            <view class="row-actions">
-              <view class="row-actions-top">
-                <button
-                  class="row-fav"
-                  :class="{ on: store.isWordFavorite(row.word.id) }"
-                  :aria-label="store.isWordFavorite(row.word.id) ? `取消收藏 ${row.word.word}` : `收藏 ${row.word.word}`"
-                  :aria-pressed="store.isWordFavorite(row.word.id)"
-                  @click.stop="toggleFavorite(row.word)"
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" :fill="store.isWordFavorite(row.word.id) ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-                  </svg>
-                </button>
-                <button
-                  class="row-sound"
-                  :aria-label="`播放 ${row.word.word} 发音`"
-                  @click.stop="playWord(row.word.word)"
-                >
-                  <AppIcon name="volume" :size="19" />
-                </button>
-                <button
-                  class="row-del-btn"
-                  :aria-label="`删除扩展词 ${row.word.word}`"
-                  @click.stop="confirmDeleteCustomWord(row.word)"
-                >
-                  <AppIcon name="trash" :size="15" />
-                </button>
-              </view>
-              <view class="row-actions-bottom">
-                <button
-                  class="row-tier-switch-btn"
-                  :aria-label="`将 ${row.word.word} 切换为${row.word.tier === 'beyond' ? '扩展词' : '超纲词'}`"
-                  @click.stop="toggleCustomTier(row.word)"
-                >
-                  <text>{{ row.word.tier === 'beyond' ? '切为扩展词' : '切为超纲词' }}</text>
-                </button>
-                <button
-                  v-if="!row.isKnown"
-                  class="row-known-btn is-mark"
-                  :aria-label="`将 ${row.word.word} 标为已学会`"
-                  @click.stop="markKnown(row.word)"
-                >
-                  <text>✓ 已会</text>
-                </button>
-                <button
-                  v-else
-                  class="row-known-btn is-unmark"
-                  :aria-label="`将 ${row.word.word} 移回未学会`"
-                  @click.stop="unmarkKnown(row.word)"
-                >
-                  <text>↺ 移回</text>
-                </button>
-                <button
-                  class="row-ai-btn"
-                  :class="{ 'has-note': row.hasAiNote }"
-                  :aria-label="`AI 助记 ${row.word.word}`"
-                  @click.stop="openAiHelper(row.word)"
-                >
-                  <AppIcon name="sparkles" :size="13" />
-                  <text class="row-ai-text">{{ row.hasAiNote ? '有助记' : 'AI 助记' }}</text>
-                </button>
-              </view>
-            </view>
-          </view>
-        </view>
-        <view v-else class="known-empty glass-card fade-up">
-          <view class="known-empty-title">
-            {{ store.customWordsCount > 0 ? `暂无「${customTierFilter === 'beyond' ? '超纲词' : '扩展词'}」` : '还没有扩展生词' }}
-          </view>
-          <view class="known-empty-copy">
-            {{ store.customWordsCount > 0
-              ? '可切换上方筛选胶囊查看全部扩展生词，或点击任意词条上的切换按钮调整分类。'
-              : '在 AI 助教查词或拍照扫词时，遇到不在 2192 核心词库中的生词可一键收录于此，独立巩固且零污染核心进度。' }}
-          </view>
-          <button
-            v-if="store.customWordsCount > 0 && customTierFilter !== 'all'"
-            class="primary-button known-empty-btn"
-            @click="customTierFilter = 'all'"
-          >查看全部扩展生词</button>
-          <button v-else class="primary-button known-empty-btn" @click="backToScope">返回选课视图</button>
-        </view>
-      </view>
-
+      <!-- 单课 / 收藏词表浏览视图 -->
       <view v-else class="word-browser">
         <scroll-view scroll-x class="unit-scroll" :show-scrollbar="false">
           <view class="unit-list">
@@ -872,171 +331,38 @@
         </view>
 
         <view class="word-sheet fade-up">
-          <view
+          <WordRowItem
             v-for="(row, index) in displayRows"
-            :id="`word-row-${row.word.id}`"
             :key="row.word.id"
-            class="word-row"
-            :class="[
-              `is-temp-${row.temp.level}`,
-              {
-                'has-temp': row.temp.level !== 'unlearned',
-                'has-rare': !!row.rare,
-                'is-expanded': row.rare && expandedRareId === row.word.id,
-                'is-maskable': maskMode !== 'none',
-                'is-revealed': isRowRevealed(row.word.id),
-                'is-highlighted': highlightedWordId === row.word.id,
-                'is-known-row': row.isKnown
-              }
-            ]"
-            :style="rowTempStyle(row.temp)"
-            @click="onRowTap(row)"
-          >
-            <text class="row-no serif">{{ index + 1 }}</text>
-            <view class="row-copy">
-              <view class="row-head">
-                <view
-                  class="row-mask-wrap row-en-wrap"
-                  :class="{ 'is-masked': isEnMasked(row.word.id) }"
-                >
-                  <view class="row-mask-content row-en-content">
-                    <text class="row-word serif">{{ row.word.word }}</text>
-                    <text v-if="row.word.phonetic" class="row-phonetic serif">{{ row.word.phonetic }}</text>
-                  </view>
-                  <view v-if="maskMode === 'en'" class="mask-cover" aria-hidden="true">
-                    <text class="mask-cover-text">轻点揭晓</text>
-                  </view>
-                </view>
-                <text
-                  v-if="onlyFavorite || isCustomWord(row.word)"
-                  class="row-loc-badge"
-                  :class="wordTierClass(row.word)"
-                >{{ formatWordLoc(row.word) }}</text>
-                <text
-                  v-if="row.temp.level !== 'unlearned'"
-                  class="row-temp-badge"
-                  :class="`is-${row.temp.level}`"
-                  :style="{
-                    color: row.temp.color,
-                    background: row.temp.bgColor,
-                    borderColor: row.temp.borderColor
-                  }"
-                >
-                  {{ row.temp.icon }} {{ row.temp.score }}° {{ row.temp.label }}
-                </text>
-                <text v-if="row.rare" class="row-rare-badge">僻义</text>
-                <text
-                  v-if="row.badge.level !== 'none'"
-                  class="row-wrong-badge"
-                  :class="`is-${row.badge.level}`"
-                >
-                  {{ row.badge.label }}
-                </text>
-                <text v-if="onlyFavorite && row.isKnown" class="row-known-tag">已学会</text>
-              </view>
-              <view
-                class="row-mask-wrap row-meaning-wrap"
-                :class="{ 'is-masked': isZhMasked(row.word.id) }"
-              >
-                <view class="row-mask-content">
-                  <view class="row-meaning">
-                    <text v-if="row.word.pos" class="row-pos">{{ row.word.pos }}</text>{{ row.word.meaning }}
-                  </view>
-                  <view v-if="row.rare" class="row-rare-box">
-                    <view class="row-rare-line" @click.stop="onRareLineTap(row.word.id)">
-                      <text class="row-rare-label">考研常考：</text>
-                      <text class="row-rare-highlight">{{ row.rare.highlight }}</text>
-                      <text class="row-rare-toggle">{{ expandedRareId === row.word.id ? '收起' : '避坑' }}</text>
-                    </view>
-                    <view v-if="expandedRareId === row.word.id" class="row-rare-detail">
-                      熟义：{{ row.rare.common }} → 考研常考：{{ row.rare.highlight }} · {{ row.rare.tip }}
-                    </view>
-                  </view>
-                </view>
-                <view v-if="maskMode === 'zh'" class="mask-cover" aria-hidden="true">
-                  <text class="mask-cover-text">轻点揭晓</text>
-                </view>
-              </view>
-              <view v-if="editingNoteWordId === row.word.id" class="row-note-editor" @click.stop>
-                <input
-                  v-model="noteDraft"
-                  class="row-note-input"
-                  type="text"
-                  maxlength="200"
-                  confirm-type="done"
-                  placeholder="写一句助记笔记（最多 200 字）"
-                  :aria-label="`${row.word.word} 助记笔记`"
-                  @confirm="saveNote(row.word)"
-                />
-                <button class="row-note-act is-save" @click.stop="saveNote(row.word)">保存</button>
-                <button class="row-note-act is-cancel" @click.stop="cancelNoteEditor">取消</button>
-              </view>
-              <view
-                v-else-if="favoriteNoteOf(row.word.id)"
-                class="row-note-preview"
-                @click.stop="openNoteEditor(row.word)"
-              >
-                <text class="row-note-tag">笔记</text>
-                <text class="row-note-text">{{ favoriteNoteOf(row.word.id) }}</text>
-              </view>
-              <button
-                v-else-if="store.isWordFavorite(row.word.id)"
-                class="row-note-add"
-                @click.stop="openNoteEditor(row.word)"
-              >
-                + 添加助记笔记
-              </button>
-            </view>
-            <view class="row-actions">
-              <view class="row-actions-top">
-                <button
-                  class="row-fav"
-                  :class="{ on: store.isWordFavorite(row.word.id) }"
-                  :aria-label="store.isWordFavorite(row.word.id) ? `取消收藏 ${row.word.word}` : `收藏 ${row.word.word}`"
-                  :aria-pressed="store.isWordFavorite(row.word.id)"
-                  @click.stop="toggleFavorite(row.word)"
-                >
-                  <svg width="16" height="16" viewBox="0 0 24 24" :fill="store.isWordFavorite(row.word.id) ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-                  </svg>
-                </button>
-                <button
-                  class="row-sound"
-                  :aria-label="`播放 ${row.word.word} 发音`"
-                  @click.stop="playWord(row.word.word)"
-                >
-                  <AppIcon name="volume" :size="19" />
-                </button>
-              </view>
-              <view class="row-actions-bottom">
-                <button
-                  v-if="!row.isKnown"
-                  class="row-known-btn is-mark"
-                  :aria-label="`将 ${row.word.word} 标为已学会`"
-                  @click.stop="markKnown(row.word)"
-                >
-                  <text>✓ 已会</text>
-                </button>
-                <button
-                  v-else
-                  class="row-known-btn is-unmark"
-                  :aria-label="`将 ${row.word.word} 移回未学会`"
-                  @click.stop="unmarkKnown(row.word)"
-                >
-                  <text>↺ 移回</text>
-                </button>
-                <button
-                  class="row-ai-btn"
-                  :class="{ 'has-note': row.hasAiNote }"
-                  :aria-label="`AI 助记 ${row.word.word}`"
-                  @click.stop="openAiHelper(row.word)"
-                >
-                  <AppIcon name="sparkles" :size="13" />
-                  <text class="row-ai-text">{{ row.hasAiNote ? '有助记' : 'AI 助记' }}</text>
-                </button>
-              </view>
-            </view>
-          </view>
+            :row="row"
+            :index="index"
+            :row-id="`word-row-${row.word.id}`"
+            :mask-mode="maskMode"
+            :is-revealed="isRowRevealed(row.word.id)"
+            :is-expanded="expandedRareId === row.word.id"
+            :is-highlighted="highlightedWordId === row.word.id"
+            :show-loc-badge="onlyFavorite || isCustomWord(row.word)"
+            :show-known-tag="onlyFavorite"
+            :show-rare="true"
+            :show-note-feature="true"
+            :show-note-add-button="true"
+            unmark-label="↺ 移回"
+            :is-favorite="store.isWordFavorite(row.word.id)"
+            :favorite-note="favoriteNoteOf(row.word.id)"
+            :is-editing-note="editingNoteWordId === row.word.id"
+            :note-draft="noteDraft"
+            @row-tap="onRowTap"
+            @rare-tap="onRareLineTap"
+            @toggle-favorite="toggleFavorite"
+            @play-word="playWord"
+            @mark-known="markKnown"
+            @unmark-known="unmarkKnown"
+            @open-ai="openAiHelper"
+            @open-note="openNoteEditor"
+            @save-note="saveNote"
+            @cancel-note="cancelNoteEditor"
+            @update:note-draft="(v) => (noteDraft = v)"
+          />
           <view v-if="!displayRows.length" class="row-empty">{{ emptyText }}</view>
         </view>
 
@@ -1056,8 +382,14 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { onLoad, onShow, onUnload } from '@dcloudio/uni-app';
 import AppIcon from '@/components/AppIcon.vue';
+import BackButton from '@/components/ui/BackButton.vue';
 import WordAiHelperModal from '@/components/WordAiHelperModal.vue';
-import { getRareMeaning, getRareMeaningWords, hasRareMeaning, type RareMeaningInfo } from '@/data/rareMeanings';
+import CustomWordsView from '@/components/words/CustomWordsView.vue';
+import KnownWordsView from '@/components/words/KnownWordsView.vue';
+import WordRowItem from '@/components/words/WordRowItem.vue';
+import WordScopePicker from '@/components/words/WordScopePicker.vue';
+import type { WordRowView, WordsLearnTab, WordsSortMode } from '@/components/words/types';
+import { getRareMeaning, getRareMeaningWords, hasRareMeaning } from '@/data/rareMeanings';
 import wordsData from '@/data/wordsData';
 import { useAiContextStore } from '@/stores/aiContext';
 import { useLabStore } from '@/stores/lab';
@@ -1065,25 +397,19 @@ import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
 import { useTTS } from '@/composables/useTTS';
 import { applyBgmMood } from '@/utils/musicPlayer';
-import {
-  computeWordTemperature,
-  MEMORY_TEMP_META,
-  type MemoryTempInfo,
-  type MemoryTempLevel
-} from '@/utils/memoryTemp';
+import { computeWordTemperature, MEMORY_TEMP_META } from '@/utils/memoryTemp';
 import { shuffle, type CustomWordTier, type WordItem } from '@/utils/quiz';
 import { LESSONS_PER_UNIT, UNIT_COUNT } from '@/utils/scopes';
 import {
   customWordTierLabel,
   findAnyWordByText,
-  formatWordLocation,
   getAllCoreWords,
   getAllWords,
   getWordById,
   isCustomWord
 } from '@/utils/wordLookup';
 import { MASK_MODE_OPTIONS, searchWords, type MaskMode } from '@/utils/wordSearch';
-import { getStubbornBadge, sortByWrongCount, type StubbornBadge } from '@/utils/wrongStats';
+import { getStubbornBadge, sortByWrongCount } from '@/utils/wrongStats';
 import { useBackOverlay } from '@/utils/backNav';
 
 const store = useProgressStore();
@@ -1122,29 +448,16 @@ onShow(() => {
   triggerWordsBgm();
 });
 
-type SortMode = 'order' | 'shuffle' | 'wrong';
-type LearnTab = 'unlearned' | 'known';
-
-interface WordRowView {
-  word: WordItem;
-  badge: StubbornBadge;
-  rare: RareMeaningInfo | null;
-  temp: MemoryTempInfo;
-  tempMeta: (typeof MEMORY_TEMP_META)[MemoryTempLevel];
-  hasAiNote: boolean;
-  isKnown: boolean;
-}
-
 const units = Array.from({ length: UNIT_COUNT }, (_, index) => index + 1);
 const totalWordCount = wordsData.length;
 const rareCount = getRareMeaningWords().length;
-const learnTab = ref<LearnTab>('unlearned');
+const learnTab = ref<WordsLearnTab>('unlearned');
 const knownUnitFilter = ref<'all' | 'custom' | number>('all');
 const knownQuery = ref('');
 const view = ref<'scope' | 'list' | 'custom'>('scope');
 const customTierFilter = ref<'all' | CustomWordTier>('all');
 const lesson = ref(1);
-const sortMode = ref<SortMode>('order');
+const sortMode = ref<WordsSortMode>('order');
 const onlyWrong = ref(false);
 const onlyRare = ref(false);
 const onlyFavorite = ref(false);
@@ -1169,16 +482,6 @@ const allSearchableWords = computed<WordItem[]>(() => {
   const dynamic = getAllWords();
   return dynamic.length > 0 ? dynamic : [...getAllCoreWords(), ...store.customWords];
 });
-
-function rowTempStyle(temp: MemoryTempInfo): Record<string, string> | undefined {
-  if (temp.level === 'unlearned') return undefined;
-  return {
-    '--temp-color': temp.color,
-    '--temp-border': temp.borderColor,
-    '--temp-bg': temp.bgColor,
-    '--temp-glow': temp.glowColor
-  };
-}
 
 function buildWordRow(word: WordItem, now: number): WordRowView {
   const temp = computeWordTemperature(word.id, store.progress[String(word.id)], {
@@ -1403,7 +706,7 @@ watch([learnTab, view, lesson, searchQuery, onlyFavorite, highlightedWordId, fav
   syncAiContext();
 });
 
-function setLearnTab(next: LearnTab) {
+function setLearnTab(next: WordsLearnTab) {
   if (learnTab.value === next) return;
   learnTab.value = next;
   expandedRareId.value = null;
@@ -1454,14 +757,6 @@ function isRowRevealed(wordId: number) {
   return revealedIds.value.has(wordId);
 }
 
-function isEnMasked(wordId: number) {
-  return maskMode.value === 'en' && !revealedIds.value.has(wordId);
-}
-
-function isZhMasked(wordId: number) {
-  return maskMode.value === 'zh' && !revealedIds.value.has(wordId);
-}
-
 function toggleReveal(wordId: number) {
   const next = new Set(revealedIds.value);
   if (next.has(wordId)) {
@@ -1470,15 +765,6 @@ function toggleReveal(wordId: number) {
     next.add(wordId);
   }
   revealedIds.value = next;
-}
-
-function formatWordLoc(word: WordItem) {
-  return formatWordLocation(word);
-}
-
-function wordTierClass(word: WordItem): string {
-  if (!isCustomWord(word)) return '';
-  return word.tier === 'beyond' ? 'is-tier-beyond' : 'is-tier-extended';
 }
 
 function toggleCustomTier(word: WordItem) {
@@ -1504,12 +790,6 @@ function confirmDeleteCustomWord(word: WordItem) {
       }
     }
   });
-}
-
-function openCustomView() {
-  resetBrowseState();
-  customTierFilter.value = 'all';
-  view.value = 'custom';
 }
 
 function startCustomPractice(tier: 'all' | CustomWordTier = 'all') {
@@ -1594,7 +874,7 @@ function selectLesson(next: number) {
   if (sortMode.value === 'shuffle') shuffledPool.value = shuffle(pool.value);
 }
 
-function setSortMode(next: SortMode) {
+function setSortMode(next: WordsSortMode) {
   if (next === 'shuffle') {
     shuffledPool.value = shuffle(onlyFavorite.value ? store.favoriteWords : pool.value);
   } else {
@@ -1948,76 +1228,6 @@ onUnload(() => {
 .search-exit-btn:active { transform: scale(.95); }
 .search-controls { justify-content: flex-start; }
 
-/* 范围选择：与快速测验同一套排版，但这里是单选，一课对应一张词表 */
-.scope-card { padding: 28rpx 24rpx 24rpx; }
-.scope-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16rpx; }
-.scope-title { font-size: 33rpx; font-weight: 750; }
-.scope-copy { margin-top: 8rpx; color: var(--text-secondary); font-size: 21rpx; line-height: 1.55; }
-.scope-actions { display: flex; align-items: center; margin-top: 22rpx; }
-.scope-picked { margin-left: auto; color: var(--accent-ink); font-size: 20rpx; font-weight: 650; }
-.scope-grid { display: flex; flex-direction: column; gap: 12rpx; margin-top: 18rpx; }
-.scope-row { display: flex; align-items: center; gap: 10rpx; }
-.scope-unit { flex: 0 0 46rpx; color: var(--text-secondary); font-size: 19rpx; font-weight: 750; letter-spacing: .5rpx; }
-.scope-lessons { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10rpx; flex: 1; min-width: 0; }
-.scope-chip { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2rpx; height: 76rpx; margin: 0; padding: 0; border-radius: 16rpx; border: 1rpx solid var(--line); background: var(--surface-soft); color: var(--text-secondary); transition: transform 120ms ease, border-color 160ms ease, background 160ms ease; }
-.scope-chip:active { transform: scale(.95); }
-.scope-chip::after { border: 0; }
-.scope-chip.on { border-color: var(--accent-ink); background: var(--accent-gradient-soft); color: var(--accent-ink); box-shadow: 0 0 0 2rpx var(--glow); }
-.scope-chip.done:not(.on) { opacity: .55; }
-.chip-name { font-size: 22rpx; font-weight: 750; }
-.chip-sub { font-size: 15rpx; font-variant-numeric: tabular-nums; opacity: .78; }
-.scope-next { width: 100%; margin-top: 24rpx; }
-.hint { margin-top: 16rpx; color: var(--text-secondary); font-size: 20rpx; line-height: 1.6; }
-
-/* 熟词僻义攻坚入口卡 */
-.rare-banner {
-  display: flex;
-  align-items: center;
-  gap: 18rpx;
-  width: 100%;
-  margin: 20rpx 0 0;
-  padding: 24rpx;
-  text-align: left;
-  border-color: rgba(217, 142, 20, .34);
-  background-image: linear-gradient(135deg, rgba(245, 179, 54, .14), rgba(217, 119, 6, .05) 68%, transparent);
-  color: inherit;
-  transition: transform 120ms ease, border-color 160ms ease;
-}
-.rare-banner::after { border: 0; }
-.rare-banner:active { transform: scale(.985); }
-.rare-banner-icon {
-  flex: 0 0 auto;
-  width: 64rpx;
-  height: 64rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 20rpx;
-  background: rgba(217, 142, 20, .18);
-  color: #a96306;
-}
-.rare-banner-copy { flex: 1; min-width: 0; }
-.rare-banner-title { display: flex; flex-wrap: wrap; align-items: center; gap: 10rpx; font-size: 27rpx; font-weight: 740; line-height: 1.3; }
-.rare-banner-badge {
-  padding: 2rpx 12rpx;
-  border-radius: 999rpx;
-  background: rgba(217, 142, 20, .18);
-  color: #9b5b04;
-  font-size: 18rpx;
-  font-weight: 720;
-}
-.rare-banner-sub { margin-top: 6rpx; color: var(--text-secondary); font-size: 20rpx; line-height: 1.45; }
-.rare-banner-cta {
-  flex: 0 0 auto;
-  padding: 10rpx 20rpx;
-  border-radius: 999rpx;
-  background: linear-gradient(135deg, #d98816, #e8a730);
-  color: #ffffff;
-  font-size: 21rpx;
-  font-weight: 720;
-  line-height: 1.35;
-}
-
 /* 顶栏右侧操作区：收藏夹 + 听词电台 + 乱序 */
 .words-top-actions {
   display: flex;
@@ -2116,81 +1326,6 @@ onUnload(() => {
 }
 .learn-tab.on .learn-tab-count {
   background: rgba(18, 22, 34, .22);
-}
-
-/* 已学会专属视图样式 */
-.known-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16rpx;
-  margin-bottom: 18rpx;
-  padding: 22rpx 24rpx;
-  border-color: rgba(22, 136, 95, .28);
-  background-image: linear-gradient(135deg, rgba(16, 185, 129, .10), transparent 65%);
-}
-.known-fav-link {
-  flex: 0 0 auto;
-  height: 54rpx;
-  margin: 0;
-  padding: 0 18rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid rgba(234, 179, 8, .38);
-  background: rgba(250, 204, 21, .16);
-  color: #a16207;
-  font-size: 20rpx;
-  font-weight: 700;
-  line-height: 54rpx;
-  white-space: nowrap;
-}
-.known-fav-link::after { border: 0; }
-.known-fav-link:active { transform: scale(.95); }
-.known-filter-box { margin-bottom: 14rpx; }
-.known-search-bar {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-  height: 68rpx;
-  margin-bottom: 12rpx;
-  padding: 0 14rpx 0 22rpx;
-  border-radius: 20rpx;
-}
-.known-search-input {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  background: transparent;
-  color: var(--text);
-  font-size: 23rpx;
-  border: 0;
-  outline: none;
-}
-.known-unit-scroll { margin-bottom: 8rpx; }
-.known-unit-chip {
-  min-width: 104rpx;
-  height: 52rpx;
-  line-height: 52rpx;
-  padding: 0 14rpx;
-  font-size: 20rpx;
-}
-.known-unit-chip.empty:not(.active) { opacity: .45; }
-.known-empty {
-  padding: 52rpx 32rpx;
-  text-align: center;
-}
-.known-empty-title {
-  color: var(--text);
-  font-size: 30rpx;
-  font-weight: 740;
-}
-.known-empty-copy {
-  margin: 14rpx 0 26rpx;
-  color: var(--text-secondary);
-  font-size: 22rpx;
-  line-height: 1.6;
-}
-.known-empty-btn {
-  min-width: 240rpx;
 }
 
 .unit-scroll { width: 100%; margin-bottom: 20rpx; white-space: nowrap; }
@@ -2299,8 +1434,12 @@ onUnload(() => {
   background: rgba(31, 22, 0, .16);
 }
 
-/* 整张词表放在一块底板上，不做毛玻璃 */
-.word-sheet {
+.footer-note { margin-top: 24rpx; color: var(--text-secondary); font-size: 20rpx; text-align: center; }
+</style>
+
+<style>
+/* 词表共享底板（供主视图 / 已学会 / 扩展生词库复用）与全局主题覆盖 */
+.words-page .word-sheet {
   border: 1rpx solid var(--line);
   border-radius: 24rpx;
   background-color: var(--surface-strong);
@@ -2308,653 +1447,13 @@ onUnload(() => {
   box-shadow: 10rpx 14rpx 34rpx var(--shadow-dark), inset 0 1rpx 0 var(--line);
   overflow: hidden;
 }
-.word-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 18rpx;
-  padding: 20rpx 24rpx;
-  border-top: 1rpx solid var(--sheet-line);
-  content-visibility: auto;
-  contain-intrinsic-size: auto 128rpx;
-}
-/* 记忆温度顶边连续微光（纯静态 CSS 变量，零过渡动画） */
-.word-row.has-temp {
-  box-shadow: inset 0 4rpx 0 var(--temp-border, transparent), inset 0 12rpx 22rpx -14rpx var(--temp-glow, transparent);
-  background-image: linear-gradient(180deg, var(--temp-bg, transparent), transparent 44%);
-}
-.row-temp-badge {
-  display: inline-flex;
-  align-items: center;
-  align-self: center;
-  padding: 2rpx 10rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid transparent;
-  font-size: 17rpx;
-  font-weight: 700;
-  line-height: 1.35;
-  font-variant-numeric: tabular-nums;
-}
-.row-known-tag {
-  display: inline-flex;
-  align-items: center;
-  align-self: center;
-  padding: 2rpx 10rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid rgba(22, 136, 95, .36);
-  background: rgba(16, 185, 129, .14);
-  color: #157a55;
-  font-size: 17rpx;
-  font-weight: 720;
-  line-height: 1.35;
-}
-.word-row > * {
-  position: relative;
-  z-index: 1;
-}
-.word-row.is-highlighted::before {
-  content: '';
-  position: absolute;
-  inset: 4rpx 8rpx;
-  border-radius: 16rpx;
-  border: 2rpx solid rgba(var(--accent-rgb), .78);
-  background: rgba(var(--accent-rgb), .12);
-  pointer-events: none;
-  z-index: 0;
-  animation: word-row-pulse 2.6s ease-out forwards;
-}
-@keyframes word-row-pulse {
-  0% { opacity: 0; transform: scale(0.985); }
-  10% { opacity: 1; transform: scale(1); }
-  24% { opacity: 0.45; transform: scale(1.004); }
-  38% { opacity: 0.96; transform: scale(1); }
-  56% { opacity: 0.52; transform: scale(1); }
-  74% { opacity: 0.85; transform: scale(1); }
-  100% { opacity: 0; transform: scale(1); }
-}
-.word-row:first-child { border-top: 0; }
-.word-row.has-rare { cursor: pointer; }
-.word-row.has-rare:active { background: rgba(245, 179, 54, .06); }
-.word-row.is-maskable { cursor: pointer; }
-.word-row.is-maskable:active { background: rgba(var(--accent-rgb), .05); }
-.row-no { flex: 0 0 48rpx; color: var(--text-secondary); font-size: 20rpx; opacity: .7; text-align: right; }
-.row-copy { flex: 1; min-width: 0; }
-.row-head { display: flex; align-items: center; gap: 8rpx 10rpx; flex-wrap: wrap; }
-.row-en-content { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 6rpx 10rpx; }
-.row-word { font-size: 34rpx; font-weight: 640; }
-.row-loc-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2rpx 10rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid rgba(var(--accent-rgb), .26);
-  background: rgba(var(--accent-rgb), .10);
-  color: var(--accent-ink);
-  font-size: 17rpx;
-  font-weight: 700;
-  line-height: 1.35;
-  font-variant-numeric: tabular-nums;
+.words-page .row-empty {
+  padding: 40rpx;
+  color: var(--text-secondary);
+  font-size: 23rpx;
+  text-align: center;
 }
 
-/* 静态半透明遮罩层：纯 GPU opacity 切换，无模糊补间动画 */
-.row-mask-wrap {
-  position: relative;
-  display: inline-flex;
-  max-width: 100%;
-  min-width: 0;
-}
-.row-meaning-wrap {
-  display: block;
-  width: 100%;
-  margin-top: 6rpx;
-}
-.row-mask-content {
-  opacity: 1;
-  transition: opacity 150ms ease;
-  will-change: opacity;
-}
-.row-mask-wrap.is-masked .row-mask-content {
-  opacity: 0;
-  pointer-events: none;
-}
-.row-en-wrap.is-masked {
-  min-width: 176rpx;
-  min-height: 46rpx;
-}
-.row-meaning-wrap.is-masked {
-  min-height: 48rpx;
-}
-.mask-cover {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0 16rpx;
-  border-radius: 12rpx;
-  border: 1rpx dashed rgba(var(--accent-rgb), .38);
-  background: var(--surface-soft);
-  color: var(--accent-ink);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 150ms ease;
-  will-change: opacity;
-}
-.row-mask-wrap.is-masked .mask-cover {
-  opacity: 1;
-}
-.mask-cover-text {
-  font-size: 19rpx;
-  font-weight: 680;
-  letter-spacing: 1rpx;
-  white-space: nowrap;
-}
-.row-rare-badge {
-  display: inline-flex;
-  align-items: center;
-  align-self: center;
-  padding: 2rpx 10rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid rgba(217, 142, 20, .40);
-  background: rgba(245, 179, 54, .18);
-  color: #9b5b04;
-  font-size: 17rpx;
-  font-weight: 740;
-  line-height: 1.35;
-}
-.row-phonetic { color: var(--text-secondary); font-size: 21rpx; }
-.row-wrong-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2rpx 12rpx;
-  border-radius: 999rpx;
-  font-size: 18rpx;
-  font-weight: 700;
-  line-height: 1.4;
-  border: 1rpx solid transparent;
-  align-self: center;
-}
-.row-wrong-badge.is-watch {
-  background: rgba(217, 152, 42, .16);
-  border-color: rgba(217, 152, 42, .30);
-  color: #9e6508;
-}
-.row-wrong-badge.is-habitual {
-  background: rgba(235, 118, 30, .18);
-  border-color: rgba(235, 118, 30, .36);
-  color: #b84f07;
-}
-.row-wrong-badge.is-nemesis {
-  background: rgba(215, 76, 100, .18);
-  border-color: rgba(215, 76, 100, .38);
-  color: #b5243e;
-}
-.row-meaning { color: var(--text-secondary); font-size: 23rpx; line-height: 1.45; word-break: break-word; }
-.row-pos { margin-right: 6rpx; color: var(--accent-ink); font-size: 20rpx; font-weight: 700; }
-
-.row-rare-box { margin-top: 8rpx; }
-.row-rare-line {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4rpx 8rpx;
-  padding: 4rpx 12rpx;
-  border-radius: 12rpx;
-  background: rgba(245, 179, 54, .11);
-  border: 1rpx solid rgba(217, 142, 20, .22);
-  font-size: 19rpx;
-  line-height: 1.4;
-}
-.row-rare-label { color: #a16207; font-weight: 720; }
-.row-rare-highlight { color: var(--text); font-weight: 620; }
-.row-rare-toggle {
-  margin-left: 4rpx;
-  padding: 0 8rpx;
-  border-radius: 999rpx;
-  background: rgba(217, 142, 20, .16);
-  color: #9e5d06;
-  font-size: 17rpx;
-  font-weight: 700;
-}
-.row-rare-detail {
-  margin-top: 8rpx;
-  padding: 10rpx 14rpx;
-  border-radius: 12rpx;
-  border-left: 4rpx solid #d98816;
-  background: rgba(245, 179, 54, .10);
-  color: var(--text-secondary);
-  font-size: 20rpx;
-  line-height: 1.5;
-  word-break: break-word;
-}
-
-.row-actions {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8rpx;
-}
-.row-actions-top {
-  display: inline-flex;
-  align-items: center;
-  gap: 8rpx;
-}
-.row-actions-bottom {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8rpx;
-}
-.row-known-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 44rpx;
-  margin: 0;
-  padding: 0 12rpx;
-  border-radius: 999rpx;
-  font-size: 18rpx;
-  font-weight: 720;
-  line-height: 44rpx;
-  white-space: nowrap;
-  transition: transform 120ms ease, opacity 140ms ease;
-}
-.row-known-btn::after { border: 0; }
-.row-known-btn:active { transform: scale(.93); }
-.row-known-btn.is-mark {
-  border: 1rpx solid rgba(22, 136, 95, .38);
-  background: rgba(16, 185, 129, .14);
-  color: #157a55;
-}
-.row-known-btn.is-unmark {
-  border: 1rpx solid rgba(100, 116, 139, .34);
-  background: var(--surface-soft);
-  color: var(--text-secondary);
-}
-.row-fav {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 56rpx;
-  height: 56rpx;
-  margin: 0;
-  padding: 0;
-  border-radius: 16rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  color: var(--text-secondary);
-  transition: transform 120ms ease, opacity 140ms ease;
-}
-.row-fav::after { border: 0; }
-.row-fav:active { transform: scale(.92); }
-.row-fav.on {
-  border-color: rgba(234, 179, 8, .48);
-  background: rgba(250, 204, 21, .18);
-  color: #b45309;
-}
-.row-note-preview {
-  display: flex;
-  align-items: flex-start;
-  gap: 8rpx;
-  margin-top: 8rpx;
-  padding: 6rpx 12rpx;
-  border-radius: 12rpx;
-  border: 1rpx solid rgba(234, 179, 8, .26);
-  background: rgba(250, 204, 21, .09);
-  cursor: pointer;
-}
-.row-note-tag {
-  flex: 0 0 auto;
-  color: #a16207;
-  font-size: 18rpx;
-  font-weight: 720;
-  line-height: 1.45;
-}
-.row-note-text {
-  flex: 1;
-  min-width: 0;
-  color: var(--text-secondary);
-  font-size: 19rpx;
-  line-height: 1.45;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.row-note-add {
-  display: inline-flex;
-  align-items: center;
-  height: 36rpx;
-  margin: 6rpx 0 0;
-  padding: 0 12rpx;
-  border-radius: 999rpx;
-  border: 1rpx dashed var(--line);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 18rpx;
-  line-height: 36rpx;
-}
-.row-note-add::after { border: 0; }
-.row-note-editor {
-  display: flex;
-  align-items: center;
-  gap: 8rpx;
-  margin-top: 10rpx;
-}
-.row-note-input {
-  flex: 1;
-  min-width: 0;
-  height: 52rpx;
-  padding: 0 14rpx;
-  border-radius: 12rpx;
-  border: 1rpx solid rgba(var(--accent-rgb), .38);
-  background: var(--surface-soft);
-  color: var(--text);
-  font-size: 20rpx;
-}
-.row-note-act {
-  flex: 0 0 auto;
-  height: 52rpx;
-  margin: 0;
-  padding: 0 16rpx;
-  border-radius: 12rpx;
-  border: 0;
-  font-size: 19rpx;
-  font-weight: 700;
-  line-height: 52rpx;
-}
-.row-note-act::after { border: 0; }
-.row-note-act.is-save {
-  background: var(--accent-gradient);
-  color: var(--accent-contrast);
-}
-.row-note-act.is-cancel {
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  color: var(--text-secondary);
-}
-.row-sound { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; width: 56rpx; height: 56rpx; margin: 0; padding: 0; border-radius: 16rpx; border: 1rpx solid var(--line); background: var(--surface-soft); color: var(--text-secondary); transition: transform 120ms ease; }
-.row-sound::after { border: 0; }
-.row-sound:active { transform: scale(.94); }
-.row-ai-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4rpx;
-  margin: 0;
-  padding: 6rpx 12rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid rgba(var(--accent-rgb), .30);
-  background: rgba(var(--accent-rgb), .12);
-  color: var(--accent-ink);
-  line-height: 1.2;
-  transition: transform 120ms ease, opacity 140ms ease;
-}
-.row-ai-btn::after { border: 0; }
-.row-ai-btn:active { transform: scale(.94); }
-.row-ai-btn.has-note {
-  border-color: rgba(139, 92, 246, .46);
-  background: rgba(139, 92, 246, .18);
-  color: #6d28d9;
-}
-.row-ai-text {
-  font-size: 18rpx;
-  font-weight: 700;
-  white-space: nowrap;
-}
-.row-empty { padding: 40rpx; color: var(--text-secondary); font-size: 23rpx; text-align: center; }
-
-.footer-note { margin-top: 24rpx; color: var(--text-secondary); font-size: 20rpx; text-align: center; }
-
-/* ── 扩展生词库入口卡 & 视图样式（2192 核心库零污染） ── */
-.custom-lexicon-banner {
-  display: flex;
-  align-items: center;
-  gap: 18rpx;
-  width: 100%;
-  margin: 18rpx 0 0;
-  padding: 22rpx 24rpx;
-  border-color: rgba(99, 102, 241, .34);
-  background-image: linear-gradient(135deg, rgba(99, 102, 241, .14), rgba(217, 119, 6, .06) 72%, transparent);
-  transition: transform 120ms ease;
-}
-.custom-lexicon-banner:active { transform: scale(.985); }
-.custom-banner-icon {
-  flex: 0 0 auto;
-  width: 68rpx;
-  height: 68rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 20rpx;
-  background: rgba(99, 102, 241, .18);
-  color: #4f46e5;
-}
-.custom-banner-copy { flex: 1; min-width: 0; }
-.custom-banner-title {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-  font-size: 27rpx;
-  font-weight: 760;
-  color: var(--text);
-}
-.custom-banner-total {
-  padding: 2rpx 12rpx;
-  border-radius: 999rpx;
-  background: rgba(99, 102, 241, .16);
-  color: #4f46e5;
-  font-size: 19rpx;
-  font-weight: 760;
-}
-.custom-banner-sub {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8rpx;
-  margin-top: 8rpx;
-}
-.custom-tier-chip {
-  padding: 2rpx 10rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid transparent;
-  font-size: 18rpx;
-  font-weight: 720;
-  font-variant-numeric: tabular-nums;
-}
-.custom-tier-chip.is-tier-extended,
-.row-loc-badge.is-tier-extended {
-  background: rgba(99, 102, 241, .14);
-  border-color: rgba(99, 102, 241, .34);
-  color: #4f46e5;
-}
-.custom-tier-chip.is-tier-beyond,
-.row-loc-badge.is-tier-beyond {
-  background: rgba(217, 119, 6, .14);
-  border-color: rgba(217, 119, 6, .36);
-  color: #b45309;
-}
-.custom-banner-note {
-  color: var(--text-secondary);
-  font-size: 18rpx;
-}
-.custom-banner-actions {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-}
-.custom-banner-study {
-  margin: 0;
-  padding: 8rpx 16rpx;
-  border-radius: 999rpx;
-  border: 0;
-  background: linear-gradient(135deg, #6366f1, #8b5cf6);
-  color: #ffffff;
-  font-size: 19rpx;
-  font-weight: 740;
-  line-height: 1.3;
-}
-.custom-banner-study::after { border: 0; }
-.custom-banner-cta {
-  color: #4f46e5;
-  font-size: 21rpx;
-  font-weight: 740;
-  white-space: nowrap;
-}
-
-.custom-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 14rpx;
-  margin-bottom: 16rpx;
-  padding: 22rpx 24rpx;
-  border-color: rgba(99, 102, 241, .28);
-  background-image: linear-gradient(135deg, rgba(99, 102, 241, .12), transparent 68%);
-}
-.custom-summary-acts {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10rpx;
-}
-.custom-action-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6rpx;
-  height: 56rpx;
-  margin: 0;
-  padding: 0 20rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid transparent;
-  font-size: 20rpx;
-  font-weight: 720;
-  line-height: 1;
-  transition: transform 120ms ease;
-}
-.custom-action-btn::after { border: 0; }
-.custom-action-btn:active { transform: scale(.95); }
-.custom-action-btn.is-primary {
-  background: linear-gradient(135deg, #6366f1, #8b5cf6);
-  color: #ffffff;
-  box-shadow: 0 8rpx 18rpx -8rpx rgba(99, 102, 241, .52);
-}
-.custom-action-btn.is-radio {
-  border-color: rgba(var(--accent-rgb), .32);
-  background: rgba(var(--accent-rgb), .12);
-  color: var(--accent-ink);
-}
-.custom-tier-pills {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8rpx;
-}
-.custom-filter-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6rpx;
-}
-.custom-filter-pill.is-tier-extended.on {
-  background: linear-gradient(135deg, #6366f1, #818cf8);
-  border-color: transparent;
-  color: #ffffff;
-}
-.custom-filter-pill.is-tier-beyond.on {
-  background: linear-gradient(135deg, #d97706, #f59e0b);
-  border-color: transparent;
-  color: #ffffff;
-}
-.row-custom-example,
-.row-custom-note {
-  display: flex;
-  align-items: baseline;
-  gap: 8rpx;
-  margin-top: 8rpx;
-  padding: 6rpx 12rpx;
-  border-radius: 12rpx;
-  background: var(--surface-soft);
-  border: 1rpx solid var(--line);
-  font-size: 19rpx;
-  line-height: 1.45;
-}
-.row-custom-label {
-  flex: 0 0 auto;
-  padding: 1rpx 8rpx;
-  border-radius: 6rpx;
-  background: rgba(99, 102, 241, .14);
-  color: #4f46e5;
-  font-size: 17rpx;
-  font-weight: 720;
-}
-.row-custom-label.is-note {
-  background: rgba(217, 119, 6, .14);
-  color: #b45309;
-}
-.row-custom-text {
-  flex: 1;
-  min-width: 0;
-  color: var(--text-secondary);
-  word-break: break-word;
-}
-.row-tier-switch-btn {
-  display: inline-flex;
-  align-items: center;
-  height: 44rpx;
-  margin: 0;
-  padding: 0 12rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid rgba(99, 102, 241, .32);
-  background: rgba(99, 102, 241, .10);
-  color: #4f46e5;
-  font-size: 18rpx;
-  font-weight: 700;
-  line-height: 44rpx;
-  white-space: nowrap;
-  transition: transform 120ms ease;
-}
-.row-tier-switch-btn::after { border: 0; }
-.row-tier-switch-btn:active { transform: scale(.94); }
-.row-del-btn {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 56rpx;
-  height: 56rpx;
-  margin: 0;
-  padding: 0;
-  border-radius: 16rpx;
-  border: 1rpx solid rgba(215, 76, 100, .28);
-  background: rgba(215, 76, 100, .08);
-  color: var(--danger);
-  transition: transform 120ms ease;
-}
-.row-del-btn::after { border: 0; }
-.row-del-btn:active { transform: scale(.92); }
-</style>
-
-<style>
-/* 全局主题 / 壁纸 / 玻璃关闭 / 平板覆盖：必须放在非 scoped 块，并用 .words-page 限定作用域 */
-html[data-theme="dark"] .words-page .row-wrong-badge.is-watch,
-html.has-photo.photo-dark .words-page .row-wrong-badge.is-watch {
-  background: rgba(239, 189, 107, .20);
-  border-color: rgba(239, 189, 107, .34);
-  color: #f6cf8a;
-}
-html[data-theme="dark"] .words-page .row-wrong-badge.is-habitual,
-html.has-photo.photo-dark .words-page .row-wrong-badge.is-habitual {
-  background: rgba(251, 146, 60, .24);
-  border-color: rgba(251, 146, 60, .42);
-  color: #ffc085;
-}
-html[data-theme="dark"] .words-page .row-wrong-badge.is-nemesis,
-html.has-photo.photo-dark .words-page .row-wrong-badge.is-nemesis {
-  background: rgba(255, 112, 136, .26);
-  border-color: rgba(255, 112, 136, .46);
-  color: #ffb0be;
-}
 html[data-theme="dark"] .words-page .filter-pill.is-wrong.on,
 html.has-photo.photo-dark .words-page .filter-pill.is-wrong.on {
   background: linear-gradient(135deg, #e05d74, #ee944d);
@@ -2970,172 +1469,32 @@ html.has-photo.photo-dark .words-page .filter-pill.is-fav.on {
   background: linear-gradient(135deg, #facc15, #f59e0b);
   color: #1c1917;
 }
-html[data-theme="dark"] .words-page .row-fav.on,
-html.has-photo.photo-dark .words-page .row-fav.on {
-  border-color: rgba(250, 204, 21, .48);
-  background: rgba(250, 204, 21, .20);
-  color: #fde047;
-}
-html[data-theme="dark"] .words-page .row-note-preview,
-html.has-photo.photo-dark .words-page .row-note-preview {
-  border-color: rgba(250, 204, 21, .30);
-  background: rgba(250, 204, 21, .12);
-}
-html[data-theme="dark"] .words-page .row-note-tag,
-html.has-photo.photo-dark .words-page .row-note-tag {
-  color: #fde047;
-}
-html[data-theme="dark"] .words-page .word-row.is-highlighted::before,
-html.has-photo.photo-dark .words-page .word-row.is-highlighted::before {
-  border-color: rgba(var(--accent-rgb), .86);
-  background: rgba(var(--accent-rgb), .18);
-}
 html[data-theme="dark"] .words-page .mask-pill.on,
 html.has-photo.photo-dark .words-page .mask-pill.on {
   background: linear-gradient(135deg, #748ffc, #9775fa);
   color: #111827;
 }
-html[data-theme="dark"] .words-page .mask-cover,
-html.has-photo.photo-dark .words-page .mask-cover {
-  border-color: rgba(var(--accent-rgb), .46);
-  background: rgba(30, 38, 56, .88);
-  color: var(--accent-ink);
-}
-html[data-theme="dark"] .words-page .row-loc-badge,
-html.has-photo.photo-dark .words-page .row-loc-badge,
-html[data-theme="dark"] .words-page .row-ai-btn,
-html.has-photo.photo-dark .words-page .row-ai-btn {
-  border-color: rgba(var(--accent-rgb), .38);
-  background: rgba(var(--accent-rgb), .18);
-  color: var(--accent-ink);
-}
-html[data-theme="dark"] .words-page .row-loc-badge.is-tier-extended,
-html.has-photo.photo-dark .words-page .row-loc-badge.is-tier-extended,
-html[data-theme="dark"] .words-page .custom-tier-chip.is-tier-extended,
-html.has-photo.photo-dark .words-page .custom-tier-chip.is-tier-extended,
-html[data-theme="dark"] .words-page .row-custom-label,
-html.has-photo.photo-dark .words-page .row-custom-label,
-html[data-theme="dark"] .words-page .row-tier-switch-btn,
-html.has-photo.photo-dark .words-page .row-tier-switch-btn {
-  background: rgba(99, 102, 241, .24);
-  border-color: rgba(129, 140, 248, .46);
-  color: #a5b4fc;
-}
-html[data-theme="dark"] .words-page .row-loc-badge.is-tier-beyond,
-html.has-photo.photo-dark .words-page .row-loc-badge.is-tier-beyond,
-html[data-theme="dark"] .words-page .custom-tier-chip.is-tier-beyond,
-html.has-photo.photo-dark .words-page .custom-tier-chip.is-tier-beyond,
-html[data-theme="dark"] .words-page .row-custom-label.is-note,
-html.has-photo.photo-dark .words-page .row-custom-label.is-note {
-  background: rgba(217, 119, 6, .24);
-  border-color: rgba(251, 191, 36, .46);
-  color: #fcd34d;
-}
-html[data-theme="dark"] .words-page .custom-lexicon-banner,
-html.has-photo.photo-dark .words-page .custom-lexicon-banner,
-html[data-theme="dark"] .words-page .custom-summary,
-html.has-photo.photo-dark .words-page .custom-summary {
-  border-color: rgba(129, 140, 248, .36);
-  background-image: linear-gradient(135deg, rgba(99, 102, 241, .20), rgba(217, 119, 6, .08) 72%, transparent);
-}
-html[data-theme="dark"] .words-page .custom-banner-icon,
-html.has-photo.photo-dark .words-page .custom-banner-icon,
-html[data-theme="dark"] .words-page .custom-banner-total,
-html.has-photo.photo-dark .words-page .custom-banner-total {
-  background: rgba(99, 102, 241, .26);
-  color: #c7d2fe;
-}
-html[data-theme="dark"] .words-page .custom-banner-cta,
-html.has-photo.photo-dark .words-page .custom-banner-cta {
-  color: #a5b4fc;
-}
-html[data-theme="dark"] .words-page .row-del-btn,
-html.has-photo.photo-dark .words-page .row-del-btn {
-  border-color: rgba(255, 130, 149, .36);
-  background: rgba(255, 130, 149, .16);
-  color: #ff8ea1;
-}
-html[data-theme="dark"] .words-page .row-ai-btn.has-note,
-html.has-photo.photo-dark .words-page .row-ai-btn.has-note {
-  border-color: rgba(167, 139, 250, .52);
-  background: rgba(139, 92, 246, .26);
-  color: #ddd6fe;
-}
 html[data-theme="dark"] .words-page .fav-link-button,
-html.has-photo.photo-dark .words-page .fav-link-button,
-html[data-theme="dark"] .words-page .known-fav-link,
-html.has-photo.photo-dark .words-page .known-fav-link {
+html.has-photo.photo-dark .words-page .fav-link-button {
   border-color: rgba(250, 204, 21, .44);
   background: rgba(250, 204, 21, .18);
   color: #fde047;
-}
-html[data-theme="dark"] .words-page .row-known-btn.is-mark,
-html.has-photo.photo-dark .words-page .row-known-btn.is-mark,
-html[data-theme="dark"] .words-page .row-known-tag,
-html.has-photo.photo-dark .words-page .row-known-tag {
-  border-color: rgba(52, 211, 153, .42);
-  background: rgba(16, 185, 129, .22);
-  color: #6ee7b7;
 }
 html[data-theme="dark"] .words-page .learn-tab.is-known.on,
 html.has-photo.photo-dark .words-page .learn-tab.is-known.on {
   background: linear-gradient(135deg, #10b981, #059669);
   color: #052e1e;
 }
-html[data-theme="dark"] .words-page .known-summary,
-html.has-photo.photo-dark .words-page .known-summary {
-  border-color: rgba(52, 211, 153, .30);
-  background-image: linear-gradient(135deg, rgba(16, 185, 129, .15), transparent 65%);
-}
-/* 词条连续线性温度边光由 --temp-border / --temp-glow / --temp-bg 动态变量提供 */
-
-html[data-theme="dark"] .words-page .rare-banner,
-html.has-photo.photo-dark .words-page .rare-banner {
-  border-color: rgba(245, 189, 86, .34);
-  background-image: linear-gradient(135deg, rgba(245, 189, 86, .16), rgba(217, 119, 6, .08) 68%, transparent);
-}
-html[data-theme="dark"] .words-page .rare-banner-icon,
-html.has-photo.photo-dark .words-page .rare-banner-icon {
-  background: rgba(245, 189, 86, .22);
-  color: #fcd380;
-}
-html[data-theme="dark"] .words-page .rare-banner-badge,
-html.has-photo.photo-dark .words-page .rare-banner-badge,
 html[data-theme="dark"] .words-page .summary-rare-link,
-html.has-photo.photo-dark .words-page .summary-rare-link,
-html[data-theme="dark"] .words-page .row-rare-badge,
-html.has-photo.photo-dark .words-page .row-rare-badge,
-html[data-theme="dark"] .words-page .row-rare-toggle,
-html.has-photo.photo-dark .words-page .row-rare-toggle {
+html.has-photo.photo-dark .words-page .summary-rare-link {
   background: rgba(245, 189, 86, .22);
   border-color: rgba(245, 189, 86, .38);
   color: #fcd88f;
 }
-html[data-theme="dark"] .words-page .rare-banner-cta,
-html.has-photo.photo-dark .words-page .rare-banner-cta {
-  background: linear-gradient(135deg, #f2b441, #e8972c);
-  color: #1c1917;
-}
-html[data-theme="dark"] .words-page .row-rare-line,
-html.has-photo.photo-dark .words-page .row-rare-line,
-html[data-theme="dark"] .words-page .row-rare-detail,
-html.has-photo.photo-dark .words-page .row-rare-detail {
-  background: rgba(245, 189, 86, .12);
-  border-color: rgba(245, 189, 86, .28);
-}
-html[data-theme="dark"] .words-page .row-rare-label,
-html.has-photo.photo-dark .words-page .row-rare-label {
-  color: #fcd380;
-}
 
 html.glass-off .words-page .word-sheet,
-html.glass-off .words-page .rare-banner,
-html.glass-off .words-page .custom-lexicon-banner,
-html.glass-off .words-page .custom-summary,
 html.glass-off .words-page .search-bar,
-html.glass-off .words-page .search-status,
-html.glass-off .words-page .known-summary,
-html.glass-off .words-page .known-search-bar {
+html.glass-off .words-page .search-status {
   background-color: var(--surface);
   background-image: none;
 }
@@ -3143,30 +1502,13 @@ html.glass-off .words-page .known-search-bar {
 html.is-wide .words-page .words-heading { margin-left: 28rpx; }
 html.is-wide .words-page .words-heading .top-title { font-size: 38rpx; }
 html.is-wide .words-page .learn-tabs,
-html.is-wide .words-page .known-summary,
-html.is-wide .words-page .known-search-bar,
-html.is-wide .words-page .custom-summary,
-html.is-wide .words-page .custom-lexicon-banner,
 html.is-wide .words-page .search-bar,
 html.is-wide .words-page .search-status,
-html.is-wide .words-page .scope-card,
-html.is-wide .words-page .rare-banner,
 html.is-wide .words-page .words-controls,
 html.is-wide .words-page .word-sheet { max-width: 1080px; }
-html.is-wide .words-page .scope-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14rpx 28rpx;
-}
-html.is-wide .words-page .scope-row { min-width: 0; }
 html.is-wide .words-page .word-sheet {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-html.is-wide .words-page .word-row { min-width: 0; padding: 18rpx 26rpx; }
-html.is-wide .words-page .word-row:nth-child(-n+2) { border-top: 0; }
-html.is-wide .words-page .word-row:nth-child(even) { border-left: 1rpx solid var(--sheet-line); }
 html.is-wide .words-page .row-empty { grid-column: 1 / -1; }
-html.is-wide .words-page .row-word { font-size: 36rpx; }
-html.is-wide .words-page .row-meaning { font-size: 24rpx; }
 </style>

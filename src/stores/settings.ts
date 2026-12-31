@@ -255,6 +255,10 @@ export const useSettingsStore = defineStore('settings', {
     homeEntries: defaultHomeEntryVisibility() as HomeEntryVisibility
   }),
   getters: {
+    /** 全局 AI 悬浮球实际生效态：实验室关闭时强制隐藏，避免新用户未开实验室就弹出悬浮球 */
+    aiOrbEffectiveEnabled(state): boolean {
+      return state.experimental === true && state.aiOrbEnabled === true;
+    },
     activeAiToolIds(state): AiToolId[] {
       return getActiveAiToolIds(state.aiFeatures);
     },
