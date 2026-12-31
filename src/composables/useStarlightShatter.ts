@@ -2,20 +2,26 @@
  * 「星璃爆散（Starlight Shatter）」统一答题动效引擎 Composable。
  *
  * 职责：
- * - 统一协调 Layer 1（DOM 选项纯 GPU 物理迸散 + 正确项星光反馈）与 Layer 2（单实例复用 Canvas 碎晶/星尘爆发）；
+ * - 统一协调 Layer 1（DOM 选项纯 GPU 物理迸散 + 正确项星光反馈）与 Layer 2（单实例复用 Canvas 位置取色毛玻璃碎晶爆发）；
+ * - 自动在内存中维护当前自定义壁纸的 64×64 像素采样表（~16KB，0 持久化），供每颗碎晶 O(1) 就地取色；
  * - 选对瞬间在启动 rAF 前一次性批量读取各选项 getBoundingClientRect()，rAF 内 0 布局读取；
  * - 平时静默 0 帧循环；粒子寿命结束或切题/重开/卸载时立即 cancelAnimationFrame + 清空画布 + 状态归零；
- * - 自动遵循 prefers-reduced-motion: reduce 退化策略。
+ * - 自动遵循 prefers-reduced-motion: reduce 退化策略，并提供配套自动切题延迟（700ms / 300ms）。
  */
 import { getCurrentInstance, onBeforeUnmount, readonly, ref } from 'vue';
 import type { AccentPalette } from '@/utils/accentTheme';
 import {
+  AUTO_NEXT_REDUCED_MS,
+  AUTO_NEXT_SHATTER_MS,
   SHATTER_MAX_DURATION_MS,
   buildOptionBurstCssVars,
   clampDpr,
+  clearWallpaperSampleGridCache,
   computeOptionBurstVectors,
   createShatterParticles,
   drawShatterParticles,
+  getCachedWallpaperSampleGrid,
+  loadWallpaperSampleGrid,
   readDomSurfaceContext,
   resolveShatterPalette,
   stepShatterParticles,
@@ -24,13 +30,19 @@ import {
   type RectLike,
   type ShatterPalette,
   type ShatterParticle,
-  type ShatterSurfaceContext
+  type ShatterSurfaceContext,
+  type WallpaperSampleGrid
 } from '@/utils/starlightShatter';
 
 export interface ShatterCanvasLike {
   width: number;
   height: number;
   getContext: (contextId: '2d') => CanvasRenderingContext2D | null;
+}
+
+export interface WallpaperSourceSnapshot {
+  key: string;
+  dataUrl: string;
 }
 
 export interface ShatterRuntimeAdapters {
@@ -41,11 +53,15 @@ export interface ShatterRuntimeAdapters {
   getDevicePixelRatio?: () => number;
   getViewportSize?: () => { width: number; height: number };
   readSurfaceContext?: () => ShatterSurfaceContext;
+  /** 可选注入预置壁纸采样表（便于单测确定性验证位置取色） */
+  getWallpaperGrid?: () => WallpaperSampleGrid | null;
   rng?: () => number;
 }
 
 export interface UseStarlightShatterOptions {
   getAccentPalette: () => AccentPalette | null | undefined;
+  /** 返回当前自定义壁纸（仅用于内存中预热 64×64 像素采样表，绝不持久化）；无壁纸返回 null */
+  getWallpaperSource?: () => WallpaperSourceSnapshot | null;
   runtime?: ShatterRuntimeAdapters;
 }
 
@@ -115,6 +131,36 @@ export function useStarlightShatter(options: UseStarlightShatterOptions) {
   let burstStartedAt = 0;
   let lastFrameAt = 0;
 
+  /**
+   * 预热或同步当前自定义壁纸的内存 64×64 像素采样表（约 16KB，绝不落盘）；
+   * 当关闭/清除壁纸时立即释放内存缓存，自动切回无壁纸底色回退采样。
+   */
+  function syncWallpaperSampleGrid(): Promise<WallpaperSampleGrid | null> {
+    if (runtime.getWallpaperGrid) {
+      return Promise.resolve(runtime.getWallpaperGrid());
+    }
+    const source = options.getWallpaperSource?.() ?? null;
+    if (!source || !source.dataUrl) {
+      clearWallpaperSampleGridCache();
+      return Promise.resolve(null);
+    }
+    return loadWallpaperSampleGrid(source.key, source.dataUrl);
+  }
+
+  function resolveActiveWallpaperGrid(): WallpaperSampleGrid | null {
+    if (runtime.getWallpaperGrid) {
+      return runtime.getWallpaperGrid();
+    }
+    const source = options.getWallpaperSource?.() ?? null;
+    if (!source || !source.dataUrl) return null;
+    const hit = getCachedWallpaperSampleGrid(source.key);
+    if (!hit) {
+      // 首次尚未预热完成时异步补热，当前帧平滑回退底色采样，绝不阻塞主线程
+      void loadWallpaperSampleGrid(source.key, source.dataUrl);
+    }
+    return hit;
+  }
+
   function clearCanvasBuffer() {
     if (!canvasCtx || !canvasEl) return;
     canvasCtx.save();
@@ -135,10 +181,10 @@ export function useStarlightShatter(options: UseStarlightShatterOptions) {
     clearCanvasBuffer();
   }
 
-  function syncCanvasResolution(): boolean {
-    if (!canvasEl) return false;
+  function syncCanvasResolution(): { ok: boolean; width: number; height: number } {
+    if (!canvasEl) return { ok: false, width: 0, height: 0 };
     const { width, height } = viewportFn();
-    if (width <= 0 || height <= 0) return false;
+    if (width <= 0 || height <= 0) return { ok: false, width: 0, height: 0 };
     const dpr = clampDpr(dprFn());
     const targetW = Math.round(width * dpr);
     const targetH = Math.round(height * dpr);
@@ -153,7 +199,7 @@ export function useStarlightShatter(options: UseStarlightShatterOptions) {
     if (!canvasCtx) {
       canvasCtx = canvasEl.getContext('2d');
     }
-    return !!canvasCtx;
+    return { ok: !!canvasCtx, width, height };
   }
 
   function attachCanvas(canvas: ShatterCanvasLike | null) {
@@ -178,7 +224,7 @@ export function useStarlightShatter(options: UseStarlightShatterOptions) {
     lastFrameAt = now;
     const elapsedTotal = burstStartedAt > 0 ? now - burstStartedAt : 0;
 
-    if (elapsedTotal >= SHATTER_MAX_DURATION_MS + 48) {
+    if (elapsedTotal >= SHATTER_MAX_DURATION_MS + 60) {
       stopLoopAndClearCanvas();
       return;
     }
@@ -205,7 +251,7 @@ export function useStarlightShatter(options: UseStarlightShatterOptions) {
    * 选对瞬间触发双层「星璃爆散」：
    * 1. 先停掉任何残余上一题动画，杜绝连点串帧；
    * 2. 启动 rAF 前一次性批量读取各选项的 getBoundingClientRect()；
-   * 3. 同步写入 Layer 1 DOM 迸散向量与启动 Layer 2 单层 Canvas 粒子爆发。
+   * 3. 同步写入 Layer 1 DOM 迸散向量与启动 Layer 2 单层 Canvas 位置取色毛玻璃碎晶爆发。
    */
   function triggerShatter(params: TriggerShatterParams) {
     stopLoopAndClearCanvas();
@@ -257,13 +303,17 @@ export function useStarlightShatter(options: UseStarlightShatterOptions) {
     }
 
     if (distractorRects.length === 0) return;
-    if (!syncCanvasResolution()) return;
+    const canvasReady = syncCanvasResolution();
+    if (!canvasReady.ok) return;
 
     const palette = resolveShatterPalette(options.getAccentPalette(), surfaceFn());
+    const wallpaperGrid = resolveActiveWallpaperGrid();
     const spawned = createShatterParticles({
       distractorRects,
       epicenterRect,
       palette,
+      wallpaperGrid,
+      viewport: { width: canvasReady.width, height: canvasReady.height },
       rng: runtime.rng,
       reducedMotion: false
     });
@@ -284,6 +334,11 @@ export function useStarlightShatter(options: UseStarlightShatterOptions) {
     shattering.value = false;
     correctIndex.value = -1;
     burstVectors.value = [];
+  }
+
+  /** 与当前动效节奏匹配的自动切题等待时间（正常 700ms 完整舒展，低动效 300ms 保持原速） */
+  function getAutoNextDelayMs(): number {
+    return reducedMotionFn() ? AUTO_NEXT_REDUCED_MS : AUTO_NEXT_SHATTER_MS;
   }
 
   function optionBurstStyle(position: number, entryDelayMs = 90): Record<string, string> {
@@ -316,8 +371,10 @@ export function useStarlightShatter(options: UseStarlightShatterOptions) {
     burstVectors: readonly(burstVectors),
     reducedMotionActive: readonly(reducedMotionActive),
     attachCanvas,
+    syncWallpaperSampleGrid,
     triggerShatter,
     resetShatter,
+    getAutoNextDelayMs,
     optionBurstStyle,
     isRunning,
     getActiveParticleCount

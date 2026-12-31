@@ -203,7 +203,7 @@
             </view>
 
             <view v-if="autoPending" class="auto-next" @click="cancelAutoNext">
-              <view class="auto-next-track"><view class="auto-next-fill" /></view>
+              <view class="auto-next-track"><view class="auto-next-fill" :style="{ '--auto-next-ms': `${autoNextDurationMs}ms` }" /></view>
               <text class="auto-next-copy">即将进入下一题 · 点击暂停</text>
             </view>
 
@@ -400,8 +400,19 @@ const pickerLocked = ref(false);
 const settled = ref(false);
 const optionListRef = ref<InstanceType<typeof StarlightOptionList> | null>(null);
 const shatter = useStarlightShatter({
-  getAccentPalette: () => settings.activeAccentPalette
+  getAccentPalette: () => settings.activeAccentPalette,
+  getWallpaperSource: () =>
+    settings.background
+      ? { key: settings.currentWallpaperMeta?.id || `wp_${settings.background.length}`, dataUrl: settings.background }
+      : null
 });
+watch(
+  () => [settings.background, settings.currentWallpaperMeta?.id ?? ''] as const,
+  () => {
+    void shatter.syncWallpaperSampleGrid();
+  },
+  { immediate: true }
+);
 const dialog = ref<null | { kind: 'switch' | 'reset'; title: string; content: string; confirmText: string; cancelText: string; danger: boolean }>(null);
 let settleTimer: ReturnType<typeof setTimeout> | null = null;
 const answeredCount = ref(0);
@@ -414,8 +425,8 @@ const elapsedMs = ref(0);
 /** 再次打开已学完的课时，用上一次的成绩还原结算卡；没有明细时至少给出历史最快均速 */
 const historicBest = ref<number | null>(null);
 const clock = ref(0);
-/** 答对后 0.3 秒自动翻页；最后一题仍停下等用户确认 */
-const AUTO_NEXT_MS = 300;
+/** 答对后与星璃爆散舒展同步自动翻页（700ms，低动效 300ms）；最后一题仍停下等用户确认 */
+const autoNextDurationMs = ref(shatter.getAutoNextDelayMs());
 const autoPending = ref(false);
 let autoNextTimer: ReturnType<typeof setTimeout> | null = null;
 let questionStartedAt = 0;
@@ -930,12 +941,14 @@ function closeAiHelper() {
 }
 function scheduleAutoNext() {
   if (autoNextTimer) clearTimeout(autoNextTimer);
+  const delay = shatter.getAutoNextDelayMs();
+  autoNextDurationMs.value = delay;
   autoPending.value = true;
   autoNextTimer = setTimeout(() => {
     autoNextTimer = null;
     autoPending.value = false;
     nextQuestion();
-  }, AUTO_NEXT_MS);
+  }, delay);
 }
 function triggerCheer(event: CheerEvent) {
   const msg = pickCheerMessage(
@@ -1343,11 +1356,12 @@ function finalizeScope(): boolean {
   pendingCelebration.value = showCelebration.value;
   return isNewRecord;
 }
-/** 点提示行即取消这次自动翻页，停在本题看答案 */
+/** 点提示行即取消这次自动翻页，停在本题看答案并立即可手动下一题 */
 function cancelAutoNext() {
   if (autoNextTimer) clearTimeout(autoNextTimer);
   autoNextTimer = null;
   autoPending.value = false;
+  if (locked.value) settled.value = true;
 }
 function markGuess() {
   const word = current.value;
@@ -1463,6 +1477,7 @@ onHide(() => {
 });
 onShow(() => {
   reportDayKey.value = localDateKey();
+  void shatter.syncWallpaperSampleGrid();
   if (hiddenAt) {
     const hiddenDur = Math.max(0, Date.now() - hiddenAt);
     hiddenAt = 0;
@@ -1791,7 +1806,7 @@ onUnload(() => {
 .rank-note { margin-top: 12rpx; color: var(--text-secondary); font-size: 19rpx; line-height: 1.5; }
 .auto-next { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12rpx; min-height: 88rpx; margin-top: 6rpx; }
 .auto-next-track { width: 100%; height: 4rpx; border-radius: 999rpx; background: var(--line); overflow: hidden; }
-.auto-next-fill { width: 100%; height: 100%; border-radius: 999rpx; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transform-origin: left center; will-change: transform; animation: auto-next-fill 300ms linear forwards; }
+.auto-next-fill { width: 100%; height: 100%; border-radius: 999rpx; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transform-origin: left center; will-change: transform; animation: auto-next-fill var(--auto-next-ms, 700ms) linear forwards; }
 .auto-next-copy { color: var(--text-secondary); font-size: 20rpx; letter-spacing: 1rpx; }
 @keyframes auto-next-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .action-row { display: flex; gap: 14rpx; margin-top: 6rpx; }

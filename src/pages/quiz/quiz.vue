@@ -208,7 +208,7 @@
             </view>
 
             <view v-if="autoPending" class="auto-next" @click="cancelAutoNext">
-              <view class="auto-next-track"><view class="auto-next-fill" /></view>
+              <view class="auto-next-track"><view class="auto-next-fill" :style="{ '--auto-next-ms': `${autoNextDurationMs}ms` }" /></view>
               <text class="auto-next-copy">即将进入下一题 · 点击暂停</text>
             </view>
             <button v-else-if="locked" class="next-button" @click="nextQuestion">
@@ -356,13 +356,24 @@ const questionKey = ref(0);
 const autoPending = ref(false);
 const optionListRef = ref<InstanceType<typeof StarlightOptionList> | null>(null);
 const shatter = useStarlightShatter({
-  getAccentPalette: () => settings.activeAccentPalette
+  getAccentPalette: () => settings.activeAccentPalette,
+  getWallpaperSource: () =>
+    settings.background
+      ? { key: settings.currentWallpaperMeta?.id || `wp_${settings.background.length}`, dataUrl: settings.background }
+      : null
 });
+watch(
+  () => [settings.background, settings.currentWallpaperMeta?.id ?? ''] as const,
+  () => {
+    void shatter.syncWallpaperSampleGrid();
+  },
+  { immediate: true }
+);
 const activeDirection = ref<QuizDirection>('en2zh');
 const directionPlan = ref<QuizDirection[]>([]);
 const correctMs = ref(0);
 const elapsedMs = ref(0);
-const AUTO_NEXT_MS = 300;
+const autoNextDurationMs = ref(shatter.getAutoNextDelayMs());
 /** 单题计时上限：走神回来的一次不算进均速 */
 const QUESTION_CAP_MS = 120000;
 let questionStartedAt = 0;
@@ -700,12 +711,14 @@ function closeAiHelper() {
 }
 function scheduleAutoNext() {
   if (autoNextTimer) clearTimeout(autoNextTimer);
+  const delay = shatter.getAutoNextDelayMs();
+  autoNextDurationMs.value = delay;
   autoPending.value = true;
   autoNextTimer = setTimeout(() => {
     autoNextTimer = null;
     autoPending.value = false;
     nextQuestion();
-  }, AUTO_NEXT_MS);
+  }, delay);
 }
 function triggerCheer(event: CheerEvent) {
   const msg = pickCheerMessage(
@@ -989,6 +1002,7 @@ onHide(() => {
 });
 onShow(() => {
   reportDayKey.value = localDateKey();
+  void shatter.syncWallpaperSampleGrid();
   syncAiContext();
   triggerQuizBgm();
 });
@@ -1187,7 +1201,7 @@ onUnload(() => {
 
 .auto-next { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10rpx; min-height: 86rpx; margin-top: 8rpx; }
 .auto-next-track { width: 100%; height: 4rpx; border-radius: 999rpx; background: var(--line); overflow: hidden; }
-.auto-next-fill { width: 100%; height: 100%; border-radius: 999rpx; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transform-origin: left center; will-change: transform; animation: auto-next-fill 300ms linear forwards; }
+.auto-next-fill { width: 100%; height: 100%; border-radius: 999rpx; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transform-origin: left center; will-change: transform; animation: auto-next-fill var(--auto-next-ms, 700ms) linear forwards; }
 .auto-next-copy { color: var(--text-secondary); font-size: 19rpx; letter-spacing: 1rpx; }
 @keyframes auto-next-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .next-button { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 88rpx; margin-top: 14rpx; padding: 0 24rpx; border: 0; border-radius: 22rpx; background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--accent-contrast); font-size: 27rpx; font-weight: 700; box-shadow: 8rpx 12rpx 24rpx var(--glow); }

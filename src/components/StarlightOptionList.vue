@@ -334,7 +334,7 @@ defineExpose({
     transparent 100%
   );
   will-change: transform, opacity;
-  animation: sl-starlight-sweep 360ms cubic-bezier(0.18, 0.84, 0.32, 1) forwards;
+  animation: sl-starlight-sweep 420ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 /* 卡片外围柔和扩散消隐的纯 GPU 星环脉冲 */
@@ -346,7 +346,7 @@ defineExpose({
   border: 3rpx solid rgba(28, 192, 136, 0.82);
   pointer-events: none;
   will-change: transform, opacity;
-  animation: sl-starlight-halo 420ms cubic-bezier(0.16, 0.84, 0.28, 1) forwards;
+  animation: sl-starlight-halo 480ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 /* ── 干扰项纯 GPU 物理迸散（严格只动 transform + opacity，绝不改占位高度） ── */
@@ -356,7 +356,7 @@ defineExpose({
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   will-change: transform, opacity;
-  animation: sl-opt-shatter var(--sl-dur, 320ms) cubic-bezier(0.16, 0.84, 0.24, 1) forwards;
+  animation: sl-opt-shatter var(--sl-dur, 440ms) cubic-bezier(0.16, 1, 0.3, 1) forwards;
   animation-delay: var(--sl-delay, 0ms);
 }
 
@@ -446,11 +446,11 @@ defineExpose({
     opacity: 1;
     transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
   }
-  18% {
-    opacity: 0.96;
-    transform: translate3d(calc(var(--sl-tx, 64px) * 0.24), calc(var(--sl-ty, 36px) * 0.24), 0)
+  16% {
+    opacity: 0.94;
+    transform: translate3d(calc(var(--sl-tx, 64px) * 0.28), calc(var(--sl-ty, 36px) * 0.28), 0)
       rotate(calc(var(--sl-rot, 4deg) * 0.32))
-      scale(1.015);
+      scale(1.012);
   }
   100% {
     opacity: 0;
