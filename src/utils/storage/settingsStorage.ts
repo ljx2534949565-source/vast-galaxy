@@ -126,6 +126,48 @@ export const HOME_ENTRY_META: ReadonlyArray<{ key: HomeEntryKey; label: string; 
   { key: 'storyTheater', label: '魔性串词小剧场', desc: '把易错词编成上头短剧记词' }
 ];
 
+export const DEFAULT_HOME_ENTRY_ORDER: ReadonlyArray<HomeEntryKey> = HOME_ENTRY_META.map(
+  (item) => item.key
+);
+
+const HOME_ENTRY_KEY_SET: ReadonlySet<string> = new Set<string>(DEFAULT_HOME_ENTRY_ORDER);
+
+export function defaultHomeEntryOrder(): HomeEntryKey[] {
+  return [...DEFAULT_HOME_ENTRY_ORDER];
+}
+
+/**
+ * 归一化主界面「今日学习」卡片顺序：
+ * - 去重；
+ * - 剔除非字符串或非法/已下线的入口 Key；
+ * - 自动按默认顺位补齐缺失或未来新增的入口 Key；
+ * 保证任何旧存档/损坏数据输入都能安全还原为完整排列。
+ */
+export function normalizeHomeEntryOrder(value: unknown): HomeEntryKey[] {
+  if (!Array.isArray(value)) return defaultHomeEntryOrder();
+  const result: HomeEntryKey[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const key = item.trim();
+    if (!key || seen.has(key) || !HOME_ENTRY_KEY_SET.has(key)) continue;
+    seen.add(key);
+    result.push(key as HomeEntryKey);
+  }
+  for (const key of DEFAULT_HOME_ENTRY_ORDER) {
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(key);
+    }
+  }
+  return result;
+}
+
+export function isDefaultHomeEntryOrder(value: readonly string[] | undefined): boolean {
+  const normalized = normalizeHomeEntryOrder(value);
+  return DEFAULT_HOME_ENTRY_ORDER.every((key, index) => normalized[index] === key);
+}
+
 export function defaultHomeEntryVisibility(): HomeEntryVisibility {
   return {
     review: true,
@@ -219,6 +261,8 @@ export interface Settings {
   webSearchKey: string;
   /** 主界面「今日学习」各功能条目显示开关（默认全显，可自由精简） */
   homeEntries?: HomeEntryVisibility;
+  /** 主界面「今日学习」各功能条目排列顺序（默认按 HOME_ENTRY_META 顺位，可长按拖拽重排） */
+  homeEntryOrder?: HomeEntryKey[];
 }
 
 export function defaultSettings(): Settings {
@@ -253,7 +297,8 @@ export function defaultSettings(): Settings {
     webSearchProvider: 'tavily',
     webSearchEndpoint: '',
     webSearchKey: '',
-    homeEntries: defaultHomeEntryVisibility()
+    homeEntries: defaultHomeEntryVisibility(),
+    homeEntryOrder: defaultHomeEntryOrder()
   };
 }
 
@@ -317,7 +362,8 @@ export function getSettings(): Settings {
     webSearchProvider: normalizeWebSearchProvider(value.webSearchProvider),
     webSearchEndpoint: typeof value.webSearchEndpoint === 'string' ? value.webSearchEndpoint.trim() : '',
     webSearchKey: typeof value.webSearchKey === 'string' ? value.webSearchKey.trim() : '',
-    homeEntries: normalizeHomeEntryVisibility(value.homeEntries)
+    homeEntries: normalizeHomeEntryVisibility(value.homeEntries),
+    homeEntryOrder: normalizeHomeEntryOrder(value.homeEntryOrder)
   };
 }
 
@@ -419,7 +465,10 @@ export function mergeImportedSettings(current: Settings, incomingSettings: Parti
     webSearchKey: nextWebSearchKey,
     homeEntries: incomingSettings?.homeEntries === undefined
       ? normalizeHomeEntryVisibility(current.homeEntries)
-      : normalizeHomeEntryVisibility(incomingSettings.homeEntries)
+      : normalizeHomeEntryVisibility(incomingSettings.homeEntries),
+    homeEntryOrder: incomingSettings?.homeEntryOrder === undefined
+      ? normalizeHomeEntryOrder(current.homeEntryOrder)
+      : normalizeHomeEntryOrder(incomingSettings.homeEntryOrder)
   };
 }
 

@@ -571,6 +571,12 @@ function tick() {
  */
 function blockNativeScroll(event: TouchEvent) {
   if (!touching) return;
+  if (isScrollLocked()) {
+    cleanup();
+    touching = false;
+    axis = null;
+    return;
+  }
   if (!event.cancelable) {
     lastMoveCancelable = false;
     return;
@@ -765,6 +771,12 @@ function onTouchStart(event: TouchEvent) {
 
 function onTouchMove(event: TouchEvent) {
   if (!touching) return;
+  if (isScrollLocked()) {
+    cleanup();
+    touching = false;
+    axis = null;
+    return;
+  }
   if (event.touches.length !== 1) {
     if (edge) release();
     touching = false;
@@ -800,6 +812,12 @@ function onTouchMove(event: TouchEvent) {
 
 function onTouchEnd() {
   if (!touching) return;
+  if (isScrollLocked()) {
+    cleanup();
+    touching = false;
+    axis = null;
+    return;
+  }
   // 把 touchend 前最后一段位移补上，别丢最后几像素
   if (axis === 'y' && frame) {
     cancelFrame();

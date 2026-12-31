@@ -44,6 +44,8 @@
       <HomeTodayHub
         :entries="entries"
         :home-vis="homeVis"
+        :home-order="settings.homeEntryOrder"
+        :haptic-enabled="settings.haptic"
         :next-lesson-temp="nextLessonTemp"
         :custom-words-count="store.customWordsCount"
         :extended-words-count="store.extendedWordsCount"
@@ -70,6 +72,7 @@
         @open-exam="openExam"
         @open-story="openStoryTheater"
         @open-favorites="openFavorites"
+        @reorder="onReorderHomeEntries"
       />
 
       <view class="home-block home-block-heatmap">
@@ -143,7 +146,7 @@ import { buildDailyReport, computeStreak } from '@/utils/heatmap';
 import { computeLessonTemperature, computeUnitTemperature, type MemoryTempInfo } from '@/utils/memoryTemp';
 import { SCOPE_MODES, scopeKey, scopesOf, type ScopeCell, type ScopeMode } from '@/utils/scopes';
 import { buildStarMap } from '@/utils/starMap';
-import { downloadBackup, importBackup, normalizeHomeEntryVisibility } from '@/utils/storage';
+import { downloadBackup, importBackup, normalizeHomeEntryVisibility, type HomeEntryKey } from '@/utils/storage';
 import { getWordById } from '@/utils/wordLookup';
 
 const store = useProgressStore();
@@ -440,6 +443,7 @@ function openCustomWords() { void playTapFeedback(); uni.navigateTo({ url: '/pag
 function startCustomPractice() { void playTapFeedback(); uni.navigateTo({ url: '/pages/study/study?mode=custom' }); }
 function openRarePractice() { void playTapFeedback(); uni.navigateTo({ url: '/pages/study/study?mode=rare' }); }
 function openStoryTheater() { void playTapFeedback(); aiRuntime.openStoryModal(); }
+function onReorderHomeEntries(nextOrder: HomeEntryKey[]) { settings.setHomeEntryOrder(nextOrder); }
 function openSettings() { uni.navigateTo({ url: '/pages/settings/settings' }); }
 function openScope(key: string) { uni.navigateTo({ url: `/pages/study/study?mode=new&scope=${encodeURIComponent(key)}` }); }
 function openEntry(key: string) {

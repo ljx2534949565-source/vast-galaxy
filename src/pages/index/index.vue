@@ -36,6 +36,7 @@ import MusicPanel from '@/components/panels/MusicPanel.vue';
 import BottomNav from '@/components/BottomNav.vue';
 import { TAB_ORDER } from '@/config/tabs';
 import { setChatActive } from '@/utils/backNav';
+import { isScrollLocked } from '@/utils/scrollLock';
 import { useSettingsStore } from '@/stores/settings';
 import { useLabStore } from '@/stores/lab';
 import { useExamStore } from '@/stores/exam';
@@ -619,22 +620,22 @@ function onTouchStart(event: TouchEvent) {
     startAt = 0;
     return;
   }
-  if (turn) {
-    // 上一段收尾还没走完，这一下手势不接
+  if (turn || isScrollLocked()) {
+    // 上一段收尾还没走完，或页面正处于拖拽/浮层滚动锁，这一下手势不接
     startAt = 0;
     return;
   }
   const touch = event.touches?.[0];
   if (!touch) return;
   // uni 会把 event.target 转成普通对象，不能靠它调用 closest()。
-  // 直接按真实触点找 DOM，保证表格、代码块、横滑胶囊条和进度条都能独占本趟手势。
+  // 直接按真实触点找 DOM，保证表格、代码块、横滑胶囊条、进度条与排序把手都能独占本趟手势。
   const target = typeof document !== 'undefined'
     ? document.elementFromPoint(touch.clientX, touch.clientY) as HTMLElement | null
     : null;
-  // 输入框挪光标、AI 宽表格/代码块横向阅读、收藏夹/热力图等横向滚动条、音乐进度拖动，都独占本趟手势。
+  // 输入框挪光标、AI 宽表格/代码块横向阅读、收藏夹/热力图等横向滚动条、音乐进度拖动与排序把手，都独占本趟手势。
   // 必须在 touchstart 就退出；等 move 再判断时，页面转场和浏览器滚动已经可能开始。
   if (target && typeof target.closest === 'function'
-    && (target.closest('input, textarea, [data-horizontal-scroll], .md-table, .md-pre, .player-slider')
+    && (target.closest('input, textarea, [data-horizontal-scroll], [data-drag-handle], .md-table, .md-pre, .player-slider')
       || hasHorizontalScroller(target))) {
     startAt = 0;
     return;
@@ -670,6 +671,13 @@ function swipeSpeed() {
 }
 
 function onTouchMove(event: TouchEvent) {
+  if (isScrollLocked()) {
+    if (dragging && turn) finish(false);
+    startAt = 0;
+    axis = '';
+    dragging = false;
+    return;
+  }
   if (!startAt || axis === 'y') return;
   const touch = event.touches?.[0];
   if (!touch) return;
@@ -712,6 +720,13 @@ function spanOf(state: TurnState) {
 }
 
 function onTouchEnd(event: TouchEvent) {
+  if (isScrollLocked()) {
+    if (dragging && turn) finish(false);
+    startAt = 0;
+    axis = '';
+    dragging = false;
+    return;
+  }
   if (!startAt) return;
   const touch = event.changedTouches?.[0];
   const elapsed = Date.now() - startAt;

@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import {
   clearBackground,
+  defaultHomeEntryOrder,
   defaultHomeEntryVisibility,
   deleteWallpaper as deleteWallpaperRecord,
   getBackground,
@@ -8,6 +9,7 @@ import {
   getPhotoTone,
   getWallpapers,
   initStorage,
+  normalizeHomeEntryOrder,
   normalizeHomeEntryVisibility,
   savePhotoTone,
   saveSettings,
@@ -252,7 +254,9 @@ export const useSettingsStore = defineStore('settings', {
     /** 联网查设 API Key（仅存本机） */
     webSearchKey: '',
     /** 主界面「今日学习」功能条目显示开关 */
-    homeEntries: defaultHomeEntryVisibility() as HomeEntryVisibility
+    homeEntries: defaultHomeEntryVisibility() as HomeEntryVisibility,
+    /** 主界面「今日学习」功能条目排列顺序 */
+    homeEntryOrder: defaultHomeEntryOrder() as HomeEntryKey[]
   }),
   getters: {
     /** 全局 AI 悬浮球实际生效态：实验室关闭时强制隐藏，避免新用户未开实验室就弹出悬浮球 */
@@ -308,6 +312,7 @@ export const useSettingsStore = defineStore('settings', {
       this.webSearchEndpoint = saved.webSearchEndpoint;
       this.webSearchKey = saved.webSearchKey;
       this.homeEntries = normalizeHomeEntryVisibility(saved.homeEntries);
+      this.homeEntryOrder = normalizeHomeEntryOrder(saved.homeEntryOrder);
       setHapticEnabled(this.haptic);
       setSoundEnabled(this.sound);
       setSoundChoice('correct', this.correctSound);
@@ -358,7 +363,8 @@ export const useSettingsStore = defineStore('settings', {
         webSearchProvider: this.webSearchProvider,
         webSearchEndpoint: this.webSearchEndpoint,
         webSearchKey: this.webSearchKey,
-        homeEntries: normalizeHomeEntryVisibility(this.homeEntries)
+        homeEntries: normalizeHomeEntryVisibility(this.homeEntries),
+        homeEntryOrder: normalizeHomeEntryOrder(this.homeEntryOrder)
       });
     },
     apply() {
@@ -787,6 +793,14 @@ export const useSettingsStore = defineStore('settings', {
       this.homeEntries = defaultHomeEntryVisibility();
       this.persist();
     },
+    setHomeEntryOrder(order: readonly string[]) {
+      this.homeEntryOrder = normalizeHomeEntryOrder(order);
+      this.persist();
+    },
+    resetHomeEntryOrder() {
+      this.homeEntryOrder = defaultHomeEntryOrder();
+      this.persist();
+    },
     flipDirection() {
       this.setDirection(flipDirection(this.direction));
     },
@@ -823,6 +837,7 @@ export const useSettingsStore = defineStore('settings', {
       this.webSearchEndpoint = saved.webSearchEndpoint;
       this.webSearchKey = saved.webSearchKey;
       this.homeEntries = normalizeHomeEntryVisibility(saved.homeEntries);
+      this.homeEntryOrder = normalizeHomeEntryOrder(saved.homeEntryOrder);
       setHapticEnabled(this.haptic);
       setSoundEnabled(this.sound);
       setSoundChoice('correct', this.correctSound);
