@@ -1376,9 +1376,9 @@ onUnload(() => {
 .mask-pills { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10rpx; }
 .mask-pill.on {
   border-color: transparent;
-  background: linear-gradient(135deg, #4f6ef7, #7c5ce6);
-  color: #ffffff;
-  box-shadow: 4rpx 6rpx 16rpx rgba(79, 110, 247, .24);
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+  box-shadow: 4rpx 6rpx 16rpx var(--glow);
 }
 .control-pill {
   height: 54rpx;
@@ -1470,11 +1470,6 @@ html[data-theme="dark"] .words-page .filter-pill.is-fav.on,
 html.has-photo.photo-dark .words-page .filter-pill.is-fav.on {
   background: linear-gradient(135deg, #facc15, #f59e0b);
   color: #1c1917;
-}
-html[data-theme="dark"] .words-page .mask-pill.on,
-html.has-photo.photo-dark .words-page .mask-pill.on {
-  background: linear-gradient(135deg, #748ffc, #9775fa);
-  color: #111827;
 }
 html[data-theme="dark"] .words-page .fav-link-button,
 html.has-photo.photo-dark .words-page .fav-link-button {

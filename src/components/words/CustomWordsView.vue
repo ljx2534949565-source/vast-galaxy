@@ -169,8 +169,8 @@ const emit = defineEmits<{
   gap: 14rpx;
   margin-bottom: 16rpx;
   padding: 22rpx 24rpx;
-  border-color: rgba(99, 102, 241, .28);
-  background-image: linear-gradient(135deg, rgba(99, 102, 241, .12), transparent 68%);
+  border-color: rgba(var(--accent-rgb), .28);
+  background-image: linear-gradient(135deg, rgba(var(--accent-rgb), .12), transparent 68%);
 }
 .summary-copy-wrap { flex: 1; min-width: 0; }
 .summary-title { font-size: 26rpx; font-weight: 720; }
@@ -198,9 +198,9 @@ const emit = defineEmits<{
 .custom-action-btn::after { border: 0; }
 .custom-action-btn:active { transform: scale(.95); }
 .custom-action-btn.is-primary {
-  background: linear-gradient(135deg, #6366f1, #8b5cf6);
-  color: #ffffff;
-  box-shadow: 0 8rpx 18rpx -8rpx rgba(99, 102, 241, .52);
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+  box-shadow: 0 8rpx 18rpx -8rpx var(--glow), inset 0 1rpx 0 rgba(255, 255, 255, .26);
 }
 .custom-action-btn.is-radio {
   border-color: rgba(var(--accent-rgb), .32);
@@ -245,24 +245,21 @@ const emit = defineEmits<{
 }
 .mask-pill.on {
   border-color: transparent;
-  background: linear-gradient(135deg, #4f6ef7, #7c5ce6);
-  color: #ffffff;
-  box-shadow: 4rpx 6rpx 16rpx rgba(79, 110, 247, .24);
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+  box-shadow: 4rpx 6rpx 16rpx var(--glow);
 }
 .custom-filter-pill {
   display: inline-flex;
   align-items: center;
   gap: 6rpx;
 }
-.custom-filter-pill.is-tier-extended.on {
-  background: linear-gradient(135deg, #6366f1, #818cf8);
-  border-color: transparent;
-  color: #ffffff;
-}
+.custom-filter-pill.is-tier-extended.on,
 .custom-filter-pill.is-tier-beyond.on {
-  background: linear-gradient(135deg, #d97706, #f59e0b);
+  background: var(--accent-gradient);
   border-color: transparent;
-  color: #ffffff;
+  color: var(--accent-contrast);
+  box-shadow: 4rpx 6rpx 16rpx var(--glow);
 }
 .fav-pill-count {
   min-width: 28rpx;
@@ -304,15 +301,10 @@ const emit = defineEmits<{
 </style>
 
 <style>
-html[data-theme="dark"] .words-page .mask-pill.on,
-html.has-photo.photo-dark .words-page .mask-pill.on {
-  background: linear-gradient(135deg, #748ffc, #9775fa);
-  color: #111827;
-}
 html[data-theme="dark"] .words-page .custom-summary,
 html.has-photo.photo-dark .words-page .custom-summary {
-  border-color: rgba(129, 140, 248, .36);
-  background-image: linear-gradient(135deg, rgba(99, 102, 241, .20), rgba(217, 119, 6, .08) 72%, transparent);
+  border-color: rgba(var(--accent-rgb), .36);
+  background-image: linear-gradient(135deg, rgba(var(--accent-rgb), .20), rgba(var(--accent-2-rgb), .08) 72%, transparent);
 }
 html.glass-off .words-page .word-sheet,
 html.glass-off .words-page .custom-summary {

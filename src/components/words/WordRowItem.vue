@@ -417,9 +417,9 @@ function onNoteInput(event: unknown) {
   font-variant-numeric: tabular-nums;
 }
 .row-loc-badge.is-tier-extended {
-  background: rgba(99, 102, 241, .14);
-  border-color: rgba(99, 102, 241, .34);
-  color: #4f46e5;
+  background: rgba(var(--accent-rgb), .14);
+  border-color: rgba(var(--accent-rgb), .34);
+  color: var(--accent-ink);
 }
 .row-loc-badge.is-tier-beyond {
   background: rgba(217, 119, 6, .14);
@@ -575,8 +575,8 @@ function onNoteInput(event: unknown) {
   flex: 0 0 auto;
   padding: 2rpx 10rpx;
   border-radius: 8rpx;
-  background: rgba(99, 102, 241, .14);
-  color: #4f46e5;
+  background: rgba(var(--accent-rgb), .14);
+  color: var(--accent-ink);
   font-size: 18rpx;
   font-weight: 720;
 }
@@ -783,9 +783,9 @@ function onNoteInput(event: unknown) {
   margin: 0;
   padding: 0 18rpx;
   border-radius: 999rpx;
-  border: 1rpx solid rgba(99, 102, 241, .34);
-  background: rgba(99, 102, 241, .10);
-  color: #4f46e5;
+  border: 1rpx solid rgba(var(--accent-rgb), .34);
+  background: rgba(var(--accent-rgb), .10);
+  color: var(--accent-ink);
   font-size: 20rpx;
   font-weight: 700;
   line-height: 50rpx;
@@ -828,9 +828,9 @@ function onNoteInput(event: unknown) {
 .row-ai-btn::after { border: 0; }
 .row-ai-btn:active { transform: scale(.95); }
 .row-ai-btn.has-note {
-  border-color: rgba(139, 92, 246, .46);
-  background: rgba(139, 92, 246, .18);
-  color: #6d28d9;
+  border-color: rgba(var(--accent-rgb), .52);
+  background: var(--accent-gradient-soft);
+  color: var(--accent-ink);
 }
 .row-ai-text {
   font-size: 20rpx;
@@ -912,9 +912,9 @@ html[data-theme="dark"] .words-page .row-custom-label,
 html.has-photo.photo-dark .words-page .row-custom-label,
 html[data-theme="dark"] .words-page .row-tier-switch-btn,
 html.has-photo.photo-dark .words-page .row-tier-switch-btn {
-  background: rgba(99, 102, 241, .24);
-  border-color: rgba(129, 140, 248, .46);
-  color: #a5b4fc;
+  background: rgba(var(--accent-rgb), .20);
+  border-color: rgba(var(--accent-rgb), .42);
+  color: var(--accent-ink);
 }
 html[data-theme="dark"] .words-page .row-loc-badge.is-tier-beyond,
 html.has-photo.photo-dark .words-page .row-loc-badge.is-tier-beyond,
@@ -932,9 +932,9 @@ html.has-photo.photo-dark .words-page .row-del-btn {
 }
 html[data-theme="dark"] .words-page .row-ai-btn.has-note,
 html.has-photo.photo-dark .words-page .row-ai-btn.has-note {
-  border-color: rgba(167, 139, 250, .52);
-  background: rgba(139, 92, 246, .26);
-  color: #ddd6fe;
+  border-color: rgba(var(--accent-rgb), .56);
+  background: var(--accent-gradient-soft);
+  color: var(--accent-ink);
 }
 html[data-theme="dark"] .words-page .row-known-btn.is-mark,
 html.has-photo.photo-dark .words-page .row-known-btn.is-mark,
