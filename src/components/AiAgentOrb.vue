@@ -541,6 +541,7 @@ import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
 import { useBackOverlay } from '@/utils/backNav';
 import { stripMarkdownForSpeech } from '@/utils/chatHelpers';
+import { clampOrbPosition, snapOrbToEdge, type OrbPoint } from '@/utils/musicOrbMotion';
 import { useScrollLock } from '@/utils/scrollLock';
 import type { WordItem } from '@/utils/quiz';
 import {
@@ -552,17 +553,10 @@ import {
   type StoryStyle
 } from '@/utils/storyTheater';
 
-interface OrbPoint {
-  x: number;
-  y: number;
-}
-
 const POSITION_KEY = 'ky_v1_ai_orb_position';
 const ORB_SIZE = 48;
 const EDGE_MARGIN = 10;
 const DRAG_THRESHOLD_PX = 7;
-const TOP_SAFE_GAP = 72;
-const BOTTOM_SAFE_GAP = 140;
 
 const quickPrompts = [
   '拆解当前难句',
@@ -1081,14 +1075,7 @@ async function continueMessage(msgId: string) {
   scrollToBottom(false);
 }
 
-/* ── 纯 GPU 拖动与边缘吸附 ── */
-function readInsetPx(varName: string): number {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return 0;
-  const raw = window.getComputedStyle(document.documentElement).getPropertyValue(varName);
-  const parsed = Number.parseFloat(raw);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-}
-
+/* ── 纯 GPU 全屏自由拖动与边缘吸附（与音乐悬浮球统一边界算法，零上下空气墙） ── */
 function viewportSize(): { vw: number; vh: number } {
   if (typeof window === 'undefined') return { vw: 390, vh: 844 };
   return {
@@ -1097,32 +1084,37 @@ function viewportSize(): { vw: number; vh: number } {
   };
 }
 
+function orbSize(): { width: number; height: number } {
+  const rect = resolveOrbEl()?.getBoundingClientRect();
+  return {
+    width: rect && rect.width > 0 ? rect.width : ORB_SIZE,
+    height: rect && rect.height > 0 ? rect.height : ORB_SIZE
+  };
+}
+
 function computeDefaultPosition(): OrbPoint {
   const { vw, vh } = viewportSize();
-  const minY = readInsetPx('--inset-top') + TOP_SAFE_GAP;
-  const maxY = Math.max(minY, vh - readInsetPx('--inset-bottom') - BOTTOM_SAFE_GAP - ORB_SIZE);
-  const y = Math.min(maxY, Math.max(minY, vh * 0.22));
-  return { x: Math.max(EDGE_MARGIN, vw - ORB_SIZE - EDGE_MARGIN), y };
+  const { width, height } = orbSize();
+  return clampOrbPosition(
+    { x: Math.max(EDGE_MARGIN, vw - width - EDGE_MARGIN), y: vh * 0.22 },
+    vw,
+    vh,
+    width,
+    height,
+    EDGE_MARGIN
+  );
 }
 
 function clampPoint(p: OrbPoint): OrbPoint {
   const { vw, vh } = viewportSize();
-  const minX = EDGE_MARGIN;
-  const maxX = Math.max(EDGE_MARGIN, vw - ORB_SIZE - EDGE_MARGIN);
-  const minY = readInsetPx('--inset-top') + TOP_SAFE_GAP;
-  const maxY = Math.max(minY, vh - readInsetPx('--inset-bottom') - BOTTOM_SAFE_GAP - ORB_SIZE);
-  return {
-    x: Math.min(maxX, Math.max(minX, Number.isFinite(p.x) ? p.x : maxX)),
-    y: Math.min(maxY, Math.max(minY, Number.isFinite(p.y) ? p.y : vh * 0.22))
-  };
+  const { width, height } = orbSize();
+  return clampOrbPosition(p, vw, vh, width, height, EDGE_MARGIN);
 }
 
 function snapPoint(p: OrbPoint): OrbPoint {
-  const { vw } = viewportSize();
-  const clamped = clampPoint(p);
-  const maxX = Math.max(EDGE_MARGIN, vw - ORB_SIZE - EDGE_MARGIN);
-  const targetX = clamped.x + ORB_SIZE / 2 < vw / 2 ? EDGE_MARGIN : maxX;
-  return { x: targetX, y: clamped.y };
+  const { vw, vh } = viewportSize();
+  const { width, height } = orbSize();
+  return snapOrbToEdge(p, vw, vh, width, height, EDGE_MARGIN, 0).point;
 }
 
 function restorePosition() {
