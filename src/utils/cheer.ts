@@ -6,6 +6,13 @@ export interface WallpaperCheerLine {
   scene?: WallpaperCheerScene;
 }
 
+export interface WallpaperFaceFocus {
+  /** 归一化水平坐标 0~100（百分比，用于设置页预览图与缩略图自动露脸） */
+  x: number;
+  /** 归一化垂直坐标 0~100（百分比，用于设置页预览图与缩略图自动露脸） */
+  y: number;
+}
+
 export interface WallpaperCheerPack {
   /** 关联壁纸的轻量指纹/ID（纯文本，严禁 Base64） */
   wallpaperId: string;
@@ -15,6 +22,10 @@ export interface WallpaperCheerPack {
   personaName: string;
   /** AI 提炼的简短气质/口吻标签 */
   personaTone?: string;
+  /** 用户手动纠正/指定的角色名（纯文本，0 Base64，兼容备份） */
+  manualCharacterName?: string;
+  /** 人物脸部/双眼中心归一化坐标（0~100，仅用于设置页预览与历史缩略图；缺省回退 50% 50%） */
+  faceFocus?: WallpaperFaceFocus | null;
   /** 生成时间戳 */
   generatedAt: number;
   /** 生成所用模型名（纯文本） */
@@ -99,6 +110,43 @@ export function containsBase64ImageString(value: unknown): boolean {
   return false;
 }
 
+function parseFocusCoordinate(raw: unknown): number | null {
+  let num: number;
+  if (typeof raw === 'number') {
+    num = raw;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!/^-?\d+(?:\.\d+)?$/.test(trimmed)) return null;
+    num = Number(trimmed);
+  } else {
+    return null;
+  }
+  if (!Number.isFinite(num)) return null;
+  const clamped = Math.min(100, Math.max(0, num));
+  return Math.round(clamped * 10) / 10;
+}
+
+/**
+ * 校验并安全钳制人物脸部焦点坐标到 [0, 100]：
+ * - 非对象、缺字段或任意坐标非有限数值时返回 null；
+ * - 越界负数/大于 100 统一钳制到 0..100，并保留 1 位小数，纯数字零 Base64。
+ */
+export function sanitizeWallpaperFaceFocus(value: unknown): WallpaperFaceFocus | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const rec = value as Record<string, unknown>;
+  const x = parseFocusCoordinate(rec.x);
+  const y = parseFocusCoordinate(rec.y);
+  if (x === null || y === null) return null;
+  return { x, y };
+}
+
+/** 将壁纸脸部焦点转换为 CSS object-position / background-position 值，缺省优雅回退 50% 50% */
+export function formatWallpaperFocusPosition(focus?: WallpaperFaceFocus | null): string {
+  const clean = sanitizeWallpaperFaceFocus(focus);
+  if (!clean) return '50% 50%';
+  return `${clean.x}% ${clean.y}%`;
+}
+
 export function normalizeWallpaperCheerScene(value: unknown): WallpaperCheerScene {
   if (typeof value === 'string') {
     const lower = value.trim().toLowerCase();
@@ -181,8 +229,11 @@ export function sanitizeWallpaperCheerPack(value: unknown): WallpaperCheerPack |
     ? ''
     : stripBase64Plain(rawWpId, 80);
   const wallpaperName = stripBase64Plain(raw.wallpaperName, 40);
-  const personaName = stripBase64Plain(raw.personaName, 32) || '壁纸专属搭子';
+  const manualCharacterName = stripBase64Plain(raw.manualCharacterName, 40);
+  const personaName = stripBase64Plain(raw.personaName, 32)
+    || (manualCharacterName ? manualCharacterName.slice(0, 32) : '壁纸专属搭子');
   const personaTone = stripBase64Plain(raw.personaTone, 64);
+  const faceFocus = sanitizeWallpaperFaceFocus(raw.faceFocus);
   const model = stripBase64Plain(raw.model, 64);
   const generatedAt = typeof raw.generatedAt === 'number' && Number.isFinite(raw.generatedAt) && raw.generatedAt >= 0
     ? Math.floor(raw.generatedAt)
@@ -193,6 +244,8 @@ export function sanitizeWallpaperCheerPack(value: unknown): WallpaperCheerPack |
     ...(wallpaperName ? { wallpaperName } : {}),
     personaName,
     ...(personaTone ? { personaTone } : {}),
+    ...(manualCharacterName ? { manualCharacterName } : {}),
+    ...(faceFocus ? { faceFocus } : {}),
     generatedAt,
     ...(model ? { model } : {}),
     lines

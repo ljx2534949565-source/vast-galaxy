@@ -1,6 +1,8 @@
-export type AccentThemeName =
+export type PresetAccentThemeName =
   | 'violet' | 'ocean' | 'rose' | 'forest' | 'sunset'
   | 'cinnabar' | 'lemon' | 'sprout' | 'teal' | 'sky' | 'magenta' | 'cocoa';
+export type AccentThemeName = PresetAccentThemeName | 'wallpaper';
+export const WALLPAPER_ACCENT_THEME = 'wallpaper' as const;
 export type AccentResolved = 'light' | 'dark';
 
 export interface AccentPalette {
@@ -13,7 +15,7 @@ export interface AccentPalette {
 }
 
 export interface AccentTheme {
-  name: AccentThemeName;
+  name: PresetAccentThemeName;
   label: string;
   light: AccentPalette;
   dark: AccentPalette;
@@ -83,19 +85,26 @@ export const ACCENT_THEMES: readonly AccentTheme[] = [
   }
 ] as const;
 
-export const ACCENT_THEME_DEFAULT: AccentThemeName = 'violet';
+export const ACCENT_THEME_DEFAULT: PresetAccentThemeName = 'violet';
 
 export function normalizeAccentTheme(value: unknown): AccentThemeName {
+  if (value === WALLPAPER_ACCENT_THEME) return WALLPAPER_ACCENT_THEME;
   return ACCENT_THEMES.some((theme) => theme.name === value)
-    ? value as AccentThemeName
+    ? value as PresetAccentThemeName
     : ACCENT_THEME_DEFAULT;
 }
 
 export function accentThemePalette(
   name: unknown,
-  resolved: AccentResolved = 'light'
+  resolved: AccentResolved = 'light',
+  customPalette?: AccentPalette | null
 ): AccentPalette {
   const normalized = normalizeAccentTheme(name);
+  if (normalized === WALLPAPER_ACCENT_THEME) {
+    if (customPalette) return customPalette;
+    const fallback = ACCENT_THEMES.find((item) => item.name === ACCENT_THEME_DEFAULT) ?? ACCENT_THEMES[0];
+    return fallback[resolved];
+  }
   const theme = ACCENT_THEMES.find((item) => item.name === normalized) ?? ACCENT_THEMES[0];
   return theme[resolved];
 }
@@ -108,9 +117,10 @@ function rgb(hex: string): string {
 /** 同时提供 hex、RGB 通道和完整渐变，CSS 中可以保留每一处原来的透明度与层次。 */
 export function accentCssVariables(
   name: unknown,
-  resolved: AccentResolved = 'light'
+  resolved: AccentResolved = 'light',
+  customPalette?: AccentPalette | null
 ): Record<string, string> {
-  const palette = accentThemePalette(name, resolved);
+  const palette = accentThemePalette(name, resolved, customPalette);
   return {
     '--accent': palette.accent,
     '--accent-ink': palette.ink ?? palette.accent,
@@ -130,12 +140,13 @@ export function accentCssVariables(
 export function applyAccentTheme(
   name: unknown,
   resolved: AccentResolved,
-  target?: HTMLElement
+  target?: HTMLElement,
+  customPalette?: AccentPalette | null
 ): void {
   if (!target && typeof document === 'undefined') return;
   const root = target ?? document.documentElement;
   const normalized = normalizeAccentTheme(name);
   root.dataset.accent = normalized;
-  const variables = accentCssVariables(normalized, resolved);
+  const variables = accentCssVariables(normalized, resolved, customPalette);
   for (const [key, value] of Object.entries(variables)) root.style.setProperty(key, value);
 }
