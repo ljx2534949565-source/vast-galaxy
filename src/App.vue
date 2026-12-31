@@ -179,22 +179,52 @@ html.has-photo.photo-dark {
   --dialog-fill: rgba(20, 32, 48, .86);
   --dialog-fill-2: rgba(16, 27, 43, .74);
 }
+html {
+  background-color: var(--bg);
+}
+/* 无壁纸纯色/主题色模式同样使用独立视口级 fixed GPU 合成层：
+   - 彻底脱离 .page 文档流高度变化，杜绝左右切 Tab 时 .page.is-turning 高度收缩导致
+     径向光晕与环境渐变发生 1 帧跳变（此前唯独 100vh 高度的音乐页不跳，正是此因）；
+   - 同时移除原 .page::before 的全屏 filter: blur(18rpx) 开销，径向渐变本身已足够柔和，
+     大幅减轻上层 12 张玻璃卡片滚动时的双层模糊重绘压力。 */
+html:not(.has-photo)::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(30% 22% at 14% 16%, var(--orb-1), transparent 72%),
+    radial-gradient(26% 18% at 88% 34%, var(--orb-2), transparent 74%),
+    radial-gradient(34% 22% at 46% 78%, var(--orb-3), transparent 76%),
+    radial-gradient(circle at 12% 4%, var(--glow), transparent 36%),
+    radial-gradient(circle at 92% 32%, rgba(93, 178, 197, 0.14), transparent 32%),
+    linear-gradient(145deg, var(--bg), var(--bg-deep));
+  transform: translate3d(0, 0, 0);
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+}
 page, body {
   min-height: 100%;
   margin: 0;
   /* 关掉浏览器自身的边缘回弹/下拉刷新，只留我们自己给内容做的橡皮筋 */
   overscroll-behavior-y: none;
   color: var(--text);
-  background: var(--bg);
+  background: transparent;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 body {
+  position: relative;
+  z-index: 0;
   overflow-x: hidden;
-  background:
-    radial-gradient(circle at 12% 4%, var(--glow), transparent 36%),
-    linear-gradient(145deg, var(--bg), var(--bg-deep));
+  background: transparent;
 }
+uni-page-body { background: transparent !important; }
 view, text, button, input, textarea, scroll-view { box-sizing: border-box; }
 button { font: inherit; color: inherit; }
 button::after { border: 0; }
@@ -211,25 +241,7 @@ button::after { border: 0; }
      页面就整体上移半屏（v2.7.0 起彻底断掉这条路） */
   overflow: hidden;
   overflow: clip;
-  background:
-    radial-gradient(circle at 12% 4%, var(--glow), transparent 36%),
-    radial-gradient(circle at 92% 32%, rgba(93, 178, 197, 0.14), transparent 32%),
-    linear-gradient(145deg, var(--bg), var(--bg-deep));
-}
-.page::before {
-  content: '';
-  position: absolute;
-  /* 左右不要出血：横向多出 10% 会让 .page 变成可横向滚动的容器，
-     点选项时浏览器一 scrollIntoView 就把整页推偏 30 多像素（v2.3.2 修） */
-  inset: -10% 0 auto 0;
-  height: 120vh;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    radial-gradient(30% 22% at 14% 16%, var(--orb-1), transparent 72%),
-    radial-gradient(26% 18% at 88% 34%, var(--orb-2), transparent 74%),
-    radial-gradient(34% 22% at 46% 78%, var(--orb-3), transparent 76%);
-  filter: blur(18rpx);
+  background: transparent;
 }
 .page-content { width: 100%; max-width: 760px; margin: 0 auto; }
 /* 平板：容器放宽，但内容不会一路铺到 12 寸平板的边缘 */
@@ -282,7 +294,6 @@ html.has-photo body {
 }
 html.has-photo uni-page-body { background: transparent !important; }
 html.has-photo .page { background: transparent; }
-html.has-photo .page::before { opacity: .45; }
 .top-bar { display: flex; align-items: center; justify-content: space-between; min-height: 88rpx; margin-bottom: 24rpx; }
 .top-title { font-size: 36rpx; font-weight: 750; letter-spacing: 1rpx; }
 .top-subtitle { margin-top: 6rpx; color: var(--text-secondary); font-size: 23rpx; }
