@@ -1,15 +1,7 @@
 import { ACCENT_THEME_DEFAULT, normalizeAccentTheme, type AccentThemeName } from '../accentTheme';
 import { DEFAULT_DIRECTION, normalizeDirection, type DirectionMode } from '../direction';
 import {
-  DEFAULT_CHEER_CUSTOM,
-  DEFAULT_CHEER_SOURCE_MODE,
-  normalizeCheerCustom,
-  normalizeCheerSourceMode,
-  normalizeCheerStyle,
   sanitizeWallpaperCheerPack,
-  type CheerCustomLines,
-  type CheerSourceMode,
-  type CheerStyle,
   type WallpaperCheerPack
 } from '../cheer';
 import {
@@ -234,12 +226,6 @@ export interface Settings {
   direction: DirectionMode;
   /** 学习应援浮层总开关（默认开启，仅明确 false 关闭） */
   cheerEnabled: boolean;
-  /** 学习应援风格 */
-  cheerStyle: CheerStyle;
-  /** 自定义应援台词 */
-  cheerCustom: CheerCustomLines;
-  /** 应援台词来源模式：壁纸专属优先 / 混合轮播 / 仅默认应援 */
-  cheerSourceMode: CheerSourceMode;
   /** 壁纸人物识图生成的专属应援台词库（纯文本轻量结构，严禁任何 Base64） */
   wallpaperCheer: WallpaperCheerPack | null;
   /** 是否按学习模式自动切换 BGM（默认关闭） */
@@ -291,9 +277,6 @@ export function defaultSettings(): Settings {
     wrongSound: 'muted_double',
     direction: DEFAULT_DIRECTION,
     cheerEnabled: true,
-    cheerStyle: 'catgirl',
-    cheerCustom: { ...DEFAULT_CHEER_CUSTOM },
-    cheerSourceMode: DEFAULT_CHEER_SOURCE_MODE,
     wallpaperCheer: null,
     bgmAutoSwitch: false,
     bgmChillIds: [],
@@ -358,9 +341,6 @@ export function getSettings(): Settings {
     wrongSound: value.wrongSound === 'soft_wood_tap' ? 'soft_wood_tap' : 'muted_double',
     direction: normalizeDirection(value.direction),
     cheerEnabled: value.cheerEnabled !== false,
-    cheerStyle: normalizeCheerStyle(value.cheerStyle),
-    cheerCustom: normalizeCheerCustom(value.cheerCustom),
-    cheerSourceMode: normalizeCheerSourceMode(value.cheerSourceMode),
     wallpaperCheer: sanitizeWallpaperCheerPack(value.wallpaperCheer),
     bgmAutoSwitch: value.bgmAutoSwitch === true,
     bgmChillIds: sanitizeTrackIdList(value.bgmChillIds),
@@ -383,7 +363,6 @@ export function getSettings(): Settings {
 export function saveSettings(settings: Settings): void {
   write(STORAGE_KEYS.settings, {
     ...settings,
-    cheerSourceMode: normalizeCheerSourceMode(settings.cheerSourceMode),
     wallpaperCheer: sanitizeWallpaperCheerPack(settings.wallpaperCheer)
   });
 }
@@ -445,15 +424,6 @@ export function mergeImportedSettings(current: Settings, incomingSettings: Parti
     cheerEnabled: incomingSettings?.cheerEnabled === undefined
       ? current.cheerEnabled
       : incomingSettings.cheerEnabled !== false,
-    cheerStyle: incomingSettings?.cheerStyle === undefined
-      ? current.cheerStyle
-      : normalizeCheerStyle(incomingSettings.cheerStyle),
-    cheerCustom: incomingSettings?.cheerCustom === undefined
-      ? { ...current.cheerCustom }
-      : normalizeCheerCustom(incomingSettings.cheerCustom),
-    cheerSourceMode: incomingSettings?.cheerSourceMode === undefined
-      ? normalizeCheerSourceMode(current.cheerSourceMode)
-      : normalizeCheerSourceMode(incomingSettings.cheerSourceMode),
     wallpaperCheer: incomingSettings?.wallpaperCheer === undefined
       ? sanitizeWallpaperCheerPack(current.wallpaperCheer)
       : sanitizeWallpaperCheerPack(incomingSettings.wallpaperCheer),

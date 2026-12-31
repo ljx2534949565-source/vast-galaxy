@@ -57,12 +57,8 @@ vi.mock('@/utils/cloudStream', () => ({
 }));
 
 const {
-  CHEER_SOURCE_OPTIONS,
-  DEFAULT_CHEER_CUSTOM,
-  DEFAULT_CHEER_SOURCE_MODE,
   WALLPAPER_CHEER_MAX_LINES,
   containsBase64ImageString,
-  normalizeCheerSourceMode,
   pickCheerMessage,
   sanitizeWallpaperCheerPack
 } = await import('@/utils/cheer');
@@ -123,19 +119,6 @@ function makeVisionCloudConfig(overrides?: Partial<AiConfig>): AiConfig {
 }
 
 describe('wallpaperCheer 归一化、解析与 Base64 守卫', () => {
-  it('normalizeCheerSourceMode 覆盖 3 档来源并对脏值回退默认', () => {
-    expect(CHEER_SOURCE_OPTIONS.map((o) => o.value)).toEqual([
-      'wallpaper_first',
-      'mixed',
-      'default_only'
-    ]);
-    expect(normalizeCheerSourceMode('wallpaper_first')).toBe('wallpaper_first');
-    expect(normalizeCheerSourceMode('mixed')).toBe('mixed');
-    expect(normalizeCheerSourceMode('default_only')).toBe('default_only');
-    expect(normalizeCheerSourceMode('invalid')).toBe(DEFAULT_CHEER_SOURCE_MODE);
-    expect(normalizeCheerSourceMode(null)).toBe(DEFAULT_CHEER_SOURCE_MODE);
-  });
-
   it('sanitizeWallpaperCheerPack 强制剔除所有 Base64 图片字符串并去重截断', () => {
     const dirty = {
       wallpaperId: FAKE_DATA_URL,
@@ -217,16 +200,13 @@ describe('wallpaperCheer 归一化、解析与 Base64 守卫', () => {
   });
 });
 
-describe('pickCheerMessage 壁纸专属 0 耗费轮播与来源切换', () => {
-  it('wallpaper_first 优先轮播壁纸专属台词并携带 persona 标签，default_only 严格忽略壁纸库', () => {
+describe('pickCheerMessage 壁纸专属 0 耗费轮播与无词库静默', () => {
+  it('开启应援且已有壁纸词库时轮播专属台词并携带 persona；无壁纸词库时优雅静默不弹预设', () => {
     const pack = makeSamplePack();
     const wpMsg = pickCheerMessage(
       { kind: 'combo', combo: 10 },
       {
         cheerEnabled: true,
-        cheerStyle: 'catgirl',
-        cheerCustom: DEFAULT_CHEER_CUSTOM,
-        cheerSourceMode: 'wallpaper_first',
         wallpaperCheer: pack
       },
       undefined,
@@ -237,47 +217,27 @@ describe('pickCheerMessage 壁纸专属 0 耗费轮播与来源切换', () => {
     expect(wpMsg!.persona).toBe('芙宁娜');
     expect(pack.lines.map((l) => l.text)).toContain(wpMsg!.text);
 
-    const defMsg = pickCheerMessage(
+    const silentMsg = pickCheerMessage(
       { kind: 'combo', combo: 10 },
       {
         cheerEnabled: true,
-        cheerStyle: 'coach',
-        cheerCustom: DEFAULT_CHEER_CUSTOM,
-        cheerSourceMode: 'default_only',
-        wallpaperCheer: pack
+        wallpaperCheer: null
       },
       undefined,
       () => 0
     );
-    expect(defMsg).not.toBeNull();
-    expect(defMsg!.source).toBe('default');
-    expect(defMsg!.persona).toBeUndefined();
-  });
-
-  it('mixed 模式在壁纸专属与默认风格之间交替轮播', () => {
-    const pack = makeSamplePack();
-    const cfg = {
-      cheerEnabled: true,
-      cheerStyle: 'gentle' as const,
-      cheerCustom: DEFAULT_CHEER_CUSTOM,
-      cheerSourceMode: 'mixed' as const,
-      wallpaperCheer: pack
-    };
-    const fromWp = pickCheerMessage({ kind: 'record' }, cfg, undefined, () => 0.1);
-    const fromDef = pickCheerMessage({ kind: 'record' }, cfg, undefined, () => 0.9);
-    expect(fromWp?.source).toBe('wallpaper');
-    expect(fromDef?.source).toBe('default');
+    expect(silentMsg).toBeNull();
   });
 });
 
-describe('generateWallpaperCheerLines 容错与防偷跑守卫', () => {
+describe('generateWallpaperCheerLines 容错、DeepSeek-Flash 识图放行与防偷跑守卫', () => {
   beforeEach(() => {
     bucket.clear();
     streamChatMock.mockReset();
     setActivePinia(createPinia());
   });
 
-  it('无壁纸 / 未配云端 API / 仅本地纯文本模型 / 不支持识图模型均给出友好提示且不发起网络请求', async () => {
+  it('无壁纸 / 未配云端 API / 仅本地纯文本模型 / 已知纯文本模型均给出友好提示且不发起网络请求', async () => {
     const noWp = await generateWallpaperCheerLines({
       wallpaperDataUrl: '',
       wallpaperId: 'wp_empty',
@@ -308,16 +268,47 @@ describe('generateWallpaperCheerLines 容错与防偷跑守卫', () => {
     expect(classifyVisionCheerError('HTTP 400: image_url is not supported')).toContain('不支持图片输入');
   });
 
-  it('更换壁纸绝不静默调用 API；手动触发失败时绝不覆盖旧词库', async () => {
+  it('DeepSeek-Flash 多模态模型默认通过识图校验并可成功生成壁纸专属应援词', async () => {
+    streamChatMock.mockResolvedValueOnce({
+      ok: true,
+      text: JSON.stringify({
+        personaName: '星穹向导',
+        personaTone: '轻快元气',
+        lines: [
+          { text: '连击停不下来，这一局手感拉满！', scene: 'combo' },
+          { text: '新纪录达成，实力肉眼可见在涨！', scene: 'record' },
+          { text: '小失误别在意，现在记住就赚了！', scene: 'stumble' },
+          { text: '连续打卡稳稳推进，离上岸又近一步！', scene: 'streak' }
+        ]
+      })
+    });
+
+    const dsFlashRes = await generateWallpaperCheerLines({
+      wallpaperDataUrl: FAKE_DATA_URL,
+      wallpaperId: 'wp_ds_1',
+      wallpaperName: '壁纸 1',
+      aiConfig: makeVisionCloudConfig({
+        apiBase: 'https://api.deepseek.com',
+        model: 'deepseek-flash'
+      })
+    });
+    expect(dsFlashRes.ok).toBe(true);
+    expect(dsFlashRes.pack?.personaName).toBe('星穹向导');
+    expect(dsFlashRes.pack?.lines.length).toBe(4);
+    expect(streamChatMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('更换壁纸绝不静默调用 API；指纹变化可检测且手动触发失败时绝不覆盖旧词库', async () => {
     const settings = useSettingsStore();
     settings.init();
-    const oldPack = makeSamplePack({ personaName: '旧角色守卫' });
+    const oldPack = makeSamplePack({ personaName: '旧角色守卫', wallpaperId: 'wp_old_fingerprint' });
     settings.setWallpaperCheer(oldPack);
 
-    // 换壁纸只设置引导提示 ID，严禁发起任何网络请求
+    // 换壁纸严禁发起任何网络请求，且 currentWallpaperMeta 指纹与旧词库不一致（常驻入口可据此提示重新识图）
     await settings.setBackgroundWarm(FAKE_DATA_URL_2);
     expect(streamChatMock).not.toHaveBeenCalled();
-    expect(settings.wallpaperCheerPromptId).toBeTruthy();
+    expect(settings.currentWallpaperMeta).not.toBeNull();
+    expect(settings.currentWallpaperMeta!.id).not.toBe(oldPack.wallpaperId);
 
     // 手动触发但未配置云端 API -> 返回友好错误且旧词库完好无损
     const failRes = await settings.generateWallpaperCheerFromCurrent();
@@ -327,7 +318,7 @@ describe('generateWallpaperCheerLines 容错与防偷跑守卫', () => {
     expect(streamChatMock).not.toHaveBeenCalled();
   });
 
-  it('手动触发 1 次识图成功写入纯文本缓存，且 localStorage settings 与 JSON 备份 0 Base64', async () => {
+  it('手动触发 1 次识图成功写入纯文本缓存，且 localStorage settings 与 JSON 备份 0 Base64，兼容老备份旧字段静默忽略', async () => {
     streamChatMock.mockResolvedValueOnce({
       ok: true,
       text: JSON.stringify({
@@ -367,30 +358,36 @@ describe('generateWallpaperCheerLines 容错与防偷跑守卫', () => {
     settings.removeWallpaperCheerLine(firstId);
     expect(settings.wallpaperCheer!.lines.length).toBe(15);
 
-    // 导出 JSON 备份：0 Base64，且可完整往返恢复
+    // 导出 JSON 备份：0 Base64，不含已砍掉的临时预设字段，可完整往返恢复
     const exported = exportBackup();
     expect(exported).not.toMatch(/data:image\//i);
+    const parsedExport = JSON.parse(exported);
+    expect('cheerStyle' in parsedExport.data.settings).toBe(false);
+    expect('cheerCustom' in parsedExport.data.settings).toBe(false);
+    expect('cheerSourceMode' in parsedExport.data.settings).toBe(false);
 
     bucket.clear();
     initStorage();
     importBackup(exported);
     const restored = getSettings();
-    expect(restored.cheerSourceMode).toBe('wallpaper_first');
     expect(restored.wallpaperCheer?.personaName).toBe('星河橘猫');
     expect(restored.wallpaperCheer?.lines.length).toBe(15);
 
-    // 旧版备份缺少 cheerSourceMode / wallpaperCheer 时完全向后兼容
-    const legacy = JSON.parse(exported);
-    delete legacy.data.settings.cheerSourceMode;
-    delete legacy.data.settings.wallpaperCheer;
+    // 导入含老字段（cheerStyle / cheerCustom / cheerSourceMode）的老备份：无报错静默忽略
+    const legacyWithOldFields = JSON.parse(exported);
+    legacyWithOldFields.data.settings.cheerStyle = 'catgirl';
+    legacyWithOldFields.data.settings.cheerCustom = { combo: '旧台词', record: '', stumble: '', streak: '' };
+    legacyWithOldFields.data.settings.cheerSourceMode = 'mixed';
+    delete legacyWithOldFields.data.settings.wallpaperCheer;
     saveSettings({
       ...getSettings(),
-      cheerSourceMode: 'mixed',
       wallpaperCheer: makeSamplePack()
     });
-    importBackup(JSON.stringify(legacy));
+    expect(() => importBackup(JSON.stringify(legacyWithOldFields))).not.toThrow();
     const afterLegacy = getSettings();
-    expect(afterLegacy.cheerSourceMode).toBe('mixed');
+    expect('cheerStyle' in afterLegacy).toBe(false);
+    expect('cheerCustom' in afterLegacy).toBe(false);
+    expect('cheerSourceMode' in afterLegacy).toBe(false);
     expect(afterLegacy.wallpaperCheer?.personaName).toBe('芙宁娜');
   });
 });

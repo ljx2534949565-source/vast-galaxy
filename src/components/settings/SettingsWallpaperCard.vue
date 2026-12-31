@@ -26,29 +26,6 @@
         <button v-if="settings.background" class="secondary-button" @click="askRemove">停用</button>
       </view>
 
-      <!-- 更换新壁纸后的非侵入式 AI 应援定制引导条（严禁静默调用 API，必须用户点击确认） -->
-      <view v-if="showWallpaperCheerPrompt" class="wp-cheer-banner" role="region" aria-label="壁纸专属应援提示">
-        <view class="wp-cheer-banner-copy">
-          <text class="wp-cheer-banner-title">检测到新壁纸</text>
-          <text class="wp-cheer-banner-desc">要让 AI 识别画中人物、定制专属口吻应援词吗？（仅识图 1 次，平时 0 耗费轮播）</text>
-        </view>
-        <view class="wp-cheer-banner-acts">
-          <button
-            class="wp-cheer-btn is-primary"
-            :disabled="settings.wallpaperCheerGenerating"
-            @click="acceptWallpaperCheer"
-          >
-            <AppIcon name="sparkles" :size="14" />
-            <text>{{ settings.wallpaperCheerGenerating ? '识图定制中…' : '✨ 立即识图定制' }}</text>
-          </button>
-          <button
-            class="wp-cheer-btn is-ghost"
-            :disabled="settings.wallpaperCheerGenerating"
-            @click="dismissWallpaperCheer"
-          >暂不</button>
-        </view>
-      </view>
-
       <view v-if="settings.wallpapers.length" class="history-head">
         <text class="history-title">历史壁纸</text>
         <text class="history-count">{{ settings.wallpapers.length }} 张 · 点图即换</text>
@@ -92,13 +69,113 @@
 
       <view class="hint">从相册或文件里选一张图即可，会自动压成小体积图片并裁剪铺满，不上传网络。壁纸存在 App 内部的本地存储配额里，跟手机剩余空间无关；图片越小，能存的张数越多。历史会一直保留，只有点右上角删除才移除；每张图的名字固定跟着它自己，切换顺序变了也不会改名。</view>
     </view>
+
+    <!-- 壁纸专属应援库（就地收拢在自定义背景正下方：常驻识图入口、原地生成不跳页、0 耗费本地轮播） -->
+    <view class="card glass-card fade-up wp-cheer-card" role="region" aria-label="壁纸专属应援库">
+      <view class="wp-cheer-head">
+        <view class="wp-cheer-head-meta">
+          <view class="wp-cheer-title-row">
+            <text class="wp-cheer-title">壁纸专属应援库</text>
+            <text class="wp-cheer-zero-tag">0 耗费轮播</text>
+          </view>
+          <text class="wp-cheer-sub">{{ wallpaperPackSummary }}</text>
+        </view>
+      </view>
+
+      <!-- 已生成的角色称谓、台词条数与指纹匹配状态 -->
+      <view v-if="wallpaperPack" class="wp-cheer-persona-card">
+        <view class="wp-cheer-persona-row">
+          <text class="wp-cheer-persona-pill">✦ {{ wallpaperPack.personaName }}</text>
+          <text class="wp-cheer-count-pill">{{ wallpaperPack.lines.length }} 条专属台词</text>
+          <text
+            v-if="isWallpaperMismatched"
+            class="wp-cheer-mismatch-pill"
+          >壁纸已更换</text>
+        </view>
+        <text v-if="wallpaperPack.personaTone" class="wp-cheer-tone">{{ wallpaperPack.personaTone }}</text>
+      </view>
+
+      <!-- 常驻识图入口（只要已选用自定义壁纸即始终可原地触发；严禁静默调用、绝不跳页） -->
+      <button
+        v-if="settings.background"
+        class="wp-cheer-gen-btn"
+        :class="{ 'is-secondary': !needsFreshVision }"
+        :disabled="settings.wallpaperCheerGenerating"
+        @click="triggerVisionGenerate"
+      >
+        <AppIcon name="sparkles" :size="16" />
+        <text class="wp-cheer-gen-text">{{ visionButtonText }}</text>
+      </button>
+
+      <!-- 原地报错提示（仅在完全未配置任何云端 API Key 时提供前往配置的明确入口） -->
+      <view v-if="settings.wallpaperCheerError" class="wp-cheer-error" role="alert">
+        <text class="wp-cheer-error-text">{{ settings.wallpaperCheerError }}</text>
+        <button
+          v-if="!hasAnyCloudApiKey"
+          class="wp-cheer-config-btn"
+          @click="openApiConfig"
+        >前往配置云端 API</button>
+      </view>
+
+      <!-- 轻量词库管理：展开台词列表 / 试播一句 / 清空词库 -->
+      <view v-if="wallpaperPack" class="wp-cheer-manage-bar">
+        <button
+          class="wp-cheer-manage-btn"
+          @click="linesExpanded = !linesExpanded"
+        >
+          <text>{{ linesExpanded ? '收起台词列表' : `展开台词列表（${wallpaperPack.lines.length}）` }}</text>
+        </button>
+        <button
+          class="wp-cheer-manage-btn is-preview"
+          @click="previewCheer"
+        >
+          <AppIcon name="sparkles" :size="13" />
+          <text>试播一句</text>
+        </button>
+        <button
+          class="wp-cheer-manage-btn is-danger"
+          @click="confirmClearWallpaperCheer"
+        >
+          <AppIcon name="trash" :size="13" />
+          <text>清空词库</text>
+        </button>
+      </view>
+
+      <view v-if="wallpaperPack && linesExpanded" class="wp-cheer-lines-list">
+        <view
+          v-for="line in wallpaperPack.lines"
+          :key="line.id"
+          class="wp-cheer-line-item"
+        >
+          <text class="wp-cheer-scene-tag">{{ sceneLabelOf(line.scene) }}</text>
+          <text class="wp-cheer-line-text">{{ line.text }}</text>
+          <button
+            class="wp-cheer-line-del"
+            aria-label="删除这条专属应援台词"
+            @click="removeSingleLine(line.id)"
+          >
+            <AppIcon name="close" :size="12" />
+          </button>
+        </view>
+      </view>
+    </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
+import { useLabStore } from '@/stores/lab';
 import { useSettingsStore } from '@/stores/settings';
+import { isValidApiKey } from '@/utils/ai';
+import {
+  WALLPAPER_CHEER_SCENE_LABELS,
+  pickCheerMessage,
+  type CheerEvent,
+  type CheerMessage,
+  type WallpaperCheerScene
+} from '@/utils/cheer';
+import { playTapFeedback } from '@/utils/feedback';
 import { replaceWallpaperData, wallpaperUsage } from '@/utils/storage';
 import { STORAGE_QUOTA_CHARS, encodeFile, encodeFromSource, formatStorage } from '@/utils/photo';
 
@@ -115,30 +192,141 @@ export interface WallpaperDialogRequest {
 
 const emit = defineEmits<{
   'open-dialog': [payload: WallpaperDialogRequest];
-  'request-wallpaper-cheer': [];
+  'preview-cheer': [message: CheerMessage];
+  'open-ai-setup': [];
 }>();
 
 const settings = useSettingsStore();
+const lab = useLabStore();
+const linesExpanded = ref(false);
+const cheerDemoIndex = ref(0);
+const lastCheerPreviewText = ref('');
 
-const showWallpaperCheerPrompt = computed(() => {
-  const meta = settings.currentWallpaperMeta;
-  if (!meta || !settings.background) return false;
-  return settings.wallpaperCheerPromptId === meta.id;
+const CHEER_DEMO_EVENTS: ReadonlyArray<CheerEvent> = [
+  { kind: 'combo', combo: 10 },
+  { kind: 'record' },
+  { kind: 'nemesis', word: 'ambiguous' },
+  { kind: 'stumble', word: 'ubiquitous' },
+  { kind: 'streak', streak: 7 }
+];
+
+const wallpaperPack = computed(() => settings.wallpaperCheer);
+const currentWpMeta = computed(() => settings.currentWallpaperMeta);
+
+const isWallpaperMismatched = computed(() => {
+  if (!wallpaperPack.value || !currentWpMeta.value) return false;
+  return wallpaperPack.value.wallpaperId !== currentWpMeta.value.id;
 });
 
-function acceptWallpaperCheer() {
-  emit('request-wallpaper-cheer');
-}
+/** 当前已选用自定义壁纸，且尚未生成专属词库或壁纸已更换导致指纹不一致 */
+const needsFreshVision = computed(() => {
+  if (!settings.background) return false;
+  return !wallpaperPack.value || isWallpaperMismatched.value;
+});
 
-function dismissWallpaperCheer() {
-  settings.dismissWallpaperCheerPrompt();
-}
+const hasAnyCloudApiKey = computed(() => {
+  if (isValidApiKey(lab.ai.apiKey).ok) return true;
+  return lab.cloudProfiles.some((profile) => isValidApiKey(profile.apiKey).ok);
+});
+
+const wallpaperPackSummary = computed(() => {
+  if (!settings.background) {
+    return wallpaperPack.value
+      ? '当前已切回默认渐变背景；原有壁纸专属台词仍保留在本机，可继续轮播或随时清空。'
+      : '在上方导入或选择一张自定义壁纸后，即可 1 次识图定制画中人物专属口吻应援词。';
+  }
+  if (!wallpaperPack.value) {
+    return '点击下方按钮仅发起 1 次多模态识图，识别画中人物或意境生成 15～20 条专属应援台词，平时 0 Token 轮播。';
+  }
+  if (isWallpaperMismatched.value) {
+    return '检测到当前壁纸与缓存词库指纹不一致，可立即重新识图定制，或继续沿用现有台词。';
+  }
+  return '已绑定当前壁纸并缓存至本机纯文本词库，平时刷词与打卡轮播零延迟、0 Token。';
+});
+
+const visionButtonText = computed(() => {
+  if (settings.wallpaperCheerGenerating) {
+    return '正在识图识别画中人物并定制台词…';
+  }
+  if (!wallpaperPack.value) {
+    return '✨ 立即识图定制当前壁纸专属应援词';
+  }
+  return '✨ 重新识图生成当前壁纸专属应援词';
+});
 
 const storageText = computed(() => {
   void settings.wallpapers.length;
   const { chars } = wallpaperUsage();
   return `已用约 ${formatStorage(chars)} / 配额约 ${formatStorage(STORAGE_QUOTA_CHARS)}`;
 });
+
+function sceneLabelOf(scene?: WallpaperCheerScene): string {
+  return WALLPAPER_CHEER_SCENE_LABELS[scene ?? 'general'] ?? '通用';
+}
+
+async function triggerVisionGenerate() {
+  if (!settings.background) {
+    uni.showToast({ title: '请先在上方导入或选择一张壁纸', icon: 'none', duration: 1800 });
+    return;
+  }
+  if (settings.haptic) void playTapFeedback();
+  const res = await settings.generateWallpaperCheerFromCurrent();
+  if (res.ok) {
+    uni.showToast({
+      title: `已生成「${res.personaName || '壁纸搭子'}」${res.count ?? 0} 条专属应援词`,
+      icon: 'none',
+      duration: 2000
+    });
+    previewCheer();
+  } else if (res.error) {
+    uni.showToast({ title: res.error.slice(0, 32), icon: 'none', duration: 2200 });
+  }
+}
+
+function openApiConfig() {
+  if (settings.haptic) void playTapFeedback();
+  emit('open-ai-setup');
+}
+
+function removeSingleLine(lineId: string) {
+  settings.removeWallpaperCheerLine(lineId);
+  if (settings.haptic) void playTapFeedback();
+  uni.showToast({ title: '已删除该条台词', icon: 'none', duration: 1000 });
+}
+
+function confirmClearWallpaperCheer() {
+  uni.showModal({
+    title: '清空壁纸专属应援词库',
+    content: '清空后不会影响壁纸本身，开启应援总开关时将保持安静直至下次识图生成。确认清空吗？',
+    confirmText: '清空',
+    cancelText: '取消',
+    success: (res) => {
+      if (!res.confirm) return;
+      settings.clearWallpaperCheer();
+      linesExpanded.value = false;
+      uni.showToast({ title: '已清空壁纸专属词库', icon: 'none', duration: 1200 });
+    }
+  });
+}
+
+function previewCheer() {
+  if (!wallpaperPack.value) return;
+  const event = CHEER_DEMO_EVENTS[cheerDemoIndex.value % CHEER_DEMO_EVENTS.length];
+  cheerDemoIndex.value += 1;
+  const msg = pickCheerMessage(
+    event,
+    {
+      cheerEnabled: true,
+      wallpaperCheer: wallpaperPack.value
+    },
+    lastCheerPreviewText.value
+  );
+  if (msg) {
+    lastCheerPreviewText.value = msg.text;
+    emit('preview-cheer', msg);
+    if (settings.haptic) void playTapFeedback();
+  }
+}
 
 function fail(title: string, message: string) {
   emit('open-dialog', {
@@ -300,66 +488,6 @@ defineExpose({ compactWallpapers });
 .action-row { display: flex; gap: 16rpx; margin-top: 22rpx; }
 .action-row .primary-button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 10rpx; margin: 0; }
 .action-row .secondary-button { flex: 0 0 190rpx; margin: 0; }
-.wp-cheer-banner {
-  margin-top: 18rpx;
-  padding: 18rpx 20rpx;
-  border-radius: 20rpx;
-  border: 1rpx solid rgba(var(--accent-rgb), 0.34);
-  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.12), rgba(var(--accent-2-rgb), 0.08));
-  display: flex;
-  flex-direction: column;
-  gap: 14rpx;
-}
-.wp-cheer-banner-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 4rpx;
-}
-.wp-cheer-banner-title {
-  color: var(--text);
-  font-size: 24rpx;
-  font-weight: 740;
-}
-.wp-cheer-banner-desc {
-  color: var(--text-secondary);
-  font-size: 21rpx;
-  line-height: 1.48;
-}
-.wp-cheer-banner-acts {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-}
-.wp-cheer-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6rpx;
-  height: 66rpx;
-  margin: 0;
-  padding: 0 22rpx;
-  border-radius: 999rpx;
-  font-size: 22rpx;
-  font-weight: 700;
-  line-height: 1.25;
-  transition: transform 120ms ease, opacity 120ms ease;
-}
-.wp-cheer-btn::after { border: 0; }
-.wp-cheer-btn:active { transform: scale(.96); }
-.wp-cheer-btn[disabled] { opacity: 0.55; }
-.wp-cheer-btn.is-primary {
-  flex: 1;
-  border: 0;
-  background: var(--accent-gradient);
-  color: var(--accent-contrast);
-  box-shadow: 0 6rpx 16rpx var(--glow);
-}
-.wp-cheer-btn.is-ghost {
-  flex: 0 0 auto;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  color: var(--text-secondary);
-}
 .history-head { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; margin-top: 28rpx; }
 .history-title { color: var(--text); font-size: 25rpx; font-weight: 700; }
 .history-count { color: var(--text-secondary); font-size: 20rpx; }
@@ -381,16 +509,284 @@ defineExpose({ compactWallpapers });
 .storage-action { flex: none; margin: 0; padding: 8rpx 18rpx; border: 1rpx solid var(--line); border-radius: 999rpx; background: transparent; color: var(--accent-ink); font-size: 20rpx; font-weight: 700; line-height: 1.4; }
 .storage-action::after { border: 0; }
 .hint { margin-top: 18rpx; color: var(--text-secondary); font-size: 21rpx; line-height: 1.6; }
+
+/* ── 壁纸专属应援库（直挂自定义背景卡片正下方） ── */
+.wp-cheer-card {
+  margin-top: 20rpx;
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+}
+.wp-cheer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+.wp-cheer-head-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+.wp-cheer-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  flex-wrap: wrap;
+}
+.wp-cheer-title {
+  color: var(--text);
+  font-size: 28rpx;
+  font-weight: 740;
+}
+.wp-cheer-zero-tag {
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  background: rgba(22, 136, 95, 0.14);
+  color: var(--success);
+  font-size: 18rpx;
+  font-weight: 720;
+}
+.wp-cheer-sub {
+  color: var(--text-secondary);
+  font-size: 21rpx;
+  line-height: 1.5;
+}
+
+.wp-cheer-persona-card {
+  padding: 14rpx 16rpx;
+  border-radius: 16rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.24);
+  background: rgba(var(--accent-rgb), 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+.wp-cheer-persona-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+.wp-cheer-persona-pill {
+  padding: 3rpx 12rpx;
+  border-radius: 999rpx;
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+  font-size: 20rpx;
+  font-weight: 740;
+}
+.wp-cheer-count-pill {
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 19rpx;
+  font-weight: 660;
+}
+.wp-cheer-mismatch-pill {
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(183, 120, 34, 0.36);
+  background: rgba(183, 120, 34, 0.12);
+  color: var(--warning);
+  font-size: 18rpx;
+  font-weight: 700;
+}
+.wp-cheer-tone {
+  color: var(--text-secondary);
+  font-size: 20rpx;
+  line-height: 1.45;
+}
+
+.wp-cheer-gen-btn {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 8rpx;
+  min-height: 78rpx;
+  margin: 0;
+  padding: 12rpx 20rpx;
+  border: 0;
+  border-radius: 18rpx;
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+  font-size: 23rpx;
+  font-weight: 730;
+  line-height: 1.3;
+  box-shadow: 4rpx 8rpx 18rpx var(--glow);
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.wp-cheer-gen-btn::after { border: 0; }
+.wp-cheer-gen-btn:active { transform: scale(.98); }
+.wp-cheer-gen-btn[disabled] { opacity: 0.62; }
+.wp-cheer-gen-btn.is-secondary {
+  border: 1rpx solid rgba(var(--accent-rgb), 0.34);
+  background: var(--surface-soft);
+  color: var(--accent-ink);
+  box-shadow: none;
+}
+.wp-cheer-gen-text {
+  line-height: 1.3;
+}
+
+.wp-cheer-error {
+  padding: 14rpx 16rpx;
+  border-radius: 16rpx;
+  border: 1rpx solid rgba(215, 76, 100, 0.34);
+  background: rgba(215, 76, 100, 0.10);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10rpx;
+}
+.wp-cheer-error-text {
+  color: var(--danger);
+  font-size: 21rpx;
+  line-height: 1.5;
+}
+.wp-cheer-config-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.40);
+  background: var(--surface);
+  color: var(--accent-ink);
+  font-size: 20rpx;
+  font-weight: 720;
+  line-height: 1.25;
+  transition: transform 120ms ease;
+}
+.wp-cheer-config-btn::after { border: 0; }
+.wp-cheer-config-btn:active { transform: scale(.96); }
+
+.wp-cheer-manage-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+.wp-cheer-manage-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6rpx;
+  margin: 0;
+  padding: 9rpx 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--accent-ink);
+  font-size: 20rpx;
+  font-weight: 680;
+  line-height: 1.2;
+  transition: transform 120ms ease;
+}
+.wp-cheer-manage-btn::after { border: 0; }
+.wp-cheer-manage-btn:active { transform: scale(.96); }
+.wp-cheer-manage-btn.is-preview {
+  border-color: rgba(var(--accent-rgb), 0.36);
+  background: rgba(var(--accent-rgb), 0.10);
+}
+.wp-cheer-manage-btn.is-danger {
+  margin-left: auto;
+  border-color: rgba(215, 76, 100, 0.34);
+  color: var(--danger);
+}
+
+.wp-cheer-lines-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+  max-height: 420rpx;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.wp-cheer-line-item {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 10rpx;
+  padding: 10rpx 12rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+}
+.wp-cheer-scene-tag {
+  flex: 0 0 auto;
+  margin-top: 2rpx;
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-ink);
+  font-size: 18rpx;
+  font-weight: 700;
+}
+.wp-cheer-line-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-size: 21rpx;
+  line-height: 1.48;
+  word-break: break-word;
+}
+.wp-cheer-line-del {
+  flex: 0 0 auto;
+  width: 38rpx;
+  height: 38rpx;
+  margin: 0;
+  padding: 0;
+  border-radius: 12rpx;
+  border: 1rpx solid var(--line);
+  background: transparent;
+  color: var(--text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 120ms ease;
+}
+.wp-cheer-line-del::after { border: 0; }
+.wp-cheer-line-del:active { transform: scale(.9); color: var(--danger); }
+
+@media (prefers-reduced-motion: reduce) {
+  .wp-cheer-gen-btn,
+  .wp-cheer-config-btn,
+  .wp-cheer-manage-btn,
+  .wp-cheer-line-del {
+    transition: none;
+  }
+}
 </style>
 
 <style>
 html.is-wide .settings-wallpaper-block { break-inside: avoid; page-break-inside: avoid; }
-html[data-theme="dark"] .settings-wallpaper-block .wp-cheer-banner,
-html.has-photo.photo-dark .settings-wallpaper-block .wp-cheer-banner {
-  border-color: rgba(var(--accent-rgb), 0.44);
-  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.18), rgba(var(--accent-2-rgb), 0.12));
+html[data-theme="dark"] .settings-wallpaper-block .wp-cheer-zero-tag,
+html.has-photo.photo-dark .settings-wallpaper-block .wp-cheer-zero-tag {
+  background: rgba(101, 216, 173, 0.18);
+  color: #65d8ad;
 }
-html.glass-off .settings-wallpaper-block .wp-cheer-banner {
-  background: var(--surface-soft);
+html[data-theme="dark"] .settings-wallpaper-block .wp-cheer-error,
+html.has-photo.photo-dark .settings-wallpaper-block .wp-cheer-error {
+  background: rgba(255, 130, 149, 0.14);
+  border-color: rgba(255, 130, 149, 0.36);
+}
+html[data-theme="dark"] .settings-wallpaper-block .wp-cheer-mismatch-pill,
+html.has-photo.photo-dark .settings-wallpaper-block .wp-cheer-mismatch-pill {
+  background: rgba(239, 189, 107, 0.18);
+  border-color: rgba(239, 189, 107, 0.40);
+  color: #efbd6b;
+}
+html.glass-off .settings-wallpaper-block .wp-cheer-persona-card,
+html.glass-off .settings-wallpaper-block .wp-cheer-line-item,
+html.glass-off .settings-wallpaper-block .wp-cheer-manage-btn {
+  background: var(--surface);
 }
 </style>

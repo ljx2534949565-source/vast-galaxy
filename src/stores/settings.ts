@@ -40,16 +40,8 @@ import {
 import { setHapticEnabled, setSoundEnabled, setSoundChoice } from '@/utils/feedback';
 import { DEFAULT_DIRECTION, flipDirection, type DirectionMode } from '@/utils/direction';
 import {
-  DEFAULT_CHEER_CUSTOM,
-  DEFAULT_CHEER_SOURCE_MODE,
-  normalizeCheerCustom,
-  normalizeCheerSourceMode,
-  normalizeCheerStyle,
   sanitizeWallpaperCheerPack,
   type CheerConfig,
-  type CheerCustomLines,
-  type CheerSourceMode,
-  type CheerStyle,
   type WallpaperCheerPack
 } from '@/utils/cheer';
 import { generateWallpaperCheerLines } from '@/utils/wallpaperCheer';
@@ -232,20 +224,12 @@ export const useSettingsStore = defineStore('settings', {
     direction: DEFAULT_DIRECTION as DirectionMode,
     /** 学习应援浮层开关（默认开） */
     cheerEnabled: true,
-    /** 学习应援风格 */
-    cheerStyle: 'catgirl' as CheerStyle,
-    /** 自定义应援台词 */
-    cheerCustom: { ...DEFAULT_CHEER_CUSTOM } as CheerCustomLines,
-    /** 应援来源模式：壁纸专属优先 / 混合轮播 / 仅默认应援 */
-    cheerSourceMode: DEFAULT_CHEER_SOURCE_MODE as CheerSourceMode,
     /** 壁纸识图生成的专属应援台词库（纯文本轻量结构，0 Base64） */
     wallpaperCheer: null as WallpaperCheerPack | null,
     /** 壁纸识图进行中（仅内存态，不落盘） */
     wallpaperCheerGenerating: false,
     /** 壁纸识图错误提示（仅内存态，不落盘） */
     wallpaperCheerError: '',
-    /** 刚刚切换新壁纸待提示识图的轻量壁纸 ID（仅内存态，绝不静默调用 API） */
-    wallpaperCheerPromptId: '',
     /** 是否按学习模式自动切换 BGM（默认关闭） */
     bgmAutoSwitch: false,
     /** 舒缓曲库（曲目 ID 列表） */
@@ -304,9 +288,6 @@ export const useSettingsStore = defineStore('settings', {
     cheerConfig(state): CheerConfig {
       return {
         cheerEnabled: state.cheerEnabled,
-        cheerStyle: state.cheerStyle,
-        cheerCustom: state.cheerCustom,
-        cheerSourceMode: state.cheerSourceMode,
         wallpaperCheer: state.wallpaperCheer
       };
     }
@@ -330,12 +311,8 @@ export const useSettingsStore = defineStore('settings', {
       this.wrongSound = saved.wrongSound;
       this.direction = saved.direction;
       this.cheerEnabled = saved.cheerEnabled;
-      this.cheerStyle = saved.cheerStyle;
-      this.cheerCustom = { ...saved.cheerCustom };
-      this.cheerSourceMode = saved.cheerSourceMode;
       this.wallpaperCheer = sanitizeWallpaperCheerPack(saved.wallpaperCheer);
       this.wallpaperCheerError = '';
-      this.wallpaperCheerPromptId = '';
       this.bgmAutoSwitch = saved.bgmAutoSwitch === true;
       this.bgmChillIds = [...saved.bgmChillIds];
       this.bgmHypeIds = [...saved.bgmHypeIds];
@@ -386,9 +363,6 @@ export const useSettingsStore = defineStore('settings', {
         wrongSound: this.wrongSound,
         direction: this.direction,
         cheerEnabled: this.cheerEnabled,
-        cheerStyle: this.cheerStyle,
-        cheerCustom: { ...this.cheerCustom },
-        cheerSourceMode: this.cheerSourceMode,
         wallpaperCheer: sanitizeWallpaperCheerPack(this.wallpaperCheer),
         bgmAutoSwitch: this.bgmAutoSwitch,
         bgmChillIds: [...this.bgmChillIds],
@@ -585,7 +559,7 @@ export const useSettingsStore = defineStore('settings', {
       this.background = dataUrl;
       this.applyBackground();
       if (dataUrl !== prevBg) {
-        this._markWallpaperCheerPrompt();
+        this.wallpaperCheerError = '';
       }
     },
     async selectWallpaper(id: string) {
@@ -600,14 +574,14 @@ export const useSettingsStore = defineStore('settings', {
       this.background = dataUrl;
       this.applyBackground();
       if (dataUrl !== prevBg) {
-        this._markWallpaperCheerPrompt();
+        this.wallpaperCheerError = '';
       }
     },
     removeBackground() {
       wallpaperSeq += 1;
       clearBackground();
       this.background = '';
-      this.wallpaperCheerPromptId = '';
+      this.wallpaperCheerError = '';
       this.applyBackground();
     },
     async deleteWallpaper(id: string) {
@@ -714,18 +688,6 @@ export const useSettingsStore = defineStore('settings', {
       this.cheerEnabled = on === true;
       this.persist();
     },
-    setCheerStyle(style: CheerStyle) {
-      this.cheerStyle = normalizeCheerStyle(style);
-      this.persist();
-    },
-    setCheerCustom(custom: CheerCustomLines) {
-      this.cheerCustom = normalizeCheerCustom(custom);
-      this.persist();
-    },
-    setCheerSourceMode(mode: CheerSourceMode) {
-      this.cheerSourceMode = normalizeCheerSourceMode(mode);
-      this.persist();
-    },
     setWallpaperCheer(pack: WallpaperCheerPack | null) {
       this.wallpaperCheer = sanitizeWallpaperCheerPack(pack);
       this.persist();
@@ -744,22 +706,6 @@ export const useSettingsStore = defineStore('settings', {
       this.wallpaperCheer = null;
       this.wallpaperCheerError = '';
       this.persist();
-    },
-    dismissWallpaperCheerPrompt() {
-      this.wallpaperCheerPromptId = '';
-    },
-    _markWallpaperCheerPrompt() {
-      const meta = this.currentWallpaperMeta;
-      if (!meta) {
-        this.wallpaperCheerPromptId = '';
-        return;
-      }
-      // 仅展示非侵入式引导条，绝不自动调用 API
-      if (this.wallpaperCheer?.wallpaperId === meta.id && this.wallpaperCheer.lines.length > 0) {
-        this.wallpaperCheerPromptId = '';
-      } else {
-        this.wallpaperCheerPromptId = meta.id;
-      }
     },
     /** 仅由用户显式点击触发的 1 次多模态壁纸识图，绝不静默调用，失败时绝不覆盖旧词库 */
     async generateWallpaperCheerFromCurrent(): Promise<{
@@ -783,7 +729,6 @@ export const useSettingsStore = defineStore('settings', {
 
       this.wallpaperCheerGenerating = true;
       this.wallpaperCheerError = '';
-      this.wallpaperCheerPromptId = '';
 
       try {
         const result = await generateWallpaperCheerLines({
@@ -798,9 +743,6 @@ export const useSettingsStore = defineStore('settings', {
           return { ok: false, error: errMsg };
         }
         this.wallpaperCheer = sanitizeWallpaperCheerPack(result.pack);
-        if (this.cheerSourceMode === 'default_only') {
-          this.cheerSourceMode = 'wallpaper_first';
-        }
         this.persist();
         return {
           ok: true,
@@ -963,12 +905,8 @@ export const useSettingsStore = defineStore('settings', {
       this.wrongSound = saved.wrongSound;
       this.direction = saved.direction;
       this.cheerEnabled = saved.cheerEnabled;
-      this.cheerStyle = saved.cheerStyle;
-      this.cheerCustom = { ...saved.cheerCustom };
-      this.cheerSourceMode = saved.cheerSourceMode;
       this.wallpaperCheer = sanitizeWallpaperCheerPack(saved.wallpaperCheer);
       this.wallpaperCheerError = '';
-      this.wallpaperCheerPromptId = '';
       this.bgmAutoSwitch = saved.bgmAutoSwitch === true;
       this.bgmChillIds = [...saved.bgmChillIds];
       this.bgmHypeIds = [...saved.bgmHypeIds];

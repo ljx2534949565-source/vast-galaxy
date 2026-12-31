@@ -462,70 +462,63 @@ describe('切换下一题自动朗读设置', () => {
   });
 });
 
-describe('学习应援设置（cheerEnabled / cheerStyle / cheerCustom）', () => {
+describe('学习应援设置（cheerEnabled / wallpaperCheer 与旧预设字段静默忽略）', () => {
   beforeEach(() => {
     bucket.clear();
   });
 
-  it('默认值：开启 + catgirl + 空自定义台词', () => {
+  it('默认值：开启 + 无壁纸专属词库，且不再包含已移除的临时预设字段', () => {
     const s = getSettings();
     expect(s.cheerEnabled).toBe(true);
-    expect(s.cheerStyle).toBe('catgirl');
-    expect(s.cheerCustom).toEqual({ combo: '', record: '', stumble: '', streak: '' });
+    expect(s.wallpaperCheer).toBeNull();
+    expect('cheerStyle' in s).toBe(false);
+    expect('cheerCustom' in s).toBe(false);
+    expect('cheerSourceMode' in s).toBe(false);
   });
 
-  it('保存后能完整读回，仅明确 false 才关闭，脏值兜底', () => {
+  it('保存后能完整读回，仅明确 false 才关闭，老存档残留旧字段静默忽略', () => {
     saveSettings({
       ...getSettings(),
-      cheerEnabled: false,
-      cheerStyle: 'coach',
-      cheerCustom: { combo: '冲啊', record: '新高', stumble: '稳住', streak: '坚持' }
+      cheerEnabled: false
     });
     const saved = getSettings();
     expect(saved.cheerEnabled).toBe(false);
-    expect(saved.cheerStyle).toBe('coach');
-    expect(saved.cheerCustom).toEqual({ combo: '冲啊', record: '新高', stumble: '稳住', streak: '坚持' });
 
     bucket.set('ky_v1_settings', {
       cheerEnabled: 'off',
-      cheerStyle: 'invalid',
-      cheerCustom: { combo: 'ok', record: 42 }
+      cheerStyle: 'coach',
+      cheerCustom: { combo: 'ok', record: 42 },
+      cheerSourceMode: 'mixed'
     });
     const dirty = getSettings();
     expect(dirty.cheerEnabled).toBe(true);
-    expect(dirty.cheerStyle).toBe('catgirl');
-    expect(dirty.cheerCustom).toEqual({ combo: 'ok', record: '', stumble: '', streak: '' });
+    expect('cheerStyle' in dirty).toBe(false);
+    expect('cheerCustom' in dirty).toBe(false);
+    expect('cheerSourceMode' in dirty).toBe(false);
   });
 
-  it('导入导出备份正确往返保留应援配置，老备份缺失时沿用本机', () => {
+  it('导入导出备份正确往返保留应援总开关，老备份带旧字段或缺失时无报错兼容', () => {
     saveSettings({
       ...getSettings(),
-      cheerEnabled: false,
-      cheerStyle: 'custom',
-      cheerCustom: { combo: '线1\n线2', record: '破啦', stumble: '没事', streak: '第{streak}天' }
+      cheerEnabled: false
     });
     const exported = exportBackup();
     bucket.clear();
     importBackup(exported);
     const restored = getSettings();
     expect(restored.cheerEnabled).toBe(false);
-    expect(restored.cheerStyle).toBe('custom');
-    expect(restored.cheerCustom).toEqual({
-      combo: '线1\n线2',
-      record: '破啦',
-      stumble: '没事',
-      streak: '第{streak}天'
-    });
 
     const legacy = JSON.parse(exported);
     delete legacy.data.settings.cheerEnabled;
-    delete legacy.data.settings.cheerStyle;
-    delete legacy.data.settings.cheerCustom;
-    importBackup(JSON.stringify(legacy));
+    legacy.data.settings.cheerStyle = 'custom';
+    legacy.data.settings.cheerCustom = { combo: '旧线1', record: '', stumble: '', streak: '' };
+    legacy.data.settings.cheerSourceMode = 'default_only';
+    expect(() => importBackup(JSON.stringify(legacy))).not.toThrow();
     const afterLegacy = getSettings();
     expect(afterLegacy.cheerEnabled).toBe(false);
-    expect(afterLegacy.cheerStyle).toBe('custom');
-    expect(afterLegacy.cheerCustom.combo).toBe('线1\n线2');
+    expect('cheerStyle' in afterLegacy).toBe(false);
+    expect('cheerCustom' in afterLegacy).toBe(false);
+    expect('cheerSourceMode' in afterLegacy).toBe(false);
   });
 });
 

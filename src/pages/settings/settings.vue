@@ -29,7 +29,8 @@
         <SettingsWallpaperCard
           ref="wallpaperCardRef"
           @open-dialog="openWallpaperDialog"
-          @request-wallpaper-cheer="onRequestWallpaperCheer"
+          @preview-cheer="onPreviewCheer"
+          @open-ai-setup="openAiSetup"
         />
         <SettingsAccentCard />
         <SettingsGlassCard />
@@ -39,7 +40,7 @@
 
       <view v-else class="settings-grid">
         <SettingsHomeEntriesCard />
-        <SettingsCheerCard @preview-cheer="onPreviewCheer" @go-wallpaper="switchTab('appearance')" />
+        <SettingsCheerCard @go-wallpaper="switchTab('appearance')" />
         <SettingsBackupCard @open-export="openExport" @open-import="openImport" />
         <SettingsStudyCard @go-music="goMusic" />
         <SettingsFeedbackCard />
@@ -64,6 +65,12 @@
       @save="onPromptSaved"
     />
 
+    <AiSetupDialog
+      v-model="aiSetupOpen"
+      start="key"
+      @saved="onAiSetupSaved"
+    />
+
     <ConfirmDialog
       v-if="dialog"
       :model-value="true"
@@ -84,6 +91,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { onShow } from '@dcloudio/uni-app';
+import AiSetupDialog from '@/components/AiSetupDialog.vue';
 import CheerBanner from '@/components/CheerBanner.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import SystemPromptDialog from '@/components/SystemPromptDialog.vue';
@@ -104,7 +112,7 @@ import { APP_VERSION } from '@/config/app';
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
-import { pickCheerMessage, type CheerMessage } from '@/utils/cheer';
+import type { CheerMessage } from '@/utils/cheer';
 import { playTapFeedback } from '@/utils/feedback';
 import { downloadBackup, importBackup } from '@/utils/storage';
 
@@ -118,6 +126,7 @@ const activeTab = ref<SettingsTab>('appearance');
 const wallpaperCardRef = ref<InstanceType<typeof SettingsWallpaperCard> | null>(null);
 const dialog = ref<WallpaperDialogRequest | null>(null);
 const promptDialog = ref(false);
+const aiSetupOpen = ref(false);
 const cheerPreview = ref<CheerMessage | null>(null);
 const showBackup = ref(false);
 const backupMode = ref<'export' | 'import'>('export');
@@ -178,24 +187,13 @@ function onPreviewCheer(message: CheerMessage) {
   cheerPreview.value = message;
 }
 
-async function onRequestWallpaperCheer() {
-  activeTab.value = 'features';
-  if (settings.haptic) void playTapFeedback();
-  const res = await settings.generateWallpaperCheerFromCurrent();
-  if (res.ok) {
-    uni.showToast({
-      title: `已生成「${res.personaName || '壁纸搭子'}」${res.count ?? 0} 条专属应援词`,
-      icon: 'none',
-      duration: 2000
-    });
-    const msg = pickCheerMessage(
-      { kind: 'combo', combo: 10 },
-      { ...settings.cheerConfig, cheerEnabled: true }
-    );
-    if (msg) cheerPreview.value = msg;
-  } else if (res.error) {
-    uni.showToast({ title: res.error.slice(0, 32), icon: 'none', duration: 2200 });
-  }
+function openAiSetup() {
+  aiSetupOpen.value = true;
+}
+
+function onAiSetupSaved() {
+  settings.wallpaperCheerError = '';
+  uni.showToast({ title: '云端 API 配置已保存', icon: 'success', duration: 1400 });
 }
 
 function openExport() {
