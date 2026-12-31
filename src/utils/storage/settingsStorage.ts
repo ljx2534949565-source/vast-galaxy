@@ -2,10 +2,15 @@ import { ACCENT_THEME_DEFAULT, normalizeAccentTheme, type AccentThemeName } from
 import { DEFAULT_DIRECTION, normalizeDirection, type DirectionMode } from '../direction';
 import {
   DEFAULT_CHEER_CUSTOM,
+  DEFAULT_CHEER_SOURCE_MODE,
   normalizeCheerCustom,
+  normalizeCheerSourceMode,
   normalizeCheerStyle,
+  sanitizeWallpaperCheerPack,
   type CheerCustomLines,
-  type CheerStyle
+  type CheerSourceMode,
+  type CheerStyle,
+  type WallpaperCheerPack
 } from '../cheer';
 import {
   AI_OUTPUT_LENGTH_PRESETS,
@@ -233,6 +238,10 @@ export interface Settings {
   cheerStyle: CheerStyle;
   /** 自定义应援台词 */
   cheerCustom: CheerCustomLines;
+  /** 应援台词来源模式：壁纸专属优先 / 混合轮播 / 仅默认应援 */
+  cheerSourceMode: CheerSourceMode;
+  /** 壁纸人物识图生成的专属应援台词库（纯文本轻量结构，严禁任何 Base64） */
+  wallpaperCheer: WallpaperCheerPack | null;
   /** 是否按学习模式自动切换 BGM（默认关闭） */
   bgmAutoSwitch: boolean;
   /** 舒缓曲库（曲目 ID 列表） */
@@ -284,6 +293,8 @@ export function defaultSettings(): Settings {
     cheerEnabled: true,
     cheerStyle: 'catgirl',
     cheerCustom: { ...DEFAULT_CHEER_CUSTOM },
+    cheerSourceMode: DEFAULT_CHEER_SOURCE_MODE,
+    wallpaperCheer: null,
     bgmAutoSwitch: false,
     bgmChillIds: [],
     bgmHypeIds: [],
@@ -349,6 +360,8 @@ export function getSettings(): Settings {
     cheerEnabled: value.cheerEnabled !== false,
     cheerStyle: normalizeCheerStyle(value.cheerStyle),
     cheerCustom: normalizeCheerCustom(value.cheerCustom),
+    cheerSourceMode: normalizeCheerSourceMode(value.cheerSourceMode),
+    wallpaperCheer: sanitizeWallpaperCheerPack(value.wallpaperCheer),
     bgmAutoSwitch: value.bgmAutoSwitch === true,
     bgmChillIds: sanitizeTrackIdList(value.bgmChillIds),
     bgmHypeIds: sanitizeTrackIdList(value.bgmHypeIds),
@@ -368,7 +381,11 @@ export function getSettings(): Settings {
 }
 
 export function saveSettings(settings: Settings): void {
-  write(STORAGE_KEYS.settings, settings);
+  write(STORAGE_KEYS.settings, {
+    ...settings,
+    cheerSourceMode: normalizeCheerSourceMode(settings.cheerSourceMode),
+    wallpaperCheer: sanitizeWallpaperCheerPack(settings.wallpaperCheer)
+  });
 }
 
 /** 将导入备份中的 settings 安全合并到本机当前 settings 上，避免旧备份冲掉新开关或覆盖本机密钥。 */
@@ -434,6 +451,12 @@ export function mergeImportedSettings(current: Settings, incomingSettings: Parti
     cheerCustom: incomingSettings?.cheerCustom === undefined
       ? { ...current.cheerCustom }
       : normalizeCheerCustom(incomingSettings.cheerCustom),
+    cheerSourceMode: incomingSettings?.cheerSourceMode === undefined
+      ? normalizeCheerSourceMode(current.cheerSourceMode)
+      : normalizeCheerSourceMode(incomingSettings.cheerSourceMode),
+    wallpaperCheer: incomingSettings?.wallpaperCheer === undefined
+      ? sanitizeWallpaperCheerPack(current.wallpaperCheer)
+      : sanitizeWallpaperCheerPack(incomingSettings.wallpaperCheer),
     bgmAutoSwitch: incomingSettings?.bgmAutoSwitch === undefined
       ? current.bgmAutoSwitch
       : incomingSettings.bgmAutoSwitch === true,
@@ -507,14 +530,18 @@ export function savePhotoTone(dataUrl: string, dark: boolean): void {
 const BG_REF_PREFIX = 'wp:';
 const NAME_PATTERN = /^壁纸 (\d+)$/;
 
-/** 同一张图有稳定 ID：重复导入只更新使用时间，不会在历史里堆出一串副本 */
-function wallpaperId(dataUrl: string): string {
+/** 同一张图有稳定 ID：重复导入只更新使用时间，不会在历史里堆出一串副本（纯文本指纹，绝不含 Base64） */
+export function computeWallpaperId(dataUrl: string): string {
   let hash = 2166136261;
   for (let position = 0; position < dataUrl.length; position += 1) {
     hash ^= dataUrl.charCodeAt(position);
     hash = Math.imul(hash, 16777619);
   }
   return `wp_${(hash >>> 0).toString(36)}_${dataUrl.length.toString(36)}`;
+}
+
+function wallpaperId(dataUrl: string): string {
+  return computeWallpaperId(dataUrl);
 }
 
 function fillWallpaperNames(items: WallpaperItem[]): WallpaperItem[] {

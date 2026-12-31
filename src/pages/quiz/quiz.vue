@@ -698,11 +698,7 @@ function scheduleAutoNext() {
 function triggerCheer(event: CheerEvent) {
   const msg = pickCheerMessage(
     event,
-    {
-      cheerEnabled: settings.cheerEnabled,
-      cheerStyle: settings.cheerStyle,
-      cheerCustom: settings.cheerCustom
-    },
+    settings.cheerConfig,
     lastCheerText
   );
   if (!msg) return;

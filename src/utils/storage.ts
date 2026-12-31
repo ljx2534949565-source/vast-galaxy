@@ -94,6 +94,7 @@ export {
   GLASS_MODE_DEFAULT,
   HOME_ENTRY_META,
   clearBackground,
+  computeWallpaperId,
   defaultHomeEntryOrder,
   defaultHomeEntryVisibility,
   deleteWallpaper,

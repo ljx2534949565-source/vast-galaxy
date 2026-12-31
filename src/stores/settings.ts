@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import {
   clearBackground,
+  computeWallpaperId,
   defaultHomeEntryOrder,
   defaultHomeEntryVisibility,
   deleteWallpaper as deleteWallpaperRecord,
@@ -40,11 +41,19 @@ import { setHapticEnabled, setSoundEnabled, setSoundChoice } from '@/utils/feedb
 import { DEFAULT_DIRECTION, flipDirection, type DirectionMode } from '@/utils/direction';
 import {
   DEFAULT_CHEER_CUSTOM,
+  DEFAULT_CHEER_SOURCE_MODE,
   normalizeCheerCustom,
+  normalizeCheerSourceMode,
   normalizeCheerStyle,
+  sanitizeWallpaperCheerPack,
+  type CheerConfig,
   type CheerCustomLines,
-  type CheerStyle
+  type CheerSourceMode,
+  type CheerStyle,
+  type WallpaperCheerPack
 } from '@/utils/cheer';
+import { generateWallpaperCheerLines } from '@/utils/wallpaperCheer';
+import { useLabStore } from '@/stores/lab';
 import type { BgmMood } from '@/utils/bgmMood';
 import {
   AI_OUTPUT_LENGTH_PRESETS,
@@ -227,6 +236,16 @@ export const useSettingsStore = defineStore('settings', {
     cheerStyle: 'catgirl' as CheerStyle,
     /** 自定义应援台词 */
     cheerCustom: { ...DEFAULT_CHEER_CUSTOM } as CheerCustomLines,
+    /** 应援来源模式：壁纸专属优先 / 混合轮播 / 仅默认应援 */
+    cheerSourceMode: DEFAULT_CHEER_SOURCE_MODE as CheerSourceMode,
+    /** 壁纸识图生成的专属应援台词库（纯文本轻量结构，0 Base64） */
+    wallpaperCheer: null as WallpaperCheerPack | null,
+    /** 壁纸识图进行中（仅内存态，不落盘） */
+    wallpaperCheerGenerating: false,
+    /** 壁纸识图错误提示（仅内存态，不落盘） */
+    wallpaperCheerError: '',
+    /** 刚刚切换新壁纸待提示识图的轻量壁纸 ID（仅内存态，绝不静默调用 API） */
+    wallpaperCheerPromptId: '',
     /** 是否按学习模式自动切换 BGM（默认关闭） */
     bgmAutoSwitch: false,
     /** 舒缓曲库（曲目 ID 列表） */
@@ -275,6 +294,21 @@ export const useSettingsStore = defineStore('settings', {
     },
     resolvedLocalPredict(state): number {
       return resolveLocalPredict(state.aiOutputLength, state.aiMaxTokens);
+    },
+    currentWallpaperMeta(state): { id: string; name: string } | null {
+      if (!state.background) return null;
+      const hit = state.wallpapers.find((item) => item.dataUrl === state.background);
+      if (hit) return { id: hit.id, name: hit.name };
+      return { id: computeWallpaperId(state.background), name: '当前壁纸' };
+    },
+    cheerConfig(state): CheerConfig {
+      return {
+        cheerEnabled: state.cheerEnabled,
+        cheerStyle: state.cheerStyle,
+        cheerCustom: state.cheerCustom,
+        cheerSourceMode: state.cheerSourceMode,
+        wallpaperCheer: state.wallpaperCheer
+      };
     }
   },
   actions: {
@@ -298,6 +332,10 @@ export const useSettingsStore = defineStore('settings', {
       this.cheerEnabled = saved.cheerEnabled;
       this.cheerStyle = saved.cheerStyle;
       this.cheerCustom = { ...saved.cheerCustom };
+      this.cheerSourceMode = saved.cheerSourceMode;
+      this.wallpaperCheer = sanitizeWallpaperCheerPack(saved.wallpaperCheer);
+      this.wallpaperCheerError = '';
+      this.wallpaperCheerPromptId = '';
       this.bgmAutoSwitch = saved.bgmAutoSwitch === true;
       this.bgmChillIds = [...saved.bgmChillIds];
       this.bgmHypeIds = [...saved.bgmHypeIds];
@@ -350,6 +388,8 @@ export const useSettingsStore = defineStore('settings', {
         cheerEnabled: this.cheerEnabled,
         cheerStyle: this.cheerStyle,
         cheerCustom: { ...this.cheerCustom },
+        cheerSourceMode: this.cheerSourceMode,
+        wallpaperCheer: sanitizeWallpaperCheerPack(this.wallpaperCheer),
         bgmAutoSwitch: this.bgmAutoSwitch,
         bgmChillIds: [...this.bgmChillIds],
         bgmHypeIds: [...this.bgmHypeIds],
@@ -537,15 +577,20 @@ export const useSettingsStore = defineStore('settings', {
      */
     async setBackgroundWarm(dataUrl: string) {
       const seq = ++wallpaperSeq;
+      const prevBg = this.background;
       await primePhotoTone(dataUrl);
       // 期间又换了别的：这次结果作废，别把界面拽回上一张
       if (seq !== wallpaperSeq) return;
       this.wallpapers = useWallpaper(dataUrl);
       this.background = dataUrl;
       this.applyBackground();
+      if (dataUrl !== prevBg) {
+        this._markWallpaperCheerPrompt();
+      }
     },
     async selectWallpaper(id: string) {
       const seq = ++wallpaperSeq;
+      const prevBg = this.background;
       const dataUrl = useWallpaperById(id);
       this.wallpapers = getWallpapers();
       // 切过的历史壁纸基本都有落盘判定，这里通常是空操作；
@@ -554,11 +599,15 @@ export const useSettingsStore = defineStore('settings', {
       if (seq !== wallpaperSeq) return;
       this.background = dataUrl;
       this.applyBackground();
+      if (dataUrl !== prevBg) {
+        this._markWallpaperCheerPrompt();
+      }
     },
     removeBackground() {
       wallpaperSeq += 1;
       clearBackground();
       this.background = '';
+      this.wallpaperCheerPromptId = '';
       this.applyBackground();
     },
     async deleteWallpaper(id: string) {
@@ -672,6 +721,99 @@ export const useSettingsStore = defineStore('settings', {
     setCheerCustom(custom: CheerCustomLines) {
       this.cheerCustom = normalizeCheerCustom(custom);
       this.persist();
+    },
+    setCheerSourceMode(mode: CheerSourceMode) {
+      this.cheerSourceMode = normalizeCheerSourceMode(mode);
+      this.persist();
+    },
+    setWallpaperCheer(pack: WallpaperCheerPack | null) {
+      this.wallpaperCheer = sanitizeWallpaperCheerPack(pack);
+      this.persist();
+    },
+    removeWallpaperCheerLine(lineId: string) {
+      if (!this.wallpaperCheer) return;
+      const target = String(lineId ?? '').trim();
+      if (!target) return;
+      const remaining = this.wallpaperCheer.lines.filter((item) => item.id !== target);
+      this.wallpaperCheer = remaining.length > 0
+        ? sanitizeWallpaperCheerPack({ ...this.wallpaperCheer, lines: remaining })
+        : null;
+      this.persist();
+    },
+    clearWallpaperCheer() {
+      this.wallpaperCheer = null;
+      this.wallpaperCheerError = '';
+      this.persist();
+    },
+    dismissWallpaperCheerPrompt() {
+      this.wallpaperCheerPromptId = '';
+    },
+    _markWallpaperCheerPrompt() {
+      const meta = this.currentWallpaperMeta;
+      if (!meta) {
+        this.wallpaperCheerPromptId = '';
+        return;
+      }
+      // 仅展示非侵入式引导条，绝不自动调用 API
+      if (this.wallpaperCheer?.wallpaperId === meta.id && this.wallpaperCheer.lines.length > 0) {
+        this.wallpaperCheerPromptId = '';
+      } else {
+        this.wallpaperCheerPromptId = meta.id;
+      }
+    },
+    /** 仅由用户显式点击触发的 1 次多模态壁纸识图，绝不静默调用，失败时绝不覆盖旧词库 */
+    async generateWallpaperCheerFromCurrent(): Promise<{
+      ok: boolean;
+      error?: string;
+      count?: number;
+      personaName?: string;
+    }> {
+      if (this.wallpaperCheerGenerating) {
+        return { ok: false, error: '正在识图定制中，请稍候片刻…' };
+      }
+      const meta = this.currentWallpaperMeta;
+      if (!this.background || !meta) {
+        const error = '当前还没有启用自定义壁纸，请先在「外观 → 自定义背景」导入或选择一张壁纸。';
+        this.wallpaperCheerError = error;
+        return { ok: false, error };
+      }
+
+      const lab = useLabStore();
+      lab.init();
+
+      this.wallpaperCheerGenerating = true;
+      this.wallpaperCheerError = '';
+      this.wallpaperCheerPromptId = '';
+
+      try {
+        const result = await generateWallpaperCheerLines({
+          wallpaperDataUrl: this.background,
+          wallpaperId: meta.id,
+          wallpaperName: meta.name,
+          aiConfig: lab.ai
+        });
+        if (!result.ok || !result.pack) {
+          const errMsg = result.error || '壁纸识图失败，原有应援词库未受影响。';
+          this.wallpaperCheerError = errMsg;
+          return { ok: false, error: errMsg };
+        }
+        this.wallpaperCheer = sanitizeWallpaperCheerPack(result.pack);
+        if (this.cheerSourceMode === 'default_only') {
+          this.cheerSourceMode = 'wallpaper_first';
+        }
+        this.persist();
+        return {
+          ok: true,
+          count: this.wallpaperCheer?.lines.length ?? 0,
+          personaName: this.wallpaperCheer?.personaName ?? ''
+        };
+      } catch (err) {
+        const errMsg = (err as Error)?.message || '壁纸识图出现异常，原有应援词库未受影响。';
+        this.wallpaperCheerError = errMsg;
+        return { ok: false, error: errMsg };
+      } finally {
+        this.wallpaperCheerGenerating = false;
+      }
     },
     setBgmAutoSwitch(on: boolean) {
       this.bgmAutoSwitch = on === true;
@@ -823,6 +965,10 @@ export const useSettingsStore = defineStore('settings', {
       this.cheerEnabled = saved.cheerEnabled;
       this.cheerStyle = saved.cheerStyle;
       this.cheerCustom = { ...saved.cheerCustom };
+      this.cheerSourceMode = saved.cheerSourceMode;
+      this.wallpaperCheer = sanitizeWallpaperCheerPack(saved.wallpaperCheer);
+      this.wallpaperCheerError = '';
+      this.wallpaperCheerPromptId = '';
       this.bgmAutoSwitch = saved.bgmAutoSwitch === true;
       this.bgmChillIds = [...saved.bgmChillIds];
       this.bgmHypeIds = [...saved.bgmHypeIds];

@@ -26,6 +26,29 @@
         <button v-if="settings.background" class="secondary-button" @click="askRemove">停用</button>
       </view>
 
+      <!-- 更换新壁纸后的非侵入式 AI 应援定制引导条（严禁静默调用 API，必须用户点击确认） -->
+      <view v-if="showWallpaperCheerPrompt" class="wp-cheer-banner" role="region" aria-label="壁纸专属应援提示">
+        <view class="wp-cheer-banner-copy">
+          <text class="wp-cheer-banner-title">检测到新壁纸</text>
+          <text class="wp-cheer-banner-desc">要让 AI 识别画中人物、定制专属口吻应援词吗？（仅识图 1 次，平时 0 耗费轮播）</text>
+        </view>
+        <view class="wp-cheer-banner-acts">
+          <button
+            class="wp-cheer-btn is-primary"
+            :disabled="settings.wallpaperCheerGenerating"
+            @click="acceptWallpaperCheer"
+          >
+            <AppIcon name="sparkles" :size="14" />
+            <text>{{ settings.wallpaperCheerGenerating ? '识图定制中…' : '✨ 立即识图定制' }}</text>
+          </button>
+          <button
+            class="wp-cheer-btn is-ghost"
+            :disabled="settings.wallpaperCheerGenerating"
+            @click="dismissWallpaperCheer"
+          >暂不</button>
+        </view>
+      </view>
+
       <view v-if="settings.wallpapers.length" class="history-head">
         <text class="history-title">历史壁纸</text>
         <text class="history-count">{{ settings.wallpapers.length }} 张 · 点图即换</text>
@@ -92,9 +115,24 @@ export interface WallpaperDialogRequest {
 
 const emit = defineEmits<{
   'open-dialog': [payload: WallpaperDialogRequest];
+  'request-wallpaper-cheer': [];
 }>();
 
 const settings = useSettingsStore();
+
+const showWallpaperCheerPrompt = computed(() => {
+  const meta = settings.currentWallpaperMeta;
+  if (!meta || !settings.background) return false;
+  return settings.wallpaperCheerPromptId === meta.id;
+});
+
+function acceptWallpaperCheer() {
+  emit('request-wallpaper-cheer');
+}
+
+function dismissWallpaperCheer() {
+  settings.dismissWallpaperCheerPrompt();
+}
 
 const storageText = computed(() => {
   void settings.wallpapers.length;
@@ -262,6 +300,66 @@ defineExpose({ compactWallpapers });
 .action-row { display: flex; gap: 16rpx; margin-top: 22rpx; }
 .action-row .primary-button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 10rpx; margin: 0; }
 .action-row .secondary-button { flex: 0 0 190rpx; margin: 0; }
+.wp-cheer-banner {
+  margin-top: 18rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 20rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.34);
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.12), rgba(var(--accent-2-rgb), 0.08));
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+}
+.wp-cheer-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+.wp-cheer-banner-title {
+  color: var(--text);
+  font-size: 24rpx;
+  font-weight: 740;
+}
+.wp-cheer-banner-desc {
+  color: var(--text-secondary);
+  font-size: 21rpx;
+  line-height: 1.48;
+}
+.wp-cheer-banner-acts {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+.wp-cheer-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6rpx;
+  height: 66rpx;
+  margin: 0;
+  padding: 0 22rpx;
+  border-radius: 999rpx;
+  font-size: 22rpx;
+  font-weight: 700;
+  line-height: 1.25;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.wp-cheer-btn::after { border: 0; }
+.wp-cheer-btn:active { transform: scale(.96); }
+.wp-cheer-btn[disabled] { opacity: 0.55; }
+.wp-cheer-btn.is-primary {
+  flex: 1;
+  border: 0;
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+  box-shadow: 0 6rpx 16rpx var(--glow);
+}
+.wp-cheer-btn.is-ghost {
+  flex: 0 0 auto;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+}
 .history-head { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; margin-top: 28rpx; }
 .history-title { color: var(--text); font-size: 25rpx; font-weight: 700; }
 .history-count { color: var(--text-secondary); font-size: 20rpx; }
@@ -287,4 +385,12 @@ defineExpose({ compactWallpapers });
 
 <style>
 html.is-wide .settings-wallpaper-block { break-inside: avoid; page-break-inside: avoid; }
+html[data-theme="dark"] .settings-wallpaper-block .wp-cheer-banner,
+html.has-photo.photo-dark .settings-wallpaper-block .wp-cheer-banner {
+  border-color: rgba(var(--accent-rgb), 0.44);
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.18), rgba(var(--accent-2-rgb), 0.12));
+}
+html.glass-off .settings-wallpaper-block .wp-cheer-banner {
+  background: var(--surface-soft);
+}
 </style>

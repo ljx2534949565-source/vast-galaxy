@@ -1,5 +1,32 @@
 export type CheerStyle = 'catgirl' | 'gentle' | 'coach' | 'custom';
 
+export type CheerSourceMode = 'wallpaper_first' | 'mixed' | 'default_only';
+
+export type WallpaperCheerScene = 'general' | 'combo' | 'record' | 'stumble' | 'streak' | 'rest';
+
+export interface WallpaperCheerLine {
+  id: string;
+  text: string;
+  scene?: WallpaperCheerScene;
+}
+
+export interface WallpaperCheerPack {
+  /** 关联壁纸的轻量指纹/ID（纯文本，严禁 Base64） */
+  wallpaperId: string;
+  /** 可选壁纸名称（如 "壁纸 1"） */
+  wallpaperName?: string;
+  /** AI 识别出的画中角色/主题称谓 */
+  personaName: string;
+  /** AI 提炼的简短气质/口吻标签 */
+  personaTone?: string;
+  /** 生成时间戳 */
+  generatedAt: number;
+  /** 生成所用模型名（纯文本） */
+  model?: string;
+  /** 15–20 条纯文本应援台词 */
+  lines: WallpaperCheerLine[];
+}
+
 export interface CheerCustomLines {
   combo: string;
   record: string;
@@ -20,6 +47,8 @@ export interface CheerConfig {
   cheerEnabled: boolean;
   cheerStyle: CheerStyle;
   cheerCustom: CheerCustomLines;
+  cheerSourceMode?: CheerSourceMode;
+  wallpaperCheer?: WallpaperCheerPack | null;
 }
 
 export interface CheerMessage {
@@ -28,7 +57,33 @@ export interface CheerMessage {
   tag: string;
   text: string;
   tone: 'accent' | 'success' | 'warm';
+  /** 来自壁纸专属应援库时的角色/主题称谓 */
+  persona?: string;
+  /** 来源标记 */
+  source?: 'wallpaper' | 'default';
 }
+
+export const WALLPAPER_CHEER_MAX_LINES = 24;
+export const DEFAULT_CHEER_SOURCE_MODE: CheerSourceMode = 'wallpaper_first';
+
+export const CHEER_SOURCE_OPTIONS: ReadonlyArray<{
+  value: CheerSourceMode;
+  label: string;
+  desc: string;
+}> = [
+  { value: 'wallpaper_first', label: '壁纸专属优先', desc: '优先轮播当前壁纸定制口吻，无词库时自动回退默认应援' },
+  { value: 'mixed', label: '混合轮播', desc: '壁纸专属口吻与下方默认风格交替出现' },
+  { value: 'default_only', label: '仅默认应援', desc: '仅使用下方选定的默认风格或自定义台词' }
+];
+
+export const WALLPAPER_CHEER_SCENE_LABELS: Record<WallpaperCheerScene, string> = {
+  general: '通用',
+  combo: '连击',
+  record: '纪录',
+  stumble: '稳住',
+  streak: '打卡',
+  rest: '小憩'
+};
 
 export const DEFAULT_CHEER_CUSTOM: CheerCustomLines = {
   combo: '',
@@ -162,11 +217,151 @@ const PRESET_LINES: Record<PresetStyle, Record<CheerEventKind, string[]>> = {
 
 let cheerSeq = 0;
 
+const DATA_IMAGE_STRIP_RE = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+|data:image\/[^\s"'<>]*/gi;
+const VALID_WALLPAPER_SCENES = new Set<WallpaperCheerScene>([
+  'general',
+  'combo',
+  'record',
+  'stumble',
+  'streak',
+  'rest'
+]);
+
+function stripBase64Plain(value: unknown, maxLen: number): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(DATA_IMAGE_STRIP_RE, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+/** 递归检测任意对象中是否误含 data:image/ Base64 图片（用于持久化防线守卫） */
+export function containsBase64ImageString(value: unknown): boolean {
+  if (typeof value === 'string') {
+    return /data:image\//i.test(value);
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => containsBase64ImageString(item));
+  }
+  if (value && typeof value === 'object') {
+    return Object.values(value as Record<string, unknown>).some((v) => containsBase64ImageString(v));
+  }
+  return false;
+}
+
 export function normalizeCheerStyle(value: unknown): CheerStyle {
   if (value === 'catgirl' || value === 'gentle' || value === 'coach' || value === 'custom') {
     return value;
   }
   return 'catgirl';
+}
+
+export function normalizeCheerSourceMode(value: unknown): CheerSourceMode {
+  if (value === 'wallpaper_first' || value === 'mixed' || value === 'default_only') {
+    return value;
+  }
+  return DEFAULT_CHEER_SOURCE_MODE;
+}
+
+export function normalizeWallpaperCheerScene(value: unknown): WallpaperCheerScene {
+  if (typeof value === 'string') {
+    const lower = value.trim().toLowerCase();
+    if (VALID_WALLPAPER_SCENES.has(lower as WallpaperCheerScene)) {
+      return lower as WallpaperCheerScene;
+    }
+    if (lower === 'nemesis') return 'record';
+    if (lower === 'break' || lower === 'relax') return 'rest';
+    if (lower === 'checkin' || lower === 'daily') return 'streak';
+    if (lower === 'mistake' || lower === 'wrong') return 'stumble';
+  }
+  return 'general';
+}
+
+/**
+ * 清洗并归一化壁纸专属应援词库：
+ * - 强制剥离所有 Base64 图片数据（wallpaperId 严禁为 data:image/）；
+ * - 去重、截断（最多 24 条），每条台词纯文本且长度在 1..120 字；
+ * - 若清洗后无有效台词则返回 null。
+ */
+export function sanitizeWallpaperCheerPack(value: unknown): WallpaperCheerPack | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const rawLines = Array.isArray(raw.lines) ? raw.lines : [];
+  if (rawLines.length === 0) return null;
+
+  const lines: WallpaperCheerLine[] = [];
+  const seenText = new Set<string>();
+  const seenId = new Set<string>();
+
+  for (let idx = 0; idx < rawLines.length; idx += 1) {
+    const entry = rawLines[idx];
+    let rawText = '';
+    let rawId = '';
+    let rawScene: unknown = 'general';
+
+    if (typeof entry === 'string') {
+      rawText = entry;
+    } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+      const rec = entry as Record<string, unknown>;
+      rawText = typeof rec.text === 'string'
+        ? rec.text
+        : typeof rec.line === 'string'
+          ? rec.line
+          : typeof rec.content === 'string'
+            ? rec.content
+            : '';
+      rawId = typeof rec.id === 'string' ? rec.id : '';
+      rawScene = rec.scene ?? rec.kind ?? rec.type ?? 'general';
+    }
+
+    const text = stripBase64Plain(rawText, 120)
+      .replace(/^\s*(?:[-*•·]|\d+[.)、:：])\s*/, '')
+      .replace(/^["'“「『]+|["'”」』]+$/g, '')
+      .trim();
+    if (!text) continue;
+    const dedupKey = text.toLowerCase();
+    if (seenText.has(dedupKey)) continue;
+    seenText.add(dedupKey);
+
+    let id = stripBase64Plain(rawId, 60);
+    if (!id || seenId.has(id)) {
+      id = `wcl_${idx + 1}_${lines.length + 1}`;
+      while (seenId.has(id)) id += '_x';
+    }
+    seenId.add(id);
+
+    lines.push({
+      id,
+      text,
+      scene: normalizeWallpaperCheerScene(rawScene)
+    });
+    if (lines.length >= WALLPAPER_CHEER_MAX_LINES) break;
+  }
+
+  if (lines.length === 0) return null;
+
+  const rawWpId = typeof raw.wallpaperId === 'string' ? raw.wallpaperId.trim() : '';
+  const wallpaperId = /^data:/i.test(rawWpId)
+    ? ''
+    : stripBase64Plain(rawWpId, 80);
+  const wallpaperName = stripBase64Plain(raw.wallpaperName, 40);
+  const personaName = stripBase64Plain(raw.personaName, 32) || '壁纸专属搭子';
+  const personaTone = stripBase64Plain(raw.personaTone, 64);
+  const model = stripBase64Plain(raw.model, 64);
+  const generatedAt = typeof raw.generatedAt === 'number' && Number.isFinite(raw.generatedAt) && raw.generatedAt >= 0
+    ? Math.floor(raw.generatedAt)
+    : 0;
+
+  return {
+    wallpaperId: wallpaperId || 'wp_custom',
+    ...(wallpaperName ? { wallpaperName } : {}),
+    personaName,
+    ...(personaTone ? { personaTone } : {}),
+    generatedAt,
+    ...(model ? { model } : {}),
+    lines
+  };
 }
 
 export function normalizeCheerCustom(value: unknown): CheerCustomLines {
@@ -224,6 +419,27 @@ function candidatesFor(event: CheerEvent, config: CheerConfig): string[] {
   return PRESET_LINES.gentle[event.kind];
 }
 
+function wallpaperCandidatesFor(event: CheerEvent, pack: WallpaperCheerPack): string[] {
+  const targetScene: WallpaperCheerScene = event.kind === 'nemesis' ? 'record' : event.kind;
+  const matched = pack.lines
+    .filter((item) => item.scene === targetScene || item.scene === 'general' || item.scene === 'rest')
+    .map((item) => item.text);
+  // 若匹配场景的候选 >= 3 条则优先从中轮播，否则放宽至整个专属台词库保证丰富不重复
+  if (matched.length >= 3) return matched;
+  return pack.lines.map((item) => item.text);
+}
+
+function pickFromList(lines: string[], event: CheerEvent, lastText?: string, rng: () => number = Math.random): string | null {
+  const rendered = lines.map((line) => fillTemplate(line, event)).filter((line) => line.length > 0);
+  if (rendered.length === 0) return null;
+  const pool = lastText && rendered.length > 1
+    ? rendered.filter((line) => line !== lastText)
+    : rendered;
+  const finalPool = pool.length > 0 ? pool : rendered;
+  const idx = Math.min(finalPool.length - 1, Math.max(0, Math.floor(rng() * finalPool.length)));
+  return finalPool[idx] ?? finalPool[0];
+}
+
 function metaFor(event: CheerEvent): { tag: string; tone: CheerMessage['tone'] } {
   switch (event.kind) {
     case 'combo':
@@ -248,18 +464,40 @@ function metaFor(event: CheerEvent): { tag: string; tone: CheerMessage['tone'] }
 export function pickCheerMessage(
   event: CheerEvent,
   config: CheerConfig,
-  lastText?: string
+  lastText?: string,
+  rng: () => number = Math.random
 ): CheerMessage | null {
   if (!config || config.cheerEnabled === false) return null;
 
-  const rendered = candidatesFor(event, config).map((line) => fillTemplate(line, event));
-  if (rendered.length === 0) return null;
+  const sourceMode = normalizeCheerSourceMode(config.cheerSourceMode);
+  const wpPack = config.wallpaperCheer && Array.isArray(config.wallpaperCheer.lines) && config.wallpaperCheer.lines.length > 0
+    ? config.wallpaperCheer
+    : null;
 
-  const pool = lastText && rendered.length > 1
-    ? rendered.filter((line) => line !== lastText)
-    : rendered;
-  const finalPool = pool.length > 0 ? pool : rendered;
-  const text = finalPool[Math.floor(Math.random() * finalPool.length)];
+  let useWallpaper = false;
+  if (wpPack && sourceMode === 'wallpaper_first') {
+    useWallpaper = true;
+  } else if (wpPack && sourceMode === 'mixed') {
+    useWallpaper = rng() < 0.55;
+  }
+
+  let text: string | null = null;
+  let fromWallpaper = false;
+
+  if (useWallpaper && wpPack) {
+    text = pickFromList(wallpaperCandidatesFor(event, wpPack), event, lastText, rng);
+    if (text) fromWallpaper = true;
+  }
+  if (!text) {
+    text = pickFromList(candidatesFor(event, config), event, lastText, rng);
+    fromWallpaper = false;
+  }
+  if (!text && wpPack && sourceMode !== 'default_only') {
+    text = pickFromList(wallpaperCandidatesFor(event, wpPack), event, lastText, rng);
+    if (text) fromWallpaper = true;
+  }
+  if (!text) return null;
+
   const { tag, tone } = metaFor(event);
 
   cheerSeq += 1;
@@ -268,6 +506,8 @@ export function pickCheerMessage(
     kind: event.kind,
     tag,
     text,
-    tone
+    tone,
+    source: fromWallpaper ? 'wallpaper' : 'default',
+    ...(fromWallpaper && wpPack?.personaName ? { persona: wpPack.personaName } : {})
   };
 }

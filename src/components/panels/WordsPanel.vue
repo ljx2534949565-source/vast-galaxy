@@ -405,7 +405,7 @@ function maybeShowStreakCheer() {
   }
   const msg = pickCheerMessage(
     { kind: 'streak', streak },
-    { cheerEnabled: settings.cheerEnabled, cheerStyle: settings.cheerStyle, cheerCustom: settings.cheerCustom }
+    settings.cheerConfig
   );
   if (!msg) return;
   cheerMessage.value = msg;

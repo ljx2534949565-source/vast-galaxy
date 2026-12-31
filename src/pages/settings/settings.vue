@@ -26,7 +26,11 @@
       </view>
 
       <view v-if="activeTab === 'appearance'" class="settings-grid">
-        <SettingsWallpaperCard ref="wallpaperCardRef" @open-dialog="openWallpaperDialog" />
+        <SettingsWallpaperCard
+          ref="wallpaperCardRef"
+          @open-dialog="openWallpaperDialog"
+          @request-wallpaper-cheer="onRequestWallpaperCheer"
+        />
         <SettingsAccentCard />
         <SettingsGlassCard />
         <SettingsThemeCard />
@@ -35,7 +39,7 @@
 
       <view v-else class="settings-grid">
         <SettingsHomeEntriesCard />
-        <SettingsCheerCard @preview-cheer="onPreviewCheer" />
+        <SettingsCheerCard @preview-cheer="onPreviewCheer" @go-wallpaper="switchTab('appearance')" />
         <SettingsBackupCard @open-export="openExport" @open-import="openImport" />
         <SettingsStudyCard @go-music="goMusic" />
         <SettingsFeedbackCard />
@@ -100,7 +104,7 @@ import { APP_VERSION } from '@/config/app';
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
-import type { CheerMessage } from '@/utils/cheer';
+import { pickCheerMessage, type CheerMessage } from '@/utils/cheer';
 import { playTapFeedback } from '@/utils/feedback';
 import { downloadBackup, importBackup } from '@/utils/storage';
 
@@ -172,6 +176,26 @@ function onPromptSaved(text: string) {
 
 function onPreviewCheer(message: CheerMessage) {
   cheerPreview.value = message;
+}
+
+async function onRequestWallpaperCheer() {
+  activeTab.value = 'features';
+  if (settings.haptic) void playTapFeedback();
+  const res = await settings.generateWallpaperCheerFromCurrent();
+  if (res.ok) {
+    uni.showToast({
+      title: `已生成「${res.personaName || '壁纸搭子'}」${res.count ?? 0} 条专属应援词`,
+      icon: 'none',
+      duration: 2000
+    });
+    const msg = pickCheerMessage(
+      { kind: 'combo', combo: 10 },
+      { ...settings.cheerConfig, cheerEnabled: true }
+    );
+    if (msg) cheerPreview.value = msg;
+  } else if (res.error) {
+    uni.showToast({ title: res.error.slice(0, 32), icon: 'none', duration: 2200 });
+  }
 }
 
 function openExport() {
