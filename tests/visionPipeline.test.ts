@@ -91,18 +91,25 @@ afterEach(() => {
 });
 
 describe('supportsVision 启发式检测、手动覆盖与 lab store 联动', () => {
-  it('准确识别主流识图模型与纯文本/非视觉模型', () => {
+  it('准确识别主流识图模型（含 DeepSeek-Flash 及新版中转模型）与已知纯文本/非视觉模型', () => {
     expect(inferModelSupportsVision('gemini-3.5-flash-lite')).toBe(true);
     expect(inferModelSupportsVision('gemini-2.5-pro')).toBe(true);
+    expect(inferModelSupportsVision('deepseek-flash')).toBe(true);
+    expect(inferModelSupportsVision('deepseek-vl2')).toBe(true);
+    expect(inferModelSupportsVision('deepseek-v4')).toBe(true);
     expect(inferModelSupportsVision('gpt-4o-mini')).toBe(true);
     expect(inferModelSupportsVision('openai/gpt-4.1')).toBe(true);
     expect(inferModelSupportsVision('claude-sonnet-4-20250514')).toBe(true);
     expect(inferModelSupportsVision('qwen2.5-vl-72b-instruct')).toBe(true);
     expect(inferModelSupportsVision('glm-4v-plus')).toBe(true);
     expect(inferModelSupportsVision('kimi-vl-a3b-thinking')).toBe(true);
+    // 未知/新版中转自定义模型默认放行，不因过度保守提前拦截
+    expect(inferModelSupportsVision('my-relay-next-2026')).toBe(true);
+    expect(inferModelSupportsVision('custom-vlm')).toBe(true);
 
-    expect(inferModelSupportsVision('deepseek-flash')).toBe(false);
+    // 已知纯文本历史模型与非视觉模型准确判为 false
     expect(inferModelSupportsVision('deepseek-chat')).toBe(false);
+    expect(inferModelSupportsVision('deepseek-reasoner')).toBe(false);
     expect(inferModelSupportsVision('moonshot-v1-8k')).toBe(false);
     expect(inferModelSupportsVision('glm-4-flash')).toBe(false);
     expect(inferModelSupportsVision('text-embedding-3-small')).toBe(false);
@@ -121,14 +128,20 @@ describe('supportsVision 启发式检测、手动覆盖与 lab store 联动', ()
     expect(isVisionCapable(offlineCfg)).toBe(false);
     expect(getVisionStatus(offlineCfg).reason).toContain('联网');
 
-    const dsAuto = cloudConfig({ apiBase: 'https://api.deepseek.com', model: 'deepseek-flash' });
-    expect(isVisionCapable(dsAuto)).toBe(false);
-    expect(getVisionStatus(dsAuto).autoDetected).toBe(false);
+    // DeepSeek-Flash 自动识别为支持识图
+    const dsFlashAuto = cloudConfig({ apiBase: 'https://api.deepseek.com', model: 'deepseek-flash' });
+    expect(isVisionCapable(dsFlashAuto)).toBe(true);
+    expect(getVisionStatus(dsFlashAuto).autoDetected).toBe(true);
+
+    // DeepSeek-Reasoner 自动识别为纯文本
+    const dsReasonerAuto = cloudConfig({ apiBase: 'https://api.deepseek.com', model: 'deepseek-reasoner' });
+    expect(isVisionCapable(dsReasonerAuto)).toBe(false);
+    expect(getVisionStatus(dsReasonerAuto).autoDetected).toBe(false);
 
     // 手动强制开启覆盖纯文本模型（适配中转站自定义名称）
     const dsForcedOn = cloudConfig({
       apiBase: 'https://proxy.example.com/v1',
-      model: 'my-custom-model',
+      model: 'deepseek-chat',
       supportsVision: true
     });
     expect(isVisionCapable(dsForcedOn)).toBe(true);
@@ -149,10 +162,10 @@ describe('supportsVision 启发式检测、手动覆盖与 lab store 联动', ()
     lab.setNetwork(true);
 
     const saved1 = lab.saveCloudProfile({
-      name: '自建中转视觉',
+      name: '自建中转纯文本强开视觉',
       apiBase: 'https://proxy.example.com/v1',
       apiKey: 'sk-custom',
-      model: 'custom-vlm',
+      model: 'deepseek-chat',
       supportsVision: true
     });
     expect(saved1.ok).toBe(true);
@@ -164,7 +177,7 @@ describe('supportsVision 启发式检测、手动覆盖与 lab store 联动', ()
     expect(lab.visionSupported).toBe(false);
     expect(lab.visionReason).toContain('已手动关闭');
 
-    // 传 null 恢复自动识别（custom-vlm 默认不支持）
+    // 传 null 恢复自动识别（deepseek-chat 默认纯文本）
     lab.setSupportsVision(null);
     expect(lab.ai.supportsVision).toBeUndefined();
     expect(lab.visionSupported).toBe(false);
@@ -186,7 +199,7 @@ describe('supportsVision 启发式检测、手动覆盖与 lab store 联动', ()
       id: saved1.profileId,
       apiBase: 'https://proxy.example.com/v1',
       apiKey: 'sk-custom',
-      model: 'custom-vlm',
+      model: 'deepseek-chat',
       supportsVision: true
     }).config;
     expect(back.supportsVision).toBe(true);

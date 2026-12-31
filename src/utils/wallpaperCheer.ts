@@ -209,7 +209,7 @@ export function classifyVisionCheerError(rawError: string): string {
   const msg = String(rawError ?? '').trim();
   if (!msg) return '壁纸识图失败，请稍后重试（原有应援词库未受影响）。';
   if (/(?:image_url|vision|multimodal|image input|does not support image|unsupported.*image|cannot read image|not.*vision)/i.test(msg)) {
-    return '当前云端模型接口不支持图片输入，请在「AI」页面切换支持识图的模型（如 Gemini / GPT-4o / Claude / Qwen-VL）后再试。';
+    return '当前云端模型接口不支持图片输入，请在「AI」页面切换支持识图的模型（如 DeepSeek-Flash / Gemini / GPT-4o / Claude / Qwen-VL）后再试。';
   }
   if (/（400）|\b400\b|（422）|\b422\b/.test(msg)) {
     return `云端接口拒绝了本次识图请求（${msg}），该模型可能不支持多模态图片输入，建议切换支持识图的云端模型重试。`;
