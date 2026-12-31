@@ -2,7 +2,7 @@
 
 一款尊重隐私、支持本地AI的考研单词记忆App
 
-![版本](https://img.shields.io/badge/version-6.2.7-blue)
+![版本](https://img.shields.io/badge/version-6.3.0-blue)
 ![许可证](https://img.shields.io/badge/License-MIT-yellow.svg)
 ![构建状态](https://github.com/ljx2534949565-source/vast-galaxy/actions/workflows/build-apk.yml/badge.svg)
 ![平台](https://img.shields.io/badge/Platform-Android-green)
@@ -10,7 +10,7 @@
 一个面向考研的单词记忆 App。单词、学习进度、错题、壁纸、歌单默认只存在手机本机；AI 助记和音乐播放是可选功能。
 
 - 技术栈：Vue 3 + uni-app（H5）+ Capacitor（安卓壳）
-- 版本：6.2.7（versionCode 60207）· 英语二稳定封箱版（Stable Baseline）
+- 版本：6.3.0（versionCode 60300）· 架构瘦身重构 + 设置页分栏 + 8 项体验修复稳定基线
 - 词库：2192 考研核心高频词（10 Unit / 40 Lesson，支持 v1→v2 旧进度与错题无损迁移）
 - 包名：`com.kaoyan.memory`
 - 最低系统：Android 9（API 28）
@@ -75,6 +75,10 @@ android/            Capacitor 安卓壳
 
 ## 📝 更新日志
 
+- v6.3.0：架构瘦身重构 + 设置页分栏 + 8 项体验修复稳定基线（Phase A3 前黄金稳定版）
+  - **存储拆仓与通用 UI 沉淀（Phase A1）**：按业务域拆分 `storage.ts`（100% 向后兼容）；沉淀 `BackButton / GlassModal / BottomSheet` 通用基础壳组件；合体全屏 `AiPanel` 与半屏 `AiAgentOrb` 对话内核。
+  - **四大巨型模块切片瘦身（Phase A2）**：切片重构 `aiRuntime.ts`、`WordsPanel.vue`、`words.vue`、`exam.vue` 与设置页子卡片，并补齐 uni-app 样式隔离下的子组件样式。
+  - **设置页外观/功能分栏与 8 项体验修复（Phase A2.5）**：设置页拆分为「外观」与「功能」双分栏并将 AI 私教归并入实验室；根治全屏 AI 空态跳动、顶栏白块闪现并优化半屏抽屉可读性等 8 项遗留体验问题。
 - v6.1.5：
   - **修复滑屏显存瓦片撕裂**：移除首页 20+ 张 `.glass-card::before` 伪元素额外合成层与全屏遮罩层，转场期间仅保留纯色变量微补偿，杜绝显存压力导致的画面撕裂。
   - **新增 AI 思考强度切换（5 档）**：支持 `自动 / 关闭 / 轻度 / 标准 / 深度`（DeepSeek 自动映射 `thinking`，其他端点传 `reasoning_effort`，不支持参数时 400 自动回退）；配置弹窗与对话工具栏均可一键切换。
