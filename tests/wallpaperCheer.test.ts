@@ -60,6 +60,8 @@ const {
   WALLPAPER_CHEER_MAX_LINES,
   containsBase64ImageString,
   pickCheerMessage,
+  resolveWallpaperCheerPack,
+  sanitizeWallpaperCheerMap,
   sanitizeWallpaperCheerPack
 } = await import('@/utils/cheer');
 
@@ -298,27 +300,85 @@ describe('generateWallpaperCheerLines 容错、DeepSeek-Flash 识图放行与防
     expect(streamChatMock).toHaveBeenCalledTimes(1);
   });
 
-  it('更换壁纸绝不静默调用 API；指纹变化可检测且手动触发失败时绝不覆盖旧词库', async () => {
-    const settings = useSettingsStore();
-    settings.init();
-    const oldPack = makeSamplePack({ personaName: '旧角色守卫', wallpaperId: 'wp_old_fingerprint' });
-    settings.setWallpaperCheer(oldPack);
+  it('sanitizeWallpaperCheerMap 按 wallpaperId 独立存储多份词库、拦截 Base64 键并自动迁移旧版单对象', () => {
+    const legacy = makeSamplePack({ wallpaperId: 'wp_legacy_1', personaName: '旧单对象角色' });
+    const pack2 = makeSamplePack({ wallpaperId: 'wp_two', personaName: '壁纸二号角色' });
+    const map = sanitizeWallpaperCheerMap(
+      {
+        [FAKE_DATA_URL]: makeSamplePack({ personaName: '非法Base64键' }),
+        wp_two: pack2,
+        wp_empty: { wallpaperId: 'wp_empty', personaName: '空词库', generatedAt: 1, lines: [] }
+      },
+      legacy
+    );
 
-    // 换壁纸严禁发起任何网络请求，且 currentWallpaperMeta 指纹与旧词库不一致（常驻入口可据此提示重新识图）
-    await settings.setBackgroundWarm(FAKE_DATA_URL_2);
-    expect(streamChatMock).not.toHaveBeenCalled();
-    expect(settings.currentWallpaperMeta).not.toBeNull();
-    expect(settings.currentWallpaperMeta!.id).not.toBe(oldPack.wallpaperId);
-
-    // 手动触发但未配置云端 API -> 返回友好错误且旧词库完好无损
-    const failRes = await settings.generateWallpaperCheerFromCurrent();
-    expect(failRes.ok).toBe(false);
-    expect(settings.wallpaperCheer?.personaName).toBe('旧角色守卫');
-    expect(settings.wallpaperCheer?.lines.length).toBe(oldPack.lines.length);
-    expect(streamChatMock).not.toHaveBeenCalled();
+    expect(Object.keys(map).sort()).toEqual(['wp_legacy_1', 'wp_two']);
+    expect(map.wp_legacy_1.personaName).toBe('旧单对象角色');
+    expect(map.wp_two.personaName).toBe('壁纸二号角色');
+    expect(resolveWallpaperCheerPack(map, 'wp_legacy_1')?.personaName).toBe('旧单对象角色');
+    expect(resolveWallpaperCheerPack(map, 'wp_two')?.personaName).toBe('壁纸二号角色');
+    expect(resolveWallpaperCheerPack(map, 'wp_unseen')).toBeNull();
+    expect(containsBase64ImageString(map)).toBe(false);
+    expect(JSON.stringify(map)).not.toMatch(/data:image\//i);
   });
 
-  it('手动触发 1 次识图成功写入纯文本缓存，且 localStorage settings 与 JSON 备份 0 Base64，兼容老备份旧字段静默忽略', async () => {
+  it('更换壁纸绝不静默调用 API；多张历史壁纸独立缓存自动跟随，失败与清空均互不误伤，删壁纸同步清理缓存', async () => {
+    const settings = useSettingsStore();
+    settings.init();
+
+    // 1. 导入壁纸 A 并写入壁纸 A 专属词库
+    await settings.setBackgroundWarm(FAKE_DATA_URL);
+    const wpAId = settings.currentWallpaperMeta!.id;
+    const packA = makeSamplePack({ wallpaperId: wpAId, personaName: '壁纸A守卫' });
+    settings.setWallpaperCheer(packA);
+    expect(settings.wallpaperCheer?.personaName).toBe('壁纸A守卫');
+    expect(settings.cachedWallpaperCheerCount).toBe(1);
+
+    // 2. 换到新壁纸 B：严禁静默调用 API；当前壁纸 B 暂无词库（展示定制按钮），但壁纸 A 词库完整保留！
+    await settings.setBackgroundWarm(FAKE_DATA_URL_2);
+    const wpBId = settings.currentWallpaperMeta!.id;
+    expect(wpBId).not.toBe(wpAId);
+    expect(streamChatMock).not.toHaveBeenCalled();
+    expect(settings.wallpaperCheer).toBeNull();
+    expect(settings.wallpaperCheerMap[wpAId]?.personaName).toBe('壁纸A守卫');
+
+    // 3. 在壁纸 B 手动触发但未配置云端 API -> 失败不覆盖任何已有词库
+    const failRes = await settings.generateWallpaperCheerFromCurrent();
+    expect(failRes.ok).toBe(false);
+    expect(settings.wallpaperCheerMap[wpAId]?.personaName).toBe('壁纸A守卫');
+    expect(streamChatMock).not.toHaveBeenCalled();
+
+    // 4. 为壁纸 B 写入专属词库 -> 两张壁纸独立共存
+    const packB = makeSamplePack({ wallpaperId: wpBId, personaName: '壁纸B搭子' });
+    settings.setWallpaperCheer(packB);
+    expect(settings.wallpaperCheer?.personaName).toBe('壁纸B搭子');
+    expect(settings.cachedWallpaperCheerCount).toBe(2);
+
+    // 5. 在历史壁纸 A ↔ B 之间自由切换 -> 专属词库自动即时跟随，0 API 调用
+    await settings.selectWallpaper(wpAId);
+    expect(settings.wallpaperCheer?.personaName).toBe('壁纸A守卫');
+    expect(settings.cheerConfig.wallpaperCheer?.personaName).toBe('壁纸A守卫');
+    await settings.selectWallpaper(wpBId);
+    expect(settings.wallpaperCheer?.personaName).toBe('壁纸B搭子');
+    expect(settings.cheerConfig.wallpaperCheer?.personaName).toBe('壁纸B搭子');
+    expect(streamChatMock).not.toHaveBeenCalled();
+
+    // 6. 仅清空当前壁纸 B 的词库 -> 壁纸 A 缓存完好无损
+    settings.clearWallpaperCheer();
+    expect(settings.wallpaperCheer).toBeNull();
+    expect(settings.wallpaperCheerMap[wpAId]?.personaName).toBe('壁纸A守卫');
+    expect(settings.cachedWallpaperCheerCount).toBe(1);
+
+    // 7. 再次给壁纸 B 写入词库后，删除历史壁纸 A -> 同步清理壁纸 A 缓存，不影响壁纸 B
+    settings.setWallpaperCheer(packB);
+    expect(settings.cachedWallpaperCheerCount).toBe(2);
+    await settings.deleteWallpaper(wpAId);
+    expect(settings.wallpaperCheerMap[wpAId]).toBeUndefined();
+    expect(settings.wallpaperCheerMap[wpBId]?.personaName).toBe('壁纸B搭子');
+    expect(settings.cachedWallpaperCheerCount).toBe(1);
+  });
+
+  it('手动触发 1 次识图成功写入多壁纸字典缓存，0 Base64，兼容老单对象 localStorage 与 JSON 备份往返', async () => {
     streamChatMock.mockResolvedValueOnce({
       ok: true,
       text: JSON.stringify({
@@ -334,6 +394,7 @@ describe('generateWallpaperCheerLines 容错、DeepSeek-Flash 识图放行与防
     const settings = useSettingsStore();
     settings.init();
     await settings.setBackgroundWarm(FAKE_DATA_URL);
+    const wp1Id = settings.currentWallpaperMeta!.id;
 
     // 配置云端识图模型
     const { useLabStore } = await import('@/stores/lab');
@@ -348,46 +409,68 @@ describe('generateWallpaperCheerLines 容错、DeepSeek-Flash 识图放行与防
     expect(res.personaName).toBe('星河橘猫');
     expect(streamChatMock).toHaveBeenCalledTimes(1);
 
+    // 再为第二张壁纸写入独立词库，验证多份字典一起备份往返
+    await settings.setBackgroundWarm(FAKE_DATA_URL_2);
+    const wp2Id = settings.currentWallpaperMeta!.id;
+    settings.setWallpaperCheer(makeSamplePack({ wallpaperId: wp2Id, personaName: '夜空星使' }));
+
+    // 切回壁纸 1 删除单条台词，不影响壁纸 2
+    await settings.selectWallpaper(wp1Id);
+    const firstId = settings.wallpaperCheer!.lines[0].id;
+    settings.removeWallpaperCheerLine(firstId);
+    expect(settings.wallpaperCheer!.lines.length).toBe(15);
+    expect(settings.wallpaperCheerMap[wp2Id]?.personaName).toBe('夜空星使');
+
     // 守卫断言：STORAGE_KEYS.settings 中严禁出现任何 Base64 图片
     const storedSettings = bucket.get(STORAGE_KEYS.settings);
     expect(containsBase64ImageString(storedSettings)).toBe(false);
     expect(JSON.stringify(storedSettings)).not.toMatch(/data:image\//i);
 
-    // 删除单条台词
-    const firstId = settings.wallpaperCheer!.lines[0].id;
-    settings.removeWallpaperCheerLine(firstId);
-    expect(settings.wallpaperCheer!.lines.length).toBe(15);
-
-    // 导出 JSON 备份：0 Base64，不含已砍掉的临时预设字段，可完整往返恢复
+    // 导出 JSON 备份：0 Base64，包含完整多壁纸 wallpaperCheerMap，不含已砍掉的旧字段，可完整往返恢复
     const exported = exportBackup();
     expect(exported).not.toMatch(/data:image\//i);
     const parsedExport = JSON.parse(exported);
     expect('cheerStyle' in parsedExport.data.settings).toBe(false);
     expect('cheerCustom' in parsedExport.data.settings).toBe(false);
     expect('cheerSourceMode' in parsedExport.data.settings).toBe(false);
+    expect(Object.keys(parsedExport.data.settings.wallpaperCheerMap).sort()).toEqual([wp1Id, wp2Id].sort());
 
     bucket.clear();
     initStorage();
     importBackup(exported);
     const restored = getSettings();
-    expect(restored.wallpaperCheer?.personaName).toBe('星河橘猫');
-    expect(restored.wallpaperCheer?.lines.length).toBe(15);
+    expect(restored.wallpaperCheerMap[wp1Id]?.personaName).toBe('星河橘猫');
+    expect(restored.wallpaperCheerMap[wp1Id]?.lines.length).toBe(15);
+    expect(restored.wallpaperCheerMap[wp2Id]?.personaName).toBe('夜空星使');
 
-    // 导入含老字段（cheerStyle / cheerCustom / cheerSourceMode）的老备份：无报错静默忽略
+    // 兼容旧版单对象备份（只有 wallpaperCheer、没有 wallpaperCheerMap）：自动迁移进 wallpaperCheerMap
+    const legacySinglePackBackup = JSON.parse(exported);
+    delete legacySinglePackBackup.data.settings.wallpaperCheerMap;
+    legacySinglePackBackup.data.settings.wallpaperCheer = makeSamplePack({
+      wallpaperId: 'wp_legacy_single',
+      personaName: '单对象老备份角色'
+    });
+    importBackup(JSON.stringify(legacySinglePackBackup));
+    const afterSingle = getSettings();
+    expect(afterSingle.wallpaperCheerMap.wp_legacy_single?.personaName).toBe('单对象老备份角色');
+
+    // 兼容更早不含 wallpaperCheer / wallpaperCheerMap 且带老字段的备份：无报错静默忽略并保留本机词库
     const legacyWithOldFields = JSON.parse(exported);
     legacyWithOldFields.data.settings.cheerStyle = 'catgirl';
     legacyWithOldFields.data.settings.cheerCustom = { combo: '旧台词', record: '', stumble: '', streak: '' };
     legacyWithOldFields.data.settings.cheerSourceMode = 'mixed';
     delete legacyWithOldFields.data.settings.wallpaperCheer;
+    delete legacyWithOldFields.data.settings.wallpaperCheerMap;
     saveSettings({
       ...getSettings(),
-      wallpaperCheer: makeSamplePack()
+      wallpaperCheer: makeSamplePack(),
+      wallpaperCheerMap: { wp_demo_001: makeSamplePack() }
     });
     expect(() => importBackup(JSON.stringify(legacyWithOldFields))).not.toThrow();
     const afterLegacy = getSettings();
     expect('cheerStyle' in afterLegacy).toBe(false);
     expect('cheerCustom' in afterLegacy).toBe(false);
     expect('cheerSourceMode' in afterLegacy).toBe(false);
-    expect(afterLegacy.wallpaperCheer?.personaName).toBe('芙宁娜');
+    expect(afterLegacy.wallpaperCheerMap.wp_demo_001?.personaName).toBe('芙宁娜');
   });
 });

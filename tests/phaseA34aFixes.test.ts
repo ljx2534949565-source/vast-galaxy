@@ -114,19 +114,23 @@ describe('Phase A3-4a 五项旗舰 UI 颜值统一、布局重构与触感对齐
     expect(wordRow).toContain('html.glass-off .words-page .row-note-editor');
   });
 
-  it('3. 设置页顶栏常驻吸顶（兼容 var(--pad-t) 安全区与防遮挡顶距），切页平滑回到顶部', () => {
+  it('3. 设置页顶栏常驻吸顶（无界渐变羽化遮罩、兼容 var(--pad-t) 安全区），外观/功能双页独立记忆滚动位置', () => {
     const settingsPage = readSrc('src/pages/settings/settings.vue');
 
     expect(settingsPage).toContain('class="settings-head"');
     expect(settingsPage).toContain('class="page-content settings-body"');
     expect(settingsPage).toMatch(/\.settings-head\s*\{[^}]*position:\s*fixed;[^}]*top:\s*0;[^}]*var\(--pad-t/s);
+    expect(settingsPage).toMatch(/\.settings-head\s*\{[^}]*border-bottom:\s*0;/s);
+    expect(settingsPage).toMatch(/\.settings-head::before\s*\{[^}]*background:\s*var\(--head-veil\);[^}]*mask-image:\s*linear-gradient\(/s);
     expect(settingsPage).toMatch(/\.settings-body\s*\{[^}]*padding-top:\s*108rpx;/s);
-    expect(settingsPage).toContain('scrollToSettingsTop');
-    expect(settingsPage).toContain("behavior: 'smooth'");
-    expect(settingsPage).toContain('html[data-theme="dark"] .settings-page .settings-head');
-    expect(settingsPage).toContain('html.glass-liquid .settings-page .settings-head');
-    expect(settingsPage).toContain('html.glass-off .settings-page .settings-head');
-    // 严格遵守红线：settings-head 仅对 ::after 阴影层做 opacity 过渡，绝不对 backdrop-filter 做过渡
+    expect(settingsPage).toContain('tabScrollY');
+    expect(settingsPage).toContain('applySettingsScrollInstant');
+    expect(settingsPage).toContain("behavior: 'auto'");
+    expect(settingsPage).not.toContain("behavior: 'smooth'");
+    expect(settingsPage).toContain('html[data-theme="dark"] .settings-page .settings-head::before');
+    expect(settingsPage).toContain('html.glass-liquid .settings-page .settings-head::before');
+    expect(settingsPage).toContain('html.glass-off .settings-page .settings-head::before');
+    // 严格遵守红线：settings-head 仅对 ::before 渐变层做 opacity 过渡，绝不对 backdrop-filter 做过渡
     expect(settingsPage).not.toMatch(/transition\s*:[^;]*(?:backdrop-filter|border-radius|\bfilter\b)/i);
   });
 
