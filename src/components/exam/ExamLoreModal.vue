@@ -15,7 +15,7 @@
     panel-class="exam-lore-card glass-card"
     overlay-id="exam-lore-manager"
     :back-priority="385"
-    back-scope="page"
+    :back-scope="resolvedBackScope"
     :intercept-back="false"
     data-no-bounce
     @close="closeManager"
@@ -26,7 +26,7 @@
           <text class="exam-lore-title">角色设定卡</text>
           <text class="exam-lore-count-pill">{{ loreCards.length }}</text>
         </view>
-        <text class="exam-lore-sub">管理本地缓存与手动创建的角色/世界观背景，出题时自动注入</text>
+        <text class="exam-lore-sub">{{ resolvedSubtitle }}</text>
       </view>
       <view class="exam-lore-head-actions">
         <button
@@ -124,7 +124,7 @@
               @click="emit('use-card', card)"
             >
               <AppIcon name="sparkles" :size="12" />
-              <text>用它出题</text>
+              <text>{{ resolvedActionLabel }}</text>
             </button>
             <button
               class="exam-mini-btn"
@@ -160,7 +160,17 @@ const props = defineProps<{
   loreCards: LoreCard[];
   highlightId?: string;
   generating: boolean;
+  actionLabel?: string;
+  subtitle?: string;
+  backScope?: 'page' | 'global';
+  openCreateOnShow?: boolean;
 }>();
+
+const resolvedActionLabel = computed(() => props.actionLabel?.trim() || '用它出题');
+const resolvedSubtitle = computed(
+  () => props.subtitle?.trim() || '管理本地缓存与手动创建的角色/世界观背景，出题时自动注入'
+);
+const resolvedBackScope = computed<'page' | 'global'>(() => props.backScope === 'global' ? 'global' : 'page');
 
 const emit = defineEmits<{
   'close': [];
@@ -210,7 +220,12 @@ watch(
     if (val) {
       loreFilterQuery.value = '';
       localHighlightId.value = props.highlightId || '';
-      closeForm();
+      if (props.openCreateOnShow) {
+        resetForm();
+        loreFormOpen.value = true;
+      } else {
+        closeForm();
+      }
     }
   }
 );
@@ -227,6 +242,7 @@ watch(
   }
 );
 
+const overlayId = `exam-lore-manager-${Math.random().toString(36).slice(2, 8)}`;
 useBackOverlay(
   () => props.open,
   () => {
@@ -236,7 +252,7 @@ useBackOverlay(
     }
     closeManager();
   },
-  { id: 'exam-lore-manager', priority: 385, scope: 'page' }
+  { id: overlayId, priority: 385, scope: props.backScope === 'global' ? 'global' : 'page' }
 );
 
 function toggleCreateForm() {

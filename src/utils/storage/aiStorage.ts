@@ -1,6 +1,8 @@
 import {
   STORY_HISTORY_LIMIT,
   normalizeStoryStyle,
+  sanitizeStoryLoreIds,
+  sanitizeStoryLoreNames,
   type StoryRecord,
   type StoryStyle
 } from '../storyTheater';
@@ -36,6 +38,8 @@ export interface FavoriteStoryItem {
   words: string[];
   content: string;
   favoritedAt: number;
+  loreCardIds?: string[];
+  loreNames?: string[];
 }
 
 const FAVORITE_META_MAX = 120;
@@ -75,13 +79,17 @@ export function sanitizeStoryHistory(value: unknown): StoryRecord[] {
         if (typeof w === 'string' && w.trim()) words.push(w.trim());
       }
     }
+    const loreCardIds = sanitizeStoryLoreIds(item.loreCardIds);
+    const loreNames = sanitizeStoryLoreNames(item.loreNames);
     clean.push({
       id,
       createdAt,
       style: normalizeStoryStyle(item.style),
       wordIds,
       words,
-      content
+      content,
+      ...(loreCardIds.length ? { loreCardIds } : {}),
+      ...(loreNames.length ? { loreNames } : {})
     });
   }
   clean.sort((a, b) => b.createdAt - a.createdAt);
@@ -207,6 +215,8 @@ export function sanitizeFavoriteStories(value: unknown): FavoriteStoryItem[] {
         if (typeof w === 'string' && w.trim()) words.push(w.trim());
       }
     }
+    const loreCardIds = sanitizeStoryLoreIds(item.loreCardIds);
+    const loreNames = sanitizeStoryLoreNames(item.loreNames);
     clean.push({
       id,
       createdAt,
@@ -214,7 +224,9 @@ export function sanitizeFavoriteStories(value: unknown): FavoriteStoryItem[] {
       wordIds,
       words,
       content,
-      favoritedAt
+      favoritedAt,
+      ...(loreCardIds.length ? { loreCardIds } : {}),
+      ...(loreNames.length ? { loreNames } : {})
     });
   }
   clean.sort((a, b) => (b.favoritedAt - a.favoritedAt) || (b.createdAt - a.createdAt));

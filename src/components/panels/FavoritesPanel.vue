@@ -355,6 +355,11 @@
           <view class="fav-rich-head">
             <view class="fav-badges">
               <text class="fav-story-badge">{{ entry.styleLabel }}</text>
+              <text
+                v-for="roleName in (entry.item.loreNames || [])"
+                :key="`${entry.item.id}-role-${roleName}`"
+                class="fav-story-role-tag"
+              >🎭 {{ roleName }}</text>
               <text class="fav-loc-badge">{{ entry.item.words.length || entry.targetWords.length }} 词</text>
               <text class="fav-time-text">{{ formatTime(entry.item.favoritedAt) }}</text>
             </view>
@@ -1690,6 +1695,15 @@ onBeforeUnmount(() => {
   font-size: 19rpx;
   font-weight: 740;
 }
+.fav-story-role-tag {
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.30);
+  background: rgba(var(--accent-rgb), 0.10);
+  color: var(--accent-ink);
+  font-size: 18rpx;
+  font-weight: 680;
+}
 .fav-time-text {
   color: var(--text-secondary);
   font-size: 18rpx;
@@ -2465,6 +2479,8 @@ html.has-photo.photo-dark .favorites-panel .fav-mini-btn.is-del {
 }
 html[data-theme="dark"] .favorites-panel .fav-story-badge,
 html.has-photo.photo-dark .favorites-panel .fav-story-badge,
+html[data-theme="dark"] .favorites-panel .fav-story-role-tag,
+html.has-photo.photo-dark .favorites-panel .fav-story-role-tag,
 html[data-theme="dark"] .favorites-panel .fav-story-word-hit,
 html.has-photo.photo-dark .favorites-panel .fav-story-word-hit,
 html[data-theme="dark"] .favorites-panel .fav-story-chip,

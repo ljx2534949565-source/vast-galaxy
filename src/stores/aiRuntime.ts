@@ -46,9 +46,13 @@ import {
   buildStoryPrompt,
   normalizeStoryStyle,
   pickStoryWords,
+  resolveStoryLoreCards,
+  sanitizeStoryLoreIds,
+  STORY_MAX_LORE_CARDS,
   type StoryRecord,
   type StoryStyle
 } from '@/utils/storyTheater';
+import type { LoreCard } from '@/utils/examStudio';
 
 import {
   CLOUD_FOLLOWUP_TIMEOUT_MS,
@@ -140,6 +144,7 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
     storyStreamText: '',
     storyError: '',
     storyStyle: 'catgirl' as StoryStyle,
+    storySelectedLoreIds: [] as string[],
     storyWordPool: [] as WordItem[],
     storyPreviousWordIds: [] as number[],
     storyCurrent: null as StoryRecord | null,
@@ -1263,6 +1268,31 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       this.storyStyle = normalizeStoryStyle(style);
       this.storyError = '';
     },
+    setStoryLoreIds(ids: readonly string[]) {
+      this.storySelectedLoreIds = sanitizeStoryLoreIds(ids);
+    },
+    toggleStoryLoreId(id: string): { selected: boolean; limited?: boolean } {
+      const clean = typeof id === 'string' ? id.trim() : '';
+      if (!clean) return { selected: false };
+      if (this.storySelectedLoreIds.includes(clean)) {
+        this.storySelectedLoreIds = this.storySelectedLoreIds.filter((item) => item !== clean);
+        return { selected: false };
+      }
+      if (this.storySelectedLoreIds.length >= STORY_MAX_LORE_CARDS) {
+        return { selected: false, limited: true };
+      }
+      this.storySelectedLoreIds = [...this.storySelectedLoreIds, clean];
+      return { selected: true };
+    },
+    clearStoryLoreIds() {
+      this.storySelectedLoreIds = [];
+    },
+    pruneStoryLoreIds(validIds: ReadonlySet<string>) {
+      const next = this.storySelectedLoreIds.filter((id) => validIds.has(id));
+      if (next.length !== this.storySelectedLoreIds.length) {
+        this.storySelectedLoreIds = next;
+      }
+    },
     refreshStoryWords(seedWords?: WordItem[]): WordItem[] {
       const progress = useProgressStore();
       if (!progress.loaded) progress.init();
@@ -1308,7 +1338,7 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
     async generateStory(
       words?: WordItem[],
       style?: StoryStyle,
-      options?: { engine?: 'cloud' | 'local' }
+      options?: { engine?: 'cloud' | 'local'; loreCards?: LoreCard[] }
     ): Promise<StoryRecord | null> {
       this.init();
       if (this.storyRunning) return null;
@@ -1335,6 +1365,16 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       this.storyWordPool = targetWords;
       this.storyPreviousWordIds = targetWords.map((w) => w.id);
 
+      let selectedLoreCards: LoreCard[] = [];
+      if (Array.isArray(options?.loreCards)) {
+        selectedLoreCards = options.loreCards.slice(0, STORY_MAX_LORE_CARDS);
+      } else if (this.storySelectedLoreIds.length > 0) {
+        const exam = useExamStore();
+        if (!exam.loaded) exam.init();
+        selectedLoreCards = resolveStoryLoreCards(this.storySelectedLoreIds, exam.loreCards);
+        this.pruneStoryLoreIds(new Set(exam.loreCards.map((c) => c.id)));
+      }
+
       const engine: 'cloud' | 'local' = options?.engine
         ? (options.engine === 'cloud' && cloudOk ? 'cloud' : options.engine === 'local' && localOk ? 'local' : (cloudOk ? 'cloud' : 'local'))
         : this.activeStoryEngine;
@@ -1345,7 +1385,9 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
       this.storyStreamText = '';
       this.storyRunning = true;
 
-      const built = buildStoryPrompt(targetWords, currentStyle);
+      const built = buildStoryPrompt(targetWords, currentStyle, selectedLoreCards);
+      const loreCardIds = selectedLoreCards.map((c) => c.id);
+      const loreNames = selectedLoreCards.map((c) => c.keyword);
       let created: StoryRecord | null = null;
 
       try {
@@ -1390,7 +1432,9 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
             wordIds: targetWords.map((w) => w.id),
             words: targetWords.map((w) => w.word),
             content: finalText,
-            createdAt: Date.now()
+            createdAt: Date.now(),
+            ...(loreCardIds.length ? { loreCardIds } : {}),
+            ...(loreNames.length ? { loreNames } : {})
           };
           appendStoryRecord(record);
           this.storyCurrent = record;

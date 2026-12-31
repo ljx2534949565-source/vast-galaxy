@@ -369,7 +369,14 @@
 
             <view v-if="activeStoryText || aiRuntime.storyRunning" class="aao-story-card">
               <view class="aao-story-card-head">
-                <text class="aao-story-style-tag">{{ storyStyleLabel(aiRuntime.storyStyle) }}</text>
+                <view class="aao-story-head-tags">
+                  <text class="aao-story-style-tag">{{ storyStyleLabel(aiRuntime.storyStyle) }}</text>
+                  <text
+                    v-for="roleName in activeStoryLoreNames"
+                    :key="`orb-cur-${roleName}`"
+                    class="aao-story-role-tag"
+                  >🎭 {{ roleName }}</text>
+                </view>
                 <text v-if="aiRuntime.storyRunning" class="aao-story-streaming">创作中…</text>
                 <view v-else-if="activeStoryText" class="aao-story-card-acts">
                   <button
@@ -459,6 +466,11 @@
               >
                 <view class="aao-hist-head" @click="toggleHistoryItem(rec.id)">
                   <text class="aao-story-style-tag">{{ storyStyleLabel(rec.style) }}</text>
+                  <text
+                    v-for="roleName in (rec.loreNames || [])"
+                    :key="`orb-h-${rec.id}-${roleName}`"
+                    class="aao-story-role-tag"
+                  >🎭 {{ roleName }}</text>
                   <text class="aao-hist-preview">{{ previewStory(rec.content) }}</text>
                 </view>
                 <view v-if="expandedHistoryId === rec.id" class="aao-hist-body">
@@ -535,6 +547,7 @@ import {
   STORY_STYLE_OPTIONS,
   buildStoryPrompt,
   parseStorySegments,
+  resolveStoryLoreCards,
   type StoryRecord,
   type StoryStyle
 } from '@/utils/storyTheater';
@@ -827,16 +840,38 @@ function refreshStoryBatch() {
   aiRuntime.refreshStoryWords();
 }
 
+const activeStoryLoreCards = computed(() =>
+  resolveStoryLoreCards(aiRuntime.storySelectedLoreIds, exam.loreCards)
+);
+
+const activeStoryLoreNames = computed<string[]>(() => {
+  if (aiRuntime.storyRunning) {
+    return activeStoryLoreCards.value.map((c) => c.keyword);
+  }
+  const cur = aiRuntime.storyCurrent;
+  if (cur && cur.content.trim() === activeStoryText.value.trim() && Array.isArray(cur.loreNames)) {
+    return cur.loreNames;
+  }
+  return activeStoryLoreCards.value.map((c) => c.keyword);
+});
+
 function startStoryGen() {
   selectedStoryWords.value = [];
+  if (!exam.loaded) exam.init();
   void aiRuntime.generateStory([...aiRuntime.storyWordPool], aiRuntime.storyStyle, {
-    engine: activeStoryEngine.value
+    engine: activeStoryEngine.value,
+    loreCards: resolveStoryLoreCards(aiRuntime.storySelectedLoreIds, exam.loreCards)
   });
 }
 
 function copyStoryPrompt() {
   if (!aiRuntime.storyWordPool.length) return;
-  const built = buildStoryPrompt(aiRuntime.storyWordPool, aiRuntime.storyStyle);
+  if (!exam.loaded) exam.init();
+  const built = buildStoryPrompt(
+    aiRuntime.storyWordPool,
+    aiRuntime.storyStyle,
+    resolveStoryLoreCards(aiRuntime.storySelectedLoreIds, exam.loreCards)
+  );
   void chatShared.copyPlainText(built.combinedPrompt, 'Prompt 已复制');
 }
 
@@ -1998,7 +2033,9 @@ onBeforeUnmount(() => {
 .aao-story-err-text { color: var(--danger); font-size: 20rpx; }
 .aao-story-card { padding: 16rpx; border-radius: 18rpx; border: 1rpx solid var(--line); background: var(--surface-soft); display: flex; flex-direction: column; gap: 10rpx; }
 .aao-story-card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8rpx; }
-.aao-story-style-tag { padding: 3rpx 10rpx; border-radius: 999rpx; background: rgba(var(--accent-rgb), 0.14); color: var(--accent-ink); font-size: 18rpx; font-weight: 720; }
+.aao-story-head-tags { display: flex; align-items: center; flex-wrap: wrap; gap: 6rpx; min-width: 0; }
+.aao-story-style-tag { padding: 3rpx 10rpx; border-radius: 999rpx; background: rgba(var(--accent-rgb), 0.14); color: var(--accent-ink); font-size: 18rpx; font-weight: 720; flex: 0 0 auto; }
+.aao-story-role-tag { padding: 2rpx 9rpx; border-radius: 999rpx; border: 1rpx solid rgba(var(--accent-rgb), 0.28); background: rgba(var(--accent-rgb), 0.08); color: var(--accent-ink); font-size: 17rpx; font-weight: 660; flex: 0 0 auto; }
 .aao-story-streaming { color: var(--accent-ink); font-size: 19rpx; font-weight: 680; }
 .aao-story-card-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 6rpx; }
 .aao-story-body { color: var(--text); font-size: 23rpx; line-height: 1.75; white-space: pre-wrap; word-break: break-word; }
