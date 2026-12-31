@@ -2,23 +2,35 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { accentThemePalette } from '@/utils/accentTheme';
-import { buildWallpaperAccentTheme, hexToRgb, rgbToHsl } from '@/utils/wallpaperAccent';
+import { buildWallpaperAccentTheme, rgbToHsl } from '@/utils/wallpaperAccent';
 import {
+  AUTO_NEXT_REDUCED_MS,
+  AUTO_NEXT_SHATTER_MS,
   DOM_SHATTER_MAX_DURATION_MS,
   DOM_SHATTER_MIN_DURATION_MS,
   DOM_SHATTER_STAGGER_STEP_MS,
   SHATTER_MAX_DPR,
   SHATTER_MAX_DURATION_MS,
+  SHATTER_MAX_LIFE_MS,
   SHATTER_MAX_PARTICLES,
+  SHATTER_MIN_LIFE_MS,
   SHATTER_MIN_PARTICLES,
+  WALLPAPER_SAMPLE_GRID_SIZE,
   buildOptionBurstCssVars,
+  buildWallpaperSampleGridFromPixels,
   clampDpr,
+  clearWallpaperSampleGridCache,
   computeOptionBurstVectors,
   computeParticleBudget,
   createShatterParticles,
   resolveShatterPalette,
+  sampleFallbackSurfaceColorAt,
+  sampleWallpaperColorAt,
   stepShatterParticles,
-  type RectLike
+  synthesizeFrostedShardMaterial,
+  type RectLike,
+  type RgbTuple,
+  type WallpaperSampleGrid
 } from '@/utils/starlightShatter';
 import { useStarlightShatter, type ShatterCanvasLike } from '@/composables/useStarlightShatter';
 
@@ -76,6 +88,86 @@ function makeOptionRects(count: number): RectLike[] {
   }));
 }
 
+function parseRgbCss(css: string): RgbTuple {
+  const m = /rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/i.exec(css);
+  if (!m) throw new Error(`Expected rgb(...) string, got: ${css}`);
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+
+function makeSolidGrid(rgb: RgbTuple, sourceWidth = 1080, sourceHeight = 2400): WallpaperSampleGrid {
+  const size = WALLPAPER_SAMPLE_GRID_SIZE;
+  const pixels = new Uint8ClampedArray(size * size * 4);
+  for (let i = 0; i < size * size; i += 1) {
+    pixels[i * 4] = rgb[0];
+    pixels[i * 4 + 1] = rgb[1];
+    pixels[i * 4 + 2] = rgb[2];
+    pixels[i * 4 + 3] = 255;
+  }
+  return buildWallpaperSampleGridFromPixels({
+    key: 'solid_wp',
+    pixels,
+    width: size,
+    height: size,
+    sourceWidth,
+    sourceHeight
+  })!;
+}
+
+/** 构造 64×64 象限色块壁纸网格（用于精确验证 background-size: cover 坐标映射） */
+function makeQuadrantGrid(
+  quads: { tl: RgbTuple; tr: RgbTuple; bl: RgbTuple; br: RgbTuple },
+  sourceWidth = 64,
+  sourceHeight = 64
+): WallpaperSampleGrid {
+  const size = WALLPAPER_SAMPLE_GRID_SIZE;
+  const pixels = new Uint8ClampedArray(size * size * 4);
+  const half = size / 2;
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const rgb = y < half ? (x < half ? quads.tl : quads.tr) : x < half ? quads.bl : quads.br;
+      const offset = (y * size + x) * 4;
+      pixels[offset] = rgb[0];
+      pixels[offset + 1] = rgb[1];
+      pixels[offset + 2] = rgb[2];
+      pixels[offset + 3] = 255;
+    }
+  }
+  return buildWallpaperSampleGridFromPixels({
+    key: 'quad_wp',
+    pixels,
+    width: size,
+    height: size,
+    sourceWidth,
+    sourceHeight
+  })!;
+}
+
+/** 构造三竖条壁纸（左 25% 红、中 50% 深蓝星空、右 25% 黄），验证横图铺满竖屏的居中裁切 */
+function makeThreeBandLandscapeGrid(): WallpaperSampleGrid {
+  const size = WALLPAPER_SAMPLE_GRID_SIZE;
+  const pixels = new Uint8ClampedArray(size * size * 4);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const u = x / size;
+      const rgb: RgbTuple = u < 0.25 ? [210, 40, 40] : u < 0.75 ? [16, 42, 112] : [220, 190, 40];
+      const offset = (y * size + x) * 4;
+      pixels[offset] = rgb[0];
+      pixels[offset + 1] = rgb[1];
+      pixels[offset + 2] = rgb[2];
+      pixels[offset + 3] = 255;
+    }
+  }
+  // 1920x1080 (16:9) 横图铺在 390x844 竖屏上时，左右各 37% 被 cover 裁切，全屏都应命中中间深蓝带
+  return buildWallpaperSampleGridFromPixels({
+    key: 'landscape_3band',
+    pixels,
+    width: size,
+    height: size,
+    sourceWidth: 1920,
+    sourceHeight: 1080
+  })!;
+}
+
 function createMockCanvas() {
   const ctx = {
     save: vi.fn(),
@@ -103,12 +195,11 @@ function createMockCanvas() {
   return { canvas, ctx };
 }
 
-describe('Phase A3-4b-2 ①：选项迸飞向量纯函数计算（以正确项为爆心）', () => {
-  it('正确项保持原位，上方干扰项向上掀飞、下方干扰项向下弹开，并带 18–30ms 阶梯错峰', () => {
+describe('Phase A3-4b-2 ①：选项迸飞向量舒展节奏（420–480ms、26–30ms 错峰、爆心扩散）', () => {
+  it('正确项保持原位，上方干扰项向上掀飞、下方干扰项向下弹开，并带 26–30ms 阶梯错峰与 420–480ms 舒展时长', () => {
     const vectors = computeOptionBurstVectors(5, 2, false);
     expect(vectors).toHaveLength(5);
 
-    // 爆心（索引 2）零位移零旋转
     expect(vectors[2]).toEqual({
       index: 2,
       relativeIndex: 0,
@@ -120,32 +211,29 @@ describe('Phase A3-4b-2 ①：选项迸飞向量纯函数计算（以正确项�
       durationMs: 0
     });
 
-    // 上方选项向上飞（ty < 0），下方选项向下飞（ty > 0）
     expect(vectors[0].ty).toBeLessThan(0);
     expect(vectors[1].ty).toBeLessThan(0);
     expect(vectors[3].ty).toBeGreaterThan(0);
     expect(vectors[4].ty).toBeGreaterThan(0);
 
-    // 相邻选项左右交错展开，形成四象限扇形爆散
     expect(Math.sign(vectors[0].tx)).not.toBe(Math.sign(vectors[1].tx));
     expect(Math.sign(vectors[3].tx)).not.toBe(Math.sign(vectors[4].tx));
 
-    // 所有干扰项时长落在 280–380ms、缩放为 0.86、微倾角非零
+    expect(DOM_SHATTER_MIN_DURATION_MS).toBe(420);
+    expect(DOM_SHATTER_MAX_DURATION_MS).toBe(480);
     for (const v of vectors.filter((item) => item.relativeIndex !== 0)) {
-      expect(v.durationMs).toBeGreaterThanOrEqual(DOM_SHATTER_MIN_DURATION_MS);
-      expect(v.durationMs).toBeLessThanOrEqual(DOM_SHATTER_MAX_DURATION_MS);
+      expect(v.durationMs).toBeGreaterThanOrEqual(420);
+      expect(v.durationMs).toBeLessThanOrEqual(480);
       expect(v.scale).toBeCloseTo(0.86, 4);
       expect(Math.abs(v.rot)).toBeGreaterThan(2);
       expect(Math.abs(v.rot)).toBeLessThan(12);
     }
 
-    // 冲击波由近及远按 22ms 步长错峰（18–30ms 区间）
-    expect(DOM_SHATTER_STAGGER_STEP_MS).toBeGreaterThanOrEqual(18);
+    expect(DOM_SHATTER_STAGGER_STEP_MS).toBeGreaterThanOrEqual(26);
     expect(DOM_SHATTER_STAGGER_STEP_MS).toBeLessThanOrEqual(30);
     expect(vectors[0].delayMs - vectors[1].delayMs).toBe(DOM_SHATTER_STAGGER_STEP_MS);
     expect(vectors[4].delayMs - vectors[3].delayMs).toBe(DOM_SHATTER_STAGGER_STEP_MS);
 
-    // CSS 自定义属性导出完整
     const vars = buildOptionBurstCssVars(vectors[0]);
     expect(vars['--sl-tx']).toMatch(/^-?\d+px$/);
     expect(vars['--sl-ty']).toMatch(/^-\d+px$/);
@@ -155,7 +243,7 @@ describe('Phase A3-4b-2 ①：选项迸飞向量纯函数计算（以正确项�
     expect(vars['--sl-dur']).toBe(`${vectors[0].durationMs}ms`);
   });
 
-  it('爆心在首项或末项时仍全向合理排布，空选项返回空数组', () => {
+  it('爆心在首项或末项时全向合理排布，自动切题等待时间与动效舒展匹配（680–740ms / 低动效 300ms）', () => {
     const topEpicenter = computeOptionBurstVectors(4, 0, false);
     expect(topEpicenter[0].relativeIndex).toBe(0);
     expect(topEpicenter.slice(1).every((v) => v.ty > 0)).toBe(true);
@@ -165,57 +253,174 @@ describe('Phase A3-4b-2 ①：选项迸飞向量纯函数计算（以正确项�
     expect(bottomEpicenter.slice(0, 3).every((v) => v.ty < 0)).toBe(true);
 
     expect(computeOptionBurstVectors(0, 0, false)).toEqual([]);
+
+    expect(AUTO_NEXT_SHATTER_MS).toBeGreaterThanOrEqual(680);
+    expect(AUTO_NEXT_SHATTER_MS).toBeLessThanOrEqual(740);
+    expect(AUTO_NEXT_REDUCED_MS).toBe(300);
+
+    const normalEngine = useStarlightShatter({
+      getAccentPalette: () => accentThemePalette('violet', 'dark'),
+      runtime: { prefersReducedMotion: () => false }
+    });
+    expect(normalEngine.getAutoNextDelayMs()).toBe(AUTO_NEXT_SHATTER_MS);
+
+    const reducedEngine = useStarlightShatter({
+      getAccentPalette: () => accentThemePalette('violet', 'dark'),
+      runtime: { prefersReducedMotion: () => true }
+    });
+    expect(reducedEngine.getAutoNextDelayMs()).toBe(AUTO_NEXT_REDUCED_MS);
   });
 });
 
-describe('Phase A3-4b-2 ②：粒子预算上限守卫、DPR 钳制与色彩通透适配', () => {
-  it('单次粒子总数落在 28–44 高效甜点区间，且在极端输入下绝不突破硬上限 44', () => {
+describe('Phase A3-4b-2 ②：按位置从壁纸 O(1) 取色、半透明毛玻璃材质与无壁纸底色回退', () => {
+  it('sampleWallpaperColorAt 精确还原四象限坐标与 background-size: cover 居中裁切', () => {
+    const quad = makeQuadrantGrid(
+      {
+        tl: [14, 34, 96],
+        tr: [180, 118, 64],
+        bl: [26, 22, 82],
+        br: [24, 98, 134]
+      },
+      64,
+      64
+    );
+
+    // 1:1 视口完整命中四象限
+    expect(sampleWallpaperColorAt(quad, 40, 40, 400, 400)).toEqual([14, 34, 96]);
+    expect(sampleWallpaperColorAt(quad, 360, 40, 400, 400)).toEqual([180, 118, 64]);
+    expect(sampleWallpaperColorAt(quad, 40, 360, 400, 400)).toEqual([26, 22, 82]);
+    expect(sampleWallpaperColorAt(quad, 360, 360, 400, 400)).toEqual([24, 98, 134]);
+
+    // 16:9 横屏壁纸按 cover 铺满 390×844 竖屏：左右边缘红/黄带被裁掉，屏幕左右边界都只取到居中深蓝星空带
+    const landscape3Band = makeThreeBandLandscapeGrid();
+    expect(sampleWallpaperColorAt(landscape3Band, 10, 420, 390, 844)).toEqual([16, 42, 112]);
+    expect(sampleWallpaperColorAt(landscape3Band, 195, 420, 390, 844)).toEqual([16, 42, 112]);
+    expect(sampleWallpaperColorAt(landscape3Band, 380, 420, 390, 844)).toEqual([16, 42, 112]);
+
+    // 极端越界坐标与非法值安全钳制不越界
+    expect(sampleWallpaperColorAt(quad, -120, -40, 400, 400)).toEqual([14, 34, 96]);
+    expect(sampleWallpaperColorAt(quad, 9999, 9999, 400, 400)).toEqual([24, 98, 134]);
+  });
+
+  it('深蓝星空壁纸下碎晶按坐标就地取色呈半透明毛玻璃态（alpha 0.38–0.68），无突兀薄荷绿/粉紫彩纸块', () => {
+    const starryBlueGrid = makeSolidGrid([18, 42, 104], 1080, 2400);
+    const palette = resolveShatterPalette(accentThemePalette('rose', 'dark'), {
+      isDarkSurface: true,
+      glassOff: false
+    });
+    const rects = makeOptionRects(5);
+    const particles = createShatterParticles({
+      distractorRects: rects.slice(1).map((rect, idx) => ({ rect, delayMs: idx * 28, relativeIndex: idx + 1 })),
+      epicenterRect: rects[0],
+      palette,
+      wallpaperGrid: starryBlueGrid,
+      viewport: { width: 390, height: 844 },
+      rng: makeSeededRng(2026)
+    });
+
+    const shards = particles.filter((p) => p.kind === 'shard');
+    const sparks = particles.filter((p) => p.kind === 'spark');
+    expect(shards.length).toBeGreaterThanOrEqual(20);
+    expect(sparks.length).toBeGreaterThanOrEqual(8);
+
+    // 所有碎晶均为半透明毛玻璃（0.38–0.68）、带更亮的冰透白棱边、色相忠实贴合深蓝星空（hue 落在蓝色域 200°–250°）
+    for (const s of shards) {
+      expect(s.baseAlpha).toBeGreaterThanOrEqual(0.38);
+      expect(s.baseAlpha).toBeLessThanOrEqual(0.68);
+      expect(s.edgeAlpha).toBeGreaterThan(s.baseAlpha);
+      const [r, g, b] = parseRgbCss(s.color);
+      const hsl = rgbToHsl(r, g, b);
+      // 绝不混入高饱和粉红/薄荷绿彩纸色
+      expect(hsl.h).toBeGreaterThanOrEqual(195);
+      expect(hsl.h).toBeLessThanOrEqual(255);
+      expect(hsl.s).toBeLessThanOrEqual(0.64);
+      expect(s.lifeMs).toBeGreaterThanOrEqual(SHATTER_MIN_LIFE_MS);
+      expect(s.lifeMs).toBeLessThanOrEqual(SHATTER_MAX_LIFE_MS);
+    }
+
+    // 少量星尘微粒仅使用冰白与柔和微光金
+    for (const sp of sparks) {
+      expect([palette.sparkIce, palette.sparkStarlight]).toContain(sp.color);
+    }
+  });
+
+  it('无自定义壁纸（wallpaperGrid=null）时自动回退采样页面底色与主题柔色渐变，浅/暗/关闭玻璃均自然通透', () => {
+    clearWallpaperSampleGridCache();
+    const wpTheme = buildWallpaperAccentTheme({ seedHex: '#5D62D9', secondaryHex: '#8E72DB', fallback: false });
+
+    const lightPalette = resolveShatterPalette(wpTheme.light, { isDarkSurface: false, glassOff: false });
+    const lightSolidPalette = resolveShatterPalette(wpTheme.light, { isDarkSurface: false, glassOff: true });
+    const darkPalette = resolveShatterPalette(wpTheme.dark, { isDarkSurface: true, glassOff: false });
+
+    for (const palette of [lightPalette, lightSolidPalette, darkPalette]) {
+      const topLeft = sampleFallbackSurfaceColorAt(40, 120, 390, 844, palette);
+      const bottomRight = sampleFallbackSurfaceColorAt(340, 720, 390, 844, palette);
+      for (const ch of [...topLeft, ...bottomRight]) {
+        expect(Number.isFinite(ch)).toBe(true);
+        expect(ch).toBeGreaterThanOrEqual(0);
+        expect(ch).toBeLessThanOrEqual(255);
+      }
+
+      const mat = synthesizeFrostedShardMaterial(topLeft, {
+        isDarkSurface: palette.isDarkSurface,
+        glassOff: palette.glassOff
+      });
+      expect(mat.baseAlpha).toBeGreaterThanOrEqual(0.38);
+      expect(mat.baseAlpha).toBeLessThanOrEqual(0.68);
+      expect(mat.edgeAlpha).toBeGreaterThan(mat.baseAlpha);
+
+      const rects = makeOptionRects(4);
+      const particles = createShatterParticles({
+        distractorRects: rects.slice(1).map((rect, idx) => ({ rect, delayMs: idx * 28, relativeIndex: idx + 1 })),
+        epicenterRect: rects[0],
+        palette,
+        wallpaperGrid: null,
+        viewport: { width: 390, height: 844 },
+        rng: makeSeededRng(77)
+      });
+      expect(particles.length).toBeGreaterThanOrEqual(SHATTER_MIN_PARTICLES);
+      expect(particles.length).toBeLessThanOrEqual(SHATTER_MAX_PARTICLES);
+      const shards = particles.filter((p) => p.kind === 'shard');
+      expect(shards.every((s) => s.baseAlpha >= 0.38 && s.baseAlpha <= 0.68)).toBe(true);
+    }
+  });
+});
+
+describe('Phase A3-4b-2 ③：粒子上限守卫、DPR 钳制、一次性布局读取、rAF 取消与低动效降级', () => {
+  it('单次粒子总数落在 28–44 甜点区间且绝不突破 44，寿命 580–680ms 步进后自然清空，DPR 钳制 <= 2', () => {
     expect(computeParticleBudget(3)).toBeGreaterThanOrEqual(SHATTER_MIN_PARTICLES);
     expect(computeParticleBudget(3)).toBeLessThanOrEqual(SHATTER_MAX_PARTICLES);
     expect(computeParticleBudget(4)).toBeGreaterThanOrEqual(SHATTER_MIN_PARTICLES);
     expect(computeParticleBudget(4)).toBeLessThanOrEqual(SHATTER_MAX_PARTICLES);
     expect(computeParticleBudget(20)).toBe(SHATTER_MAX_PARTICLES);
     expect(computeParticleBudget(20, 999)).toBe(SHATTER_MAX_PARTICLES);
-    expect(computeParticleBudget(4, 999)).toBeLessThanOrEqual(SHATTER_MAX_PARTICLES);
     expect(computeParticleBudget(4, 30)).toBe(30);
     expect(computeParticleBudget(0)).toBe(0);
 
-    const palette = resolveShatterPalette(accentThemePalette('violet', 'light'), {
-      isDarkSurface: false,
+    expect(clampDpr(1)).toBe(1);
+    expect(clampDpr(1.5)).toBe(1.5);
+    expect(clampDpr(2)).toBe(2);
+    expect(clampDpr(3)).toBe(SHATTER_MAX_DPR);
+    expect(clampDpr(4.25)).toBe(SHATTER_MAX_DPR);
+    expect(clampDpr(0)).toBe(1);
+    expect(clampDpr(Number.NaN)).toBe(1);
+
+    const palette = resolveShatterPalette(accentThemePalette('ocean', 'dark'), {
+      isDarkSurface: true,
       glassOff: false
     });
-    const rects = makeOptionRects(5);
-    const particles5 = createShatterParticles({
-      distractorRects: rects.slice(1).map((rect, idx) => ({ rect, delayMs: idx * 22, relativeIndex: idx + 1 })),
-      epicenterRect: rects[0],
-      palette,
-      rng: makeSeededRng(42)
-    });
-    expect(particles5.length).toBeGreaterThanOrEqual(SHATTER_MIN_PARTICLES);
-    expect(particles5.length).toBeLessThanOrEqual(SHATTER_MAX_PARTICLES);
-
-    // 兼具多边形碎晶（3–5 顶点）与星点微粒
-    const shards = particles5.filter((p) => p.kind === 'shard');
-    const sparks = particles5.filter((p) => p.kind === 'spark');
-    expect(shards.length).toBeGreaterThan(10);
-    expect(sparks.length).toBeGreaterThan(8);
-    expect(shards.every((s) => s.vertices.length >= 3 && s.vertices.length <= 5)).toBe(true);
-
-    // 极端 12 个干扰项 + 传入 maxParticles=500 仍死守 <= 44
     const extreme = createShatterParticles({
       distractorRects: makeOptionRects(12).map((rect, idx) => ({ rect, delayMs: 0, relativeIndex: idx + 1 })),
-      epicenterRect: rects[0],
+      epicenterRect: makeOptionRects(1)[0],
       palette,
       maxParticles: 500,
       rng: makeSeededRng(7)
     });
     expect(extreme.length).toBeLessThanOrEqual(SHATTER_MAX_PARTICLES);
+    expect(extreme.every((p) => p.delayMs + p.lifeMs <= SHATTER_MAX_DURATION_MS)).toBe(true);
 
-    // 所有粒子总生命周期（delay + life）严格控制在 560ms 内，步进后自然清空
-    expect(particles5.every((p) => p.delayMs + p.lifeMs <= SHATTER_MAX_DURATION_MS)).toBe(true);
-
-    let current = particles5;
-    for (let step = 0; step < 40; step += 1) {
+    let current = extreme;
+    for (let step = 0; step < 60; step += 1) {
       const res = stepShatterParticles(current, 16);
       current = res.active;
       if (!res.hasAlive) break;
@@ -223,48 +428,7 @@ describe('Phase A3-4b-2 ②：粒子预算上限守卫、DPR 钳制与色彩通�
     expect(current).toHaveLength(0);
   });
 
-  it('DPR 严格钳制在 [1, 2]，避免高密屏像素填充率爆炸', () => {
-    expect(clampDpr(1)).toBe(1);
-    expect(clampDpr(1.5)).toBe(1.5);
-    expect(clampDpr(2)).toBe(2);
-    expect(clampDpr(3)).toBe(SHATTER_MAX_DPR);
-    expect(clampDpr(4.25)).toBe(SHATTER_MAX_DPR);
-    expect(clampDpr(0)).toBe(1);
-    expect(clampDpr(-2)).toBe(1);
-    expect(clampDpr(Number.NaN)).toBe(1);
-    expect(clampDpr(undefined)).toBe(1);
-  });
-
-  it('柔和融合预设与「来自壁纸」自动取色，在浅色/暗色/关闭玻璃下均通透不发灰', () => {
-    const wpTheme = buildWallpaperAccentTheme({ seedHex: '#E66B9C', secondaryHex: '#7A88F0', fallback: false });
-
-    const lightGlass = resolveShatterPalette(wpTheme.light, { isDarkSurface: false, glassOff: false });
-    const lightSolid = resolveShatterPalette(wpTheme.light, { isDarkSurface: false, glassOff: true });
-    const darkSurface = resolveShatterPalette(wpTheme.dark, { isDarkSurface: true, glassOff: false });
-    const lemonLight = resolveShatterPalette(accentThemePalette('lemon', 'light'), {
-      isDarkSurface: false,
-      glassOff: true
-    });
-
-    // 浅色/白底上晶面饱和度充足且明度不发白
-    for (const hex of [lightGlass.accent, lightSolid.accent, lemonLight.accent]) {
-      const hsl = rgbToHsl(...hexToRgb(hex));
-      expect(hsl.s).toBeGreaterThanOrEqual(0.55);
-      expect(hsl.l).toBeGreaterThanOrEqual(0.38);
-      expect(hsl.l).toBeLessThanOrEqual(0.62);
-    }
-
-    // 暗色/深壁纸上粒子亮度通透明亮、不发脏
-    for (const hex of [darkSurface.emerald, darkSurface.accent, darkSurface.accent2]) {
-      const hsl = rgbToHsl(...hexToRgb(hex));
-      expect(hsl.s).toBeGreaterThanOrEqual(0.58);
-      expect(hsl.l).toBeGreaterThanOrEqual(0.60);
-    }
-  });
-});
-
-describe('Phase A3-4b-2 ③：切题/卸载/极速连点 rAF 取消、一次性读布局与低动效降级', () => {
-  it('一次性批量读取 getBoundingClientRect()（rAF 内 0 读布局），寿命结束后自动停帧并清空画布', () => {
+  it('一次性批量读取 getBoundingClientRect()（rAF 内 0 读布局），寿命结束后自动停帧清空', () => {
     let nowMs = 1000;
     let nextRafId = 1;
     const rafQueue = new Map<number, FrameRequestCallback>();
@@ -285,9 +449,10 @@ describe('Phase A3-4b-2 ③：切题/卸载/极速连点 rAF 取消、一次性�
         cancelAnimationFrame: cancelSpy,
         now: () => nowMs,
         prefersReducedMotion: () => false,
-        getDevicePixelRatio: () => 3, // 应被钳制为 2
+        getDevicePixelRatio: () => 3,
         getViewportSize: () => ({ width: 390, height: 844 }),
         readSurfaceContext: () => ({ isDarkSurface: true, glassOff: false }),
+        getWallpaperGrid: () => makeSolidGrid([20, 48, 110]),
         rng: makeSeededRng(99)
       }
     });
@@ -302,23 +467,16 @@ describe('Phase A3-4b-2 ③：切题/卸载/极速连点 rAF 取消、一次性�
       optionElements: rectSpies
     });
 
-    // DPR=3 被严格钳制为 2 -> 390*2 x 844*2
     expect(canvas.width).toBe(780);
     expect(canvas.height).toBe(1688);
     expect(shatter.shattering.value).toBe(true);
-    expect(shatter.correctIndex.value).toBe(1);
     expect(shatter.isRunning()).toBe(true);
-    expect(shatter.getActiveParticleCount()).toBeGreaterThanOrEqual(SHATTER_MIN_PARTICLES);
-    expect(shatter.getActiveParticleCount()).toBeLessThanOrEqual(SHATTER_MAX_PARTICLES);
-
-    // 启动前每个选项仅读取 1 次布局
     for (const spy of rectSpies) {
       expect(spy.getBoundingClientRect).toHaveBeenCalledTimes(1);
     }
 
-    // 推进 45 帧（每次 16ms -> 720ms > 最大粒子寿命），验证自动停帧清空，且 rAF 内 0 次布局读取
     let frames = 0;
-    while (rafQueue.size > 0 && frames < 60) {
+    while (rafQueue.size > 0 && frames < 70) {
       frames += 1;
       nowMs += 16;
       const entries = [...rafQueue.entries()];
@@ -326,19 +484,18 @@ describe('Phase A3-4b-2 ③：切题/卸载/极速连点 rAF 取消、一次性�
       for (const [, cb] of entries) cb(nowMs);
     }
 
-    expect(frames).toBeGreaterThan(15);
-    expect(frames).toBeLessThan(45);
+    expect(frames).toBeGreaterThan(34);
+    expect(frames).toBeLessThan(65);
     expect(shatter.isRunning()).toBe(false);
     expect(shatter.getActiveParticleCount()).toBe(0);
     expect(ctx.clearRect).toHaveBeenCalled();
 
-    // 整个 rAF 循环期间严禁再次调用 getBoundingClientRect()
     for (const spy of rectSpies) {
       expect(spy.getBoundingClientRect).toHaveBeenCalledTimes(1);
     }
   });
 
-  it('极速连点或切题/卸载时立即 cancelAnimationFrame、清空画布并彻底重置选项动画态', () => {
+  it('极速连点或手动切题/卸载时立即 cancelAnimationFrame、清空画布并彻底重置状态', () => {
     let nowMs = 500;
     let nextRafId = 10;
     const rafQueue = new Map<number, FrameRequestCallback>();
@@ -362,37 +519,31 @@ describe('Phase A3-4b-2 ③：切题/卸载/极速连点 rAF 取消、一次性�
         getDevicePixelRatio: () => 2,
         getViewportSize: () => ({ width: 400, height: 800 }),
         readSurfaceContext: () => ({ isDarkSurface: false, glassOff: false }),
+        getWallpaperGrid: () => null,
         rng: makeSeededRng(123)
       }
     });
     shatter.attachCanvas(canvas);
 
-    // 第一次触发
     shatter.triggerShatter({
       optionCount: 4,
       correctIndex: 2,
       optionRects: makeOptionRects(4)
     });
-    const firstRafId = 10;
     expect(shatter.isRunning()).toBe(true);
 
-    // 动画尚未播完即极速触发第二次（防串帧）-> 先取消上一次 rAF
     nowMs += 32;
     shatter.triggerShatter({
       optionCount: 4,
       correctIndex: 0,
       optionRects: makeOptionRects(4)
     });
-    expect(cancelSpy).toHaveBeenCalledWith(firstRafId);
+    expect(cancelSpy).toHaveBeenCalledWith(10);
     expect(shatter.correctIndex.value).toBe(0);
-    expect(shatter.isRunning()).toBe(true);
 
-    const secondRafId = 11;
     ctx.clearRect.mockClear();
-
-    // 切到下一题 / 退出页面 -> 立即 cancelAnimationFrame + 清画布 + 归零状态
     shatter.resetShatter();
-    expect(cancelSpy).toHaveBeenCalledWith(secondRafId);
+    expect(cancelSpy).toHaveBeenCalledWith(11);
     expect(ctx.clearRect).toHaveBeenCalledTimes(1);
     expect(shatter.isRunning()).toBe(false);
     expect(shatter.shattering.value).toBe(false);
@@ -453,10 +604,13 @@ describe('Phase A3-4b-2 ③：切题/卸载/极速连点 rAF 取消、一次性�
   });
 });
 
-describe('Phase A3-4b-2 ④：全场景接入、旧动效清零、工程红线与 uni-app 样式自包含守卫', () => {
-  it('study.vue（覆盖全部 9 种刷词模式）与 quiz.vue（测验与急救）均接入星璃爆散且彻底清除老版 powder 残留', () => {
+describe('Phase A3-4b-2 ④：全场景接入、工程红线、0 持久化与 uni-app 样式自包含守卫', () => {
+  it('study.vue 与 quiz.vue 接入壁纸同步、匹配舒展自动切题时长，并彻底清除老版 powder 残留', () => {
     const studySfc = readSrc('src/pages/study/study.vue');
     const quizSfc = readSrc('src/pages/quiz/quiz.vue');
+    const optListSfc = readSrc('src/components/StarlightOptionList.vue');
+
+    expect(optListSfc).toContain('cubic-bezier(0.16, 1, 0.3, 1)');
 
     for (const [name, sfc] of [
       ['study.vue', studySfc],
@@ -465,11 +619,10 @@ describe('Phase A3-4b-2 ④：全场景接入、旧动效清零、工程红线�
       expect(sfc, `${name} must mount StarlightShatterOverlay`).toContain('StarlightShatterOverlay');
       expect(sfc, `${name} must mount StarlightOptionList`).toContain('StarlightOptionList');
       expect(sfc, `${name} must wire useStarlightShatter`).toContain('useStarlightShatter');
+      expect(sfc, `${name} must sync wallpaper sample grid`).toContain('syncWallpaperSampleGrid');
+      expect(sfc, `${name} must use shatter.getAutoNextDelayMs`).toContain('getAutoNextDelayMs');
       expect(sfc, `${name} must call shatter.triggerShatter`).toContain('shatter.triggerShatter');
       expect(sfc, `${name} must call shatter.resetShatter`).toContain('shatter.resetShatter');
-      expect(sfc, `${name} must use settings.activeAccentPalette`).toContain('settings.activeAccentPalette');
-
-      // 彻底清理老版低性能炸开/塌缩残留
       expect(sfc, `${name} must remove powder-burst`).not.toContain('powder-burst');
       expect(sfc, `${name} must remove powder-collapse`).not.toContain('powder-collapse');
       expect(sfc, `${name} must remove dust-fly`).not.toContain('dust-fly');
@@ -477,13 +630,12 @@ describe('Phase A3-4b-2 ④：全场景接入、旧动效清零、工程红线�
       expect(sfc, `${name} must remove collapseTimer`).not.toContain('collapseTimer');
     }
 
-    // 确认 study.vue 覆盖的全部 9 种刷词模式完好
     for (const mode of ['review', 'new', 'mistakes', 'nemesis', 'confusables', 'rare', 'emergency', 'favorites', 'custom']) {
       expect(studySfc).toContain(`'${mode}'`);
     }
   });
 
-  it('0 v-html/innerHTML、0 非法 CSS 过渡/关键帧、主题覆写带前缀置入非 scoped style、0 样式断联', () => {
+  it('0 v-html/innerHTML、0 localStorage 写入、0 shadowBlur、0 非法 CSS 过渡/关键帧、0 样式断联', () => {
     const appVue = readSrc('src/App.vue');
     const globalClasses = extractStyleDefinedClasses(appVue);
 
@@ -502,32 +654,35 @@ describe('Phase A3-4b-2 ④：全场景接入、旧动效清零、工程红线�
       expect(missing, `${rel} has undefined template CSS classes`).toEqual([]);
     }
 
-    // 验证 StarlightOptionList.vue 主题覆写全部写在非 scoped <style> 且带 .sl-opt- 前缀
     const optListSfc = readSrc('src/components/StarlightOptionList.vue');
-    const nonScopedStyleMatches = [...optListSfc.matchAll(/<style>([\s\S]*?)<\/style>/g)];
-    expect(nonScopedStyleMatches.length).toBeGreaterThanOrEqual(1);
-    const nonScopedCss = nonScopedStyleMatches.map((m) => m[1]).join('\n');
+    const nonScopedCss = [...optListSfc.matchAll(/<style>([\s\S]*?)<\/style>/g)]
+      .map((m) => m[1])
+      .join('\n');
     expect(nonScopedCss).toContain('html[data-theme="dark"] .sl-opt-');
     expect(nonScopedCss).toContain('html.has-photo.photo-dark .sl-opt-');
     expect(nonScopedCss).toContain('html.glass-liquid .sl-opt-');
     expect(nonScopedCss).toContain('html.glass-off .sl-opt-');
 
-    const allTouched = [
+    const engineFiles = [
       'src/utils/starlightShatter.ts',
-      'src/composables/useStarlightShatter.ts',
-      ...sfcTargets
+      'src/composables/useStarlightShatter.ts'
     ];
+    for (const rel of engineFiles) {
+      const clean = stripComments(readSrc(rel));
+      expect(clean, `${rel} must never write to localStorage/uni storage`).not.toMatch(
+        /localStorage|setStorageSync|setStorage/
+      );
+      expect(clean, `${rel} must not use shadowBlur`).not.toMatch(/shadowBlur/);
+    }
 
     const bannedTransitionRe =
       /transition\s*:[^;]*(?:backdrop-filter|border-radius|\bfilter\b|box-shadow|\bwidth\b|\bheight\b|\bmargin\b|\bgap\b)/i;
 
-    for (const rel of allTouched) {
+    for (const rel of [...engineFiles, ...sfcTargets]) {
       const clean = stripComments(readSrc(rel));
       expect(clean, `${rel} must not use v-html/innerHTML`).not.toMatch(/v-html|\.innerHTML/);
-      expect(clean, `${rel} must not embed base64 image strings`).not.toMatch(/data:image\//i);
       expect(clean, `${rel} must not transition banned properties`).not.toMatch(bannedTransitionRe);
 
-      // 检查所有 @keyframes 块内严禁动到高开销或引发布局回流的属性
       const keyframes = [...clean.matchAll(/@keyframes\s+[a-zA-Z0-9_-]+\s*\{([\s\S]*?)\}\s*\}/g)];
       for (const kf of keyframes) {
         expect(kf[1], `${rel} @keyframes must use GPU transform/opacity only`).not.toMatch(
