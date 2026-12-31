@@ -127,6 +127,22 @@ export {
 } from './storage/settingsStorage';
 
 export {
+  WALLPAPER_ACCENT_CANVAS_SIZE,
+  WALLPAPER_ACCENT_FALLBACK_SECONDARY,
+  WALLPAPER_ACCENT_FALLBACK_SEED,
+  WALLPAPER_ACCENT_MAX_ENTRIES,
+  buildWallpaperAccentTheme,
+  extractDominantColorFromPixels,
+  extractWallpaperAccentFromDataUrl,
+  resolveWallpaperAccent,
+  sanitizeWallpaperAccentMap,
+  sanitizeWallpaperAccentRecord,
+  type WallpaperAccentMap,
+  type WallpaperAccentRecord,
+  type WallpaperAccentThemePair
+} from './wallpaperAccent';
+
+export {
   downloadBackup,
   exportBackup,
   importBackup,

@@ -7,6 +7,10 @@ import {
   type WallpaperCheerPack
 } from '../cheer';
 import {
+  sanitizeWallpaperAccentMap,
+  type WallpaperAccentMap
+} from '../wallpaperAccent';
+import {
   AI_OUTPUT_LENGTH_PRESETS,
   DEFAULT_AI_MAX_TOKENS,
   DEFAULT_AI_OUTPUT_LENGTH,
@@ -197,8 +201,10 @@ export function normalizeHomeEntryVisibility(value: unknown): HomeEntryVisibilit
 export interface Settings {
   /** 仅保留兼容：v2.5.0 起主题固定跟随系统，不再接受手动值 */
   theme: ThemeMode;
-  /** 控件主色调：整套渐变随预设切换；老存档缺省为星云紫 */
+  /** 控件主色调：支持 12 色水彩笔预设或 'wallpaper'（来自壁纸自动取色）；老存档缺省为星云紫 */
   accent: AccentThemeName;
+  /** 按壁纸 ID 索引的轻量纯文本取色缓存（仅 HEX 色值，0 Base64，兼容备份） */
+  wallpaperAccentMap: WallpaperAccentMap;
   /** 壁纸雾化程度：0 几乎原色，100 压到接近纯色 */
   bgDim: BgDim;
   /** 控件玻璃质感：0 近乎裸玻璃，100 接近实底；与雾化各走一个滑块 */
@@ -268,6 +274,7 @@ export function defaultSettings(): Settings {
   return {
     theme: 'system',
     accent: ACCENT_THEME_DEFAULT,
+    wallpaperAccentMap: {},
     bgDim: BG_DIM_DEFAULT,
     glass: GLASS_DEFAULT,
     dimMode: 'preset',
@@ -332,9 +339,11 @@ export function getSettings(): Settings {
   );
   const legacyCheer = sanitizeWallpaperCheerPack(value.wallpaperCheer);
   const wallpaperCheerMap = sanitizeWallpaperCheerMap(value.wallpaperCheerMap, legacyCheer);
+  const wallpaperAccentMap = sanitizeWallpaperAccentMap(value.wallpaperAccentMap);
   return {
     theme: normalizeTheme(value.theme),
     accent: normalizeAccentTheme(value.accent),
+    wallpaperAccentMap,
     bgDim: normalizeBgDim(value.bgDim),
     glass: normalizeBgDim(value.glass === undefined || value.glass === null ? value.bgDim : value.glass),
     dimMode: normalizeDimMode(value.dimMode, value.bgDim),
@@ -371,10 +380,12 @@ export function getSettings(): Settings {
 export function saveSettings(settings: Settings): void {
   const legacyCheer = sanitizeWallpaperCheerPack(settings.wallpaperCheer);
   const wallpaperCheerMap = sanitizeWallpaperCheerMap(settings.wallpaperCheerMap, legacyCheer);
+  const wallpaperAccentMap = sanitizeWallpaperAccentMap(settings.wallpaperAccentMap);
   write(STORAGE_KEYS.settings, {
     ...settings,
     wallpaperCheer: legacyCheer,
-    wallpaperCheerMap
+    wallpaperCheerMap,
+    wallpaperAccentMap
   });
 }
 
@@ -424,9 +435,14 @@ export function mergeImportedSettings(current: Settings, incomingSettings: Parti
       ? null
       : sanitizeWallpaperCheerPack(current.wallpaperCheer);
 
+  const nextWallpaperAccentMap = incomingSettings?.wallpaperAccentMap !== undefined
+    ? sanitizeWallpaperAccentMap(incomingSettings.wallpaperAccentMap)
+    : sanitizeWallpaperAccentMap(current.wallpaperAccentMap);
+
   return {
     theme: incomingSettings?.theme === undefined ? current.theme : normalizeTheme(incomingSettings.theme),
     accent: incomingSettings?.accent === undefined ? current.accent : normalizeAccentTheme(incomingSettings.accent),
+    wallpaperAccentMap: nextWallpaperAccentMap,
     bgDim: incomingSettings?.bgDim === undefined ? current.bgDim : normalizeBgDim(incomingSettings.bgDim),
     glass: incomingSettings?.glass === undefined || incomingSettings?.glass === null
       ? current.glass

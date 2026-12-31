@@ -132,7 +132,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useSettingsStore } from '@/stores/settings';
-import { accentThemePalette } from '@/utils/accentTheme';
 import { playTapFeedback } from '@/utils/feedback';
 import { DIM_PRESETS } from '@/utils/storage';
 
@@ -144,7 +143,7 @@ const PRESET_SWATCH: Record<number, string> = {
   75: 'linear-gradient(135deg, rgba(14,20,30,.68), rgba(14,20,30,.86))'
 };
 const dimPresets = DIM_PRESETS.map((item) => ({ ...item, swatch: PRESET_SWATCH[item.value] }));
-const sliderPalette = computed(() => accentThemePalette(settings.accent, settings.resolved));
+const sliderPalette = computed(() => settings.activeAccentPalette);
 
 const dimState = computed(() => {
   if (settings.dimMode === 'preset') {
