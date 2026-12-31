@@ -1,5 +1,5 @@
 <template>
-  <view class="favorites-panel" :class="{ 'is-embedded': embedded }">
+  <view class="favorites-panel" :class="{ 'is-embedded': embedded, 'page-content': embedded }">
     <!-- 顶栏：独立页含返回；内嵌底栏态不显示返回 -->
     <view class="top-bar fav-top-bar">
       <button v-if="!embedded" class="icon-button" aria-label="返回" @click="goBack">
@@ -1593,9 +1593,9 @@ onBeforeUnmount(() => {
   opacity: 0.78;
 }
 .fav-loc-badge.is-tier-extended {
-  background: rgba(99, 102, 241, 0.14);
-  border-color: rgba(99, 102, 241, 0.34);
-  color: #4f46e5;
+  background: rgba(var(--accent-rgb), 0.14);
+  border-color: rgba(var(--accent-rgb), 0.34);
+  color: var(--accent-ink);
 }
 .fav-loc-badge.is-tier-beyond {
   background: rgba(217, 119, 6, 0.14);
@@ -1634,9 +1634,9 @@ onBeforeUnmount(() => {
   color: var(--accent-ink);
 }
 .fav-source-pill.is-extended.on {
-  border-color: rgba(99, 102, 241, 0.44);
-  background: rgba(99, 102, 241, 0.16);
-  color: #4f46e5;
+  border-color: rgba(var(--accent-rgb), 0.44);
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--accent-ink);
 }
 .fav-source-pill.is-beyond.on {
   border-color: rgba(217, 119, 6, 0.44);
@@ -2512,9 +2512,9 @@ html[data-theme="dark"] .favorites-panel .fav-loc-badge.is-tier-extended,
 html.has-photo.photo-dark .favorites-panel .fav-loc-badge.is-tier-extended,
 html[data-theme="dark"] .favorites-panel .fav-source-pill.is-extended.on,
 html.has-photo.photo-dark .favorites-panel .fav-source-pill.is-extended.on {
-  background: rgba(99, 102, 241, 0.24);
-  border-color: rgba(129, 140, 248, 0.46);
-  color: #a5b4fc;
+  background: rgba(var(--accent-rgb), 0.22);
+  border-color: rgba(var(--accent-rgb), 0.44);
+  color: var(--accent-ink);
 }
 html[data-theme="dark"] .favorites-panel .fav-loc-badge.is-tier-beyond,
 html.has-photo.photo-dark .favorites-panel .fav-loc-badge.is-tier-beyond,

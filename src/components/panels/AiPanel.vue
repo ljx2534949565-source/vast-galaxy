@@ -1,5 +1,5 @@
 <template>
-  <view class="ai-page" :class="{ 'has-pending-images': view === 'chat' && pendingImages.length > 0, 'is-chat-empty': view === 'chat' && aiRuntime.messages.length === 0 }">
+  <view class="ai-page" :class="{ 'is-chat-view': view === 'chat', 'has-pending-images': view === 'chat' && pendingImages.length > 0, 'is-chat-empty': view === 'chat' && aiRuntime.messages.length === 0 }">
     <!-- 顶部一行固定在屏幕上：聊天从它下面滚过去，它不会跟着消失 -->
     <view class="ai-head" :class="{ 'is-solid': scrolled, 'is-chat': view === 'chat' }">
       <view class="top-bar">
@@ -1122,9 +1122,11 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.ai-page { padding-bottom: 320rpx; }
-.ai-page.is-chat-empty { padding-bottom: 180rpx; }
-.ai-page.has-pending-images { padding-bottom: 430rpx; }
+/* 模型首页（非对话态）不误套对话输入栏的 320rpx 留白，底栏避让统一由外层 .page.has-nav 负责 */
+.ai-page { padding-bottom: 12rpx; }
+.ai-page.is-chat-view { padding-bottom: 320rpx; }
+.ai-page.is-chat-view.is-chat-empty { padding-bottom: 180rpx; }
+.ai-page.is-chat-view.has-pending-images { padding-bottom: 430rpx; }
 
 /* ── 固定顶栏（无界渐变毛玻璃，零硬边） ── */
 .ai-head {
@@ -1359,6 +1361,12 @@ onUnmounted(() => {
 </style>
 
 <style>
+html.keyboard-chat .ai-page,
+html.keyboard-chat .ai-page.is-chat-view,
+html.keyboard-chat .ai-page.is-chat-view.is-chat-empty,
+html.keyboard-chat .ai-page.is-chat-view.has-pending-images {
+  padding-bottom: 0;
+}
 html.glass-off .ai-page .ai-head.is-chat::before {
   background: var(--head-veil);
   opacity: 1;

@@ -307,13 +307,38 @@ function realScroll(): number {
   return Math.min(maxScroll, Math.max(0, startScroll + (startTop - top)));
 }
 
+function hasLayoutBox(el: HTMLElement): boolean {
+  return typeof el.getClientRects === 'function' ? el.getClientRects().length > 0 : true;
+}
+
+/**
+ * 解析当前页面允许参与边缘橡皮筋位移的内容层节点：
+ * - 首页多 Tab 态（存在 .tab-panel.is-on）时，严格限定在激活面板内部的 .page-content
+ *   或其首子节点内，绝不回退到外层 .page（其包裹 position:fixed 的 BottomNav，一旦挂上
+ *   transform / will-change 会立即劫持 fixed 包含块导致底栏消失或被拉飞）；
+ * - 其余独立页优先选可见的 .page-content，兜底排除含底栏的 .has-nav / .home-index-page。
+ */
+export function resolveBounceTargets(doc: Document = document): HTMLElement[] {
+  const activePanel = doc.querySelector<HTMLElement>('.tab-panel.is-on');
+  if (activePanel && hasLayoutBox(activePanel)) {
+    const activeContent = activePanel.querySelector<HTMLElement>('.page-content');
+    if (activeContent && hasLayoutBox(activeContent)) return [activeContent];
+    const firstChild = activePanel.firstElementChild as HTMLElement | null;
+    if (firstChild && hasLayoutBox(firstChild)) return [firstChild];
+    return [activePanel];
+  }
+  const pageContents = Array.from(doc.querySelectorAll<HTMLElement>('.page-content')).filter(hasLayoutBox);
+  if (pageContents.length) return pageContents;
+  return Array.from(doc.querySelectorAll<HTMLElement>('.page')).filter((el) => {
+    if (!hasLayoutBox(el)) return false;
+    if (el.classList?.contains('has-nav') || el.classList?.contains('home-index-page')) return false;
+    if (typeof el.querySelector === 'function' && el.querySelector('.nav-layer, .bottom-nav')) return false;
+    return true;
+  });
+}
+
 function visibleContents(): HTMLElement[] {
-  // 优先只找当前激活 Tab 下的 .page-content，避开隐藏面板与 getComputedStyle
-  const active = document.querySelector<HTMLElement>('.tab-panel.is-on .page-content');
-  if (active && active.getClientRects().length > 0) return [active];
-  const ok = (el: HTMLElement) => el.getClientRects().length > 0;
-  const page = Array.from(document.querySelectorAll<HTMLElement>('.page-content')).filter(ok);
-  return page.length ? page : Array.from(document.querySelectorAll<HTMLElement>('.page')).filter(ok);
+  return resolveBounceTargets(document);
 }
 
 /** 仅缓存目标节点与静止态 top，不急着升合成层（非边缘普通滚动不占用额外 GPU 层） */
