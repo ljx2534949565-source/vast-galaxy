@@ -3,13 +3,13 @@
     <view
       class="tab-track"
       :class="{ 'is-turning': turning, 'is-returning': returning }"
-      @touchstart="onTouchStart"
-      @touchmove="onTouchMove"
-      @touchend="onTouchEnd"
-      @touchcancel="resetGesture"
+      @touchstart.passive="onTouchStart"
+      @touchmove.passive="onTouchMove"
+      @touchend.passive="onTouchEnd"
+      @touchcancel.passive="resetGesture"
     >
       <view class="tab-panel" data-tab="0" :class="{ 'is-on': tab === 0, 'is-live': liveTabs.includes(0) }">
-        <WordsPanel />
+        <WordsPanel :panel-active="tab === 0 || liveTabs.includes(0)" />
       </view>
       <view v-if="experimental" class="tab-panel" data-tab="1" :class="{ 'is-on': tab === 1, 'is-live': liveTabs.includes(1) }">
         <AiPanel :active="tab === 1 && !turning && pageVisible" />
@@ -627,18 +627,25 @@ function onTouchStart(event: TouchEvent) {
   }
   const touch = event.touches?.[0];
   if (!touch) return;
-  // uni 会把 event.target 转成普通对象，不能靠它调用 closest()。
-  // 直接按真实触点找 DOM，保证表格、代码块、横滑胶囊条、进度条与排序把手都能独占本趟手势。
-  const target = typeof document !== 'undefined'
-    ? document.elementFromPoint(touch.clientX, touch.clientY) as HTMLElement | null
-    : null;
-  // 输入框挪光标、AI 宽表格/代码块横向阅读、收藏夹/热力图等横向滚动条、音乐进度拖动与排序把手，都独占本趟手势。
-  // 必须在 touchstart 就退出；等 move 再判断时，页面转场和浏览器滚动已经可能开始。
-  if (target && typeof target.closest === 'function'
-    && (target.closest('input, textarea, [data-horizontal-scroll], [data-drag-handle], .md-table, .md-pre, .player-slider')
-      || hasHorizontalScroller(target))) {
-    startAt = 0;
-    return;
+  // 优先直接取原生 DOM event.target，避免每次普通竖滑起手都触发 elementFromPoint 强制命中布局；
+  // 仅当 uni 包装对象不是真实 DOM 节点时再回退 elementFromPoint。
+  const rawTarget = event.target as unknown;
+  const target = (typeof HTMLElement !== 'undefined' && rawTarget instanceof HTMLElement)
+    ? rawTarget
+    : (typeof document !== 'undefined'
+      ? document.elementFromPoint(touch.clientX, touch.clientY) as HTMLElement | null
+      : null);
+  // 输入框挪光标、AI 宽表格/代码块横向阅读、收藏夹/热力图等横向滚动条与音乐进度拖动，都独占本趟手势。
+  // 落在纵向排列的 .today-sort-list 卡片区时直接跳过祖先横向滚动探测，避免 touchstart 触发同步布局回流。
+  if (target && typeof target.closest === 'function') {
+    if (target.closest('input, textarea, [data-horizontal-scroll], .md-table, .md-pre, .player-slider')) {
+      startAt = 0;
+      return;
+    }
+    if (!target.closest('.today-sort-list') && hasHorizontalScroller(target)) {
+      startAt = 0;
+      return;
+    }
   }
   // 贴着屏幕左右边缘起手的是系统返回手势，别和它抢
   const width = window.innerWidth || 0;

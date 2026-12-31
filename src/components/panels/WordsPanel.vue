@@ -46,6 +46,7 @@
         :home-vis="homeVis"
         :home-order="settings.homeEntryOrder"
         :haptic-enabled="settings.haptic"
+        :panel-active="props.panelActive"
         :next-lesson-temp="nextLessonTemp"
         :custom-words-count="store.customWordsCount"
         :extended-words-count="store.extendedWordsCount"
@@ -148,6 +149,12 @@ import { SCOPE_MODES, scopeKey, scopesOf, type ScopeCell, type ScopeMode } from 
 import { buildStarMap } from '@/utils/starMap';
 import { downloadBackup, importBackup, normalizeHomeEntryVisibility, type HomeEntryKey } from '@/utils/storage';
 import { getWordById } from '@/utils/wordLookup';
+
+const props = withDefaults(defineProps<{
+  panelActive?: boolean;
+}>(), {
+  panelActive: true
+});
 
 const store = useProgressStore();
 const settings = useSettingsStore();
@@ -454,7 +461,10 @@ function openEntry(key: string) {
     mistakes: '/pages/mistakes/mistakes',
     quiz: '/pages/quiz/quiz'
   };
-  uni.navigateTo({ url: routes[key] });
+  const url = routes[key];
+  if (!url) return;
+  void playTapFeedback();
+  uni.navigateTo({ url });
 }
 function openExport() { backupText.value = downloadBackup(); backupMode.value = 'export'; showBackup.value = true; }
 function openImport() { backupText.value = ''; backupMode.value = 'import'; showBackup.value = true; }

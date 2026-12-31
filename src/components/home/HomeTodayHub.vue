@@ -2,37 +2,22 @@
   <view class="home-block home-block-today">
     <view class="section-head">
       <view class="section-title">今日学习</view>
-      <view class="section-head-actions">
-        <button
-          v-if="visibleOrderKeys.length > 1"
-          class="sort-toggle-pill"
-          :class="{ 'is-active': sortMode }"
-          :aria-pressed="sortMode"
-          :aria-label="sortMode ? '完成排序' : '排序今日学习卡片'"
-          @click="toggleSortMode"
-        >
-          <text class="sort-toggle-icon" aria-hidden="true">{{ sortMode ? '✓' : '⇅' }}</text>
-          <text class="sort-toggle-text">{{ sortMode ? '完成' : '排序' }}</text>
-        </button>
-        <button class="report-pill" aria-label="查看今日战报" @click="emit('open-report')">
-          <AppIcon name="sparkles" :size="15" />
-          <text class="report-pill-text">今日战报</text>
-        </button>
-      </view>
+      <button class="report-pill" aria-label="查看今日战报" @click="emit('open-report')">
+        <AppIcon name="sparkles" :size="15" />
+        <text class="report-pill-text">今日战报</text>
+      </button>
     </view>
 
-    <view v-if="sortMode" class="sort-mode-tip">
-      <text class="sort-mode-tip-text">按住右侧把手或长按任意卡片上下拖动 · 松手自动保存</text>
-    </view>
-
+    <!-- 外层拖拽位移壳 (.today-sort-item) 仅负责长按拖拽 transform；
+         内层卡片本体 (.glass-card.fade-up) 仅负责切回单词 Tab 时的阶梯 fade-up 渐入，完全解耦零冲突。
+         非拖拽态仅在列表容器挂载 1 个 delegated { passive: true } touchstart 监听，0 主线程滚动阻塞。 -->
     <view
       v-if="visibleOrderKeys.length > 0"
       ref="listRef"
       class="today-sort-list"
       :class="{
-        'is-sort-mode': sortMode,
         'is-dragging-list': draggingKey !== null || settlingKey !== null,
-        'has-reordered': hasReordered
+        'is-fade-suppressed': suppressFade
       }"
       @contextmenu.prevent
     >
@@ -41,13 +26,13 @@
         :key="key"
         class="today-sort-item"
         :data-entry-key="key"
+        :data-entry-index="index"
         :class="{
           'is-dragging': draggingKey === key,
           'is-settling': settlingKey === key,
           'is-shifting': (draggingKey !== null || settlingKey !== null) && draggingKey !== key && settlingKey !== key && !suppressTransition
         }"
         :style="itemMotionStyle(key, index)"
-        @touchstart="onItemTouchStart(key, index, $event)"
       >
         <!-- 基础 5 项入口：今日复习 / 学新词 / 看单词 / 错题本 / 快速测验 -->
         <button
@@ -75,24 +60,8 @@
             </view>
             <view class="entry-description">{{ basicEntryMap[key]!.description }}</view>
           </view>
-          <view v-if="basicEntryMap[key]!.badge !== undefined && !sortMode" class="entry-badge">{{ basicEntryMap[key]!.badge }}</view>
-          <view
-            v-if="sortMode"
-            class="today-drag-handle"
-            data-no-bounce
-            data-drag-handle
-            aria-label="拖动排序"
-            @touchstart.stop="onHandleTouchStart(key, index, $event)"
-            @mousedown.stop.prevent="onHandleMouseDown(key, index, $event)"
-            @click.stop
-          >
-            <view class="today-drag-dots" aria-hidden="true">
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-            </view>
-          </view>
-          <text v-else class="entry-arrow">›</text>
+          <view v-if="basicEntryMap[key]!.badge !== undefined" class="entry-badge">{{ basicEntryMap[key]!.badge }}</view>
+          <text class="entry-arrow">›</text>
         </button>
 
         <!-- 扩展生词库 -->
@@ -116,29 +85,13 @@
           </view>
           <view class="custom-banner-actions">
             <button
-              v-if="customWordsCount > 0 && !sortMode"
+              v-if="customWordsCount > 0"
               class="custom-banner-study"
+              data-no-drag
               aria-label="刷扩展生词"
-              @touchstart.stop
               @click.stop="handleCardAction(() => emit('start-custom-practice'))"
             >刷词</button>
-            <view
-              v-if="sortMode"
-              class="today-drag-handle"
-              data-no-bounce
-              data-drag-handle
-              aria-label="拖动排序"
-              @touchstart.stop="onHandleTouchStart(key, index, $event)"
-              @mousedown.stop.prevent="onHandleMouseDown(key, index, $event)"
-              @click.stop
-            >
-              <view class="today-drag-dots" aria-hidden="true">
-                <text class="today-drag-dot" /><text class="today-drag-dot" />
-                <text class="today-drag-dot" /><text class="today-drag-dot" />
-                <text class="today-drag-dot" /><text class="today-drag-dot" />
-              </view>
-            </view>
-            <text v-else class="entry-arrow custom-banner-arrow">›</text>
+            <text class="entry-arrow custom-banner-arrow">›</text>
           </view>
         </view>
 
@@ -156,23 +109,7 @@
             </view>
             <view class="rare-banner-sub">集中攻克阅读里最容易“认识却译错”的熟词生义与避坑提示</view>
           </view>
-          <view
-            v-if="sortMode"
-            class="today-drag-handle"
-            data-no-bounce
-            data-drag-handle
-            aria-label="拖动排序"
-            @touchstart.stop="onHandleTouchStart(key, index, $event)"
-            @mousedown.stop.prevent="onHandleMouseDown(key, index, $event)"
-            @click.stop
-          >
-            <view class="today-drag-dots" aria-hidden="true">
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-            </view>
-          </view>
-          <text v-else class="entry-arrow rare-banner-arrow">›</text>
+          <text class="entry-arrow rare-banner-arrow">›</text>
         </button>
 
         <!-- 听词电台 -->
@@ -192,23 +129,7 @@
             </view>
             <view class="radio-entry-desc">自动朗读回想 · 闪避 BGM · 暗夜屏保</view>
           </view>
-          <view
-            v-if="sortMode"
-            class="today-drag-handle"
-            data-no-bounce
-            data-drag-handle
-            aria-label="拖动排序"
-            @touchstart.stop="onHandleTouchStart(key, index, $event)"
-            @mousedown.stop.prevent="onHandleMouseDown(key, index, $event)"
-            @click.stop
-          >
-            <view class="today-drag-dots" aria-hidden="true">
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-            </view>
-          </view>
-          <text v-else class="entry-arrow radio-entry-arrow">›</text>
+          <text class="entry-arrow radio-entry-arrow">›</text>
         </button>
 
         <!-- 浩瀚星河星图 -->
@@ -231,23 +152,7 @@
               <view class="starmap-entry-fill" :style="{ transform: `scaleX(${starProgressRatio})` }" />
             </view>
           </view>
-          <view
-            v-if="sortMode"
-            class="today-drag-handle"
-            data-no-bounce
-            data-drag-handle
-            aria-label="拖动排序"
-            @touchstart.stop="onHandleTouchStart(key, index, $event)"
-            @mousedown.stop.prevent="onHandleMouseDown(key, index, $event)"
-            @click.stop
-          >
-            <view class="today-drag-dots" aria-hidden="true">
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-            </view>
-          </view>
-          <text v-else class="entry-arrow starmap-entry-arrow">›</text>
+          <text class="entry-arrow starmap-entry-arrow">›</text>
         </button>
 
         <!-- 考前保命急救包 -->
@@ -267,23 +172,7 @@
             </view>
             <view class="emergency-entry-desc">多维紧迫度直击薄弱词 · 刷题/测验/电台</view>
           </view>
-          <view
-            v-if="sortMode"
-            class="today-drag-handle"
-            data-no-bounce
-            data-drag-handle
-            aria-label="拖动排序"
-            @touchstart.stop="onHandleTouchStart(key, index, $event)"
-            @mousedown.stop.prevent="onHandleMouseDown(key, index, $event)"
-            @click.stop
-          >
-            <view class="today-drag-dots" aria-hidden="true">
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-            </view>
-          </view>
-          <text v-else class="entry-arrow emergency-entry-arrow">›</text>
+          <text class="entry-arrow emergency-entry-arrow">›</text>
         </button>
 
         <!-- 英语二真题工坊 -->
@@ -303,28 +192,12 @@
             </view>
             <view class="exam-entry-desc">{{ examDescText }}</view>
           </view>
-          <view v-if="examTotalUnreadCount > 0 && !sortMode" class="exam-entry-badge is-unread">
+          <view v-if="examTotalUnreadCount > 0" class="exam-entry-badge is-unread">
             <text class="exam-unread-dot" aria-hidden="true" />
             <text>NEW</text>
           </view>
-          <view v-else-if="examWrongCount > 0 && !sortMode" class="exam-entry-badge">{{ examWrongCount }}</view>
-          <view
-            v-if="sortMode"
-            class="today-drag-handle"
-            data-no-bounce
-            data-drag-handle
-            aria-label="拖动排序"
-            @touchstart.stop="onHandleTouchStart(key, index, $event)"
-            @mousedown.stop.prevent="onHandleMouseDown(key, index, $event)"
-            @click.stop
-          >
-            <view class="today-drag-dots" aria-hidden="true">
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-            </view>
-          </view>
-          <text v-else class="entry-arrow exam-entry-arrow">›</text>
+          <view v-else-if="examWrongCount > 0" class="exam-entry-badge">{{ examWrongCount }}</view>
+          <text class="entry-arrow exam-entry-arrow">›</text>
         </button>
 
         <!-- 魔性串词小剧场 -->
@@ -346,23 +219,7 @@
             </view>
             <view class="story-entry-desc">把易错词编成上头短剧，点词查义点读</view>
           </view>
-          <view
-            v-if="sortMode"
-            class="today-drag-handle"
-            data-no-bounce
-            data-drag-handle
-            aria-label="拖动排序"
-            @touchstart.stop="onHandleTouchStart(key, index, $event)"
-            @mousedown.stop.prevent="onHandleMouseDown(key, index, $event)"
-            @click.stop
-          >
-            <view class="today-drag-dots" aria-hidden="true">
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-              <text class="today-drag-dot" /><text class="today-drag-dot" />
-            </view>
-          </view>
-          <text v-else class="entry-arrow story-entry-arrow">›</text>
+          <text class="entry-arrow story-entry-arrow">›</text>
         </button>
       </view>
     </view>
@@ -388,7 +245,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import type { MemoryTempInfo } from '@/utils/memoryTemp';
 import type { HomeEntryKey, HomeEntryVisibility } from '@/utils/storage';
@@ -401,7 +258,6 @@ import {
   type DragItemRect
 } from '@/utils/homeEntryOrder';
 import { acquireScrollLock, releaseScrollLock } from '@/utils/scrollLock';
-import { playTapFeedback } from '@/utils/feedback';
 
 export interface HomeEntryCard {
   key: string;
@@ -411,11 +267,12 @@ export interface HomeEntryCard {
   badge?: number;
 }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   entries: HomeEntryCard[];
   homeVis: HomeEntryVisibility;
   homeOrder: HomeEntryKey[];
   hapticEnabled: boolean;
+  panelActive?: boolean;
   nextLessonTemp: MemoryTempInfo | null;
   customWordsCount: number;
   extendedWordsCount: number;
@@ -431,7 +288,9 @@ const props = defineProps<{
   storyWrongCount: number;
   favoriteCount: number;
   aiNoteCount: number;
-}>();
+}>(), {
+  panelActive: true
+});
 
 const emit = defineEmits<{
   'open-report': [];
@@ -460,8 +319,8 @@ const AUTO_SCROLL_ZONE = 84;
 const AUTO_SCROLL_MAX_STEP = 9;
 
 const listRef = ref<unknown>(null);
-const sortMode = ref(false);
-const hasReordered = ref(false);
+/** 仅在本次页面停留期间重排落位后临时屏蔽 fade-up 重播；离开「单词」Tab 隐藏时自动复位，切回即同频播放阶梯渐入 */
+const suppressFade = ref(false);
 
 const draggingKey = ref<HomeEntryKey | null>(null);
 const settlingKey = ref<HomeEntryKey | null>(null);
@@ -486,10 +345,9 @@ let dragStartClientY = 0;
 let dragStartScrollY = 0;
 let lastClientY = 0;
 let suppressClickUntil = 0;
-let lastTouchTime = 0;
+let boundListEl: HTMLElement | null = null;
 let pendingListenersOff: (() => void) | null = null;
 let activeListenersOff: (() => void) | null = null;
-let mouseListenersOff: (() => void) | null = null;
 
 const basicEntryMap = computed<Partial<Record<HomeEntryKey, HomeEntryCard>>>(() => {
   const map: Partial<Record<HomeEntryKey, HomeEntryCard>> = {};
@@ -503,11 +361,16 @@ const visibleOrderKeys = computed<HomeEntryKey[]>(() =>
   resolveVisibleHomeEntryOrder(props.homeOrder, props.homeVis)
 );
 
-watch(visibleOrderKeys, (list) => {
-  if (list.length <= 1 && sortMode.value) {
-    sortMode.value = false;
+/** 离开单词 Tab（面板 display:none）时取消潜在拖拽并复位 suppressFade，切回单词 Tab 时 12 卡与上下模块同频渐入 */
+watch(
+  () => props.panelActive,
+  (active) => {
+    if (!active) {
+      cancelDragImmediate();
+      suppressFade.value = false;
+    }
   }
-});
+);
 
 function readScrollY(): number {
   if (typeof window === 'undefined') return 0;
@@ -523,9 +386,11 @@ function readScrollY(): number {
 function resolveListElement(): HTMLElement | null {
   const raw = listRef.value;
   if (!raw || typeof raw !== 'object') return null;
-  if ('querySelectorAll' in raw) return raw as HTMLElement;
+  if ('querySelectorAll' in raw && 'addEventListener' in raw) return raw as HTMLElement;
   const el = (raw as { $el?: unknown }).$el;
-  if (el && typeof el === 'object' && 'querySelectorAll' in el) return el as HTMLElement;
+  if (el && typeof el === 'object' && 'querySelectorAll' in el && 'addEventListener' in el) {
+    return el as HTMLElement;
+  }
   return null;
 }
 
@@ -540,14 +405,7 @@ function triggerDragVibrate(): void {
   }
 }
 
-function toggleSortMode(): void {
-  cancelDragImmediate();
-  sortMode.value = !sortMode.value;
-  if (props.hapticEnabled) void playTapFeedback();
-}
-
 function handleCardAction(action: () => void): void {
-  if (sortMode.value) return;
   if (draggingKey.value !== null || settlingKey.value !== null) return;
   if (Date.now() < suppressClickUntil) return;
   action();
@@ -578,12 +436,9 @@ function clearActiveListeners(): void {
     activeListenersOff();
     activeListenersOff = null;
   }
-  if (mouseListenersOff) {
-    mouseListenersOff();
-    mouseListenersOff = null;
-  }
 }
 
+/** 仅在 340ms 长按真正激活拖拽时调用一次，普通滚动全程 0 次 getBoundingClientRect() */
 function snapshotLayout(): boolean {
   const listEl = resolveListElement();
   if (!listEl) return false;
@@ -610,7 +465,6 @@ function updateDragPosition(clientY: number): void {
   if (draggingKey.value === null || dragIndex.value < 0) return;
   lastClientY = clientY;
   const rawDelta = (clientY - dragStartClientY) + (readScrollY() - dragStartScrollY);
-  // 限位在「今日学习」列表边界上下各半张卡余量内，防拖飞出视野
   const cur = itemRects[dragIndex.value];
   const minDelta = cur ? (listDocTop - cur.top - 24) : rawDelta;
   const maxDelta = cur ? (listDocBottom - (cur.top + cur.height) + 24) : rawDelta;
@@ -655,7 +509,7 @@ function runAutoScrollLoop(): void {
   autoScrollRaf = window.requestAnimationFrame(runAutoScrollLoop);
 }
 
-function startActiveDrag(key: HomeEntryKey, index: number, clientY: number, isMouse = false): void {
+function startActiveDrag(key: HomeEntryKey, index: number, clientY: number): void {
   if (visibleOrderKeys.value.length < 2) return;
   if (settleTimer) {
     window.clearTimeout(settleTimer);
@@ -680,46 +534,31 @@ function startActiveDrag(key: HomeEntryKey, index: number, clientY: number, isMo
   suppressClickUntil = Date.now() + 600;
   triggerDragVibrate();
 
+  // 仅在长按真正激活拖拽后，才动态挂载 { passive: false } touchmove 拦截，松手立刻卸载
   if (typeof document !== 'undefined') {
-    if (isMouse) {
-      const onMouseMove = (ev: MouseEvent) => {
-        ev.preventDefault();
-        updateDragPosition(ev.clientY);
-      };
-      const onMouseUp = () => finishActiveDrag(false);
-      document.addEventListener('mousemove', onMouseMove);
-      document.addEventListener('mouseup', onMouseUp);
-      window.addEventListener('blur', onMouseUp);
-      mouseListenersOff = () => {
-        document.removeEventListener('mousemove', onMouseMove);
-        document.removeEventListener('mouseup', onMouseUp);
-        window.removeEventListener('blur', onMouseUp);
-      };
-    } else {
-      const onDocTouchMove = (ev: TouchEvent) => {
-        if (draggingKey.value === null) return;
-        const touch = ev.touches?.[0];
-        if (!touch) return;
-        if (ev.cancelable) ev.preventDefault();
-        updateDragPosition(touch.clientY);
-      };
-      const onDocTouchEnd = (ev: TouchEvent) => {
-        if (ev.touches && ev.touches.length > 0) return;
-        finishActiveDrag(false);
-      };
-      const onDocTouchCancel = () => finishActiveDrag(true);
-      const onWindowBlur = () => finishActiveDrag(true);
-      document.addEventListener('touchmove', onDocTouchMove, { passive: false });
-      document.addEventListener('touchend', onDocTouchEnd, { passive: true });
-      document.addEventListener('touchcancel', onDocTouchCancel, { passive: true });
-      window.addEventListener('blur', onWindowBlur);
-      activeListenersOff = () => {
-        document.removeEventListener('touchmove', onDocTouchMove);
-        document.removeEventListener('touchend', onDocTouchEnd);
-        document.removeEventListener('touchcancel', onDocTouchCancel);
-        window.removeEventListener('blur', onWindowBlur);
-      };
-    }
+    const onDocTouchMove = (ev: TouchEvent) => {
+      if (draggingKey.value === null) return;
+      const touch = ev.touches?.[0];
+      if (!touch) return;
+      if (ev.cancelable) ev.preventDefault();
+      updateDragPosition(touch.clientY);
+    };
+    const onDocTouchEnd = (ev: TouchEvent) => {
+      if (ev.touches && ev.touches.length > 0) return;
+      finishActiveDrag(false);
+    };
+    const onDocTouchCancel = () => finishActiveDrag(true);
+    const onWindowBlur = () => finishActiveDrag(true);
+    document.addEventListener('touchmove', onDocTouchMove, { passive: false });
+    document.addEventListener('touchend', onDocTouchEnd, { passive: true });
+    document.addEventListener('touchcancel', onDocTouchCancel, { passive: true });
+    window.addEventListener('blur', onWindowBlur);
+    activeListenersOff = () => {
+      document.removeEventListener('touchmove', onDocTouchMove);
+      document.removeEventListener('touchend', onDocTouchEnd);
+      document.removeEventListener('touchcancel', onDocTouchCancel);
+      window.removeEventListener('blur', onWindowBlur);
+    };
   }
 
   stopAutoScroll();
@@ -762,7 +601,7 @@ function finishActiveDrag(cancelled: boolean): void {
     settleTimer = 0;
     suppressTransition.value = true;
     if (from !== to) {
-      hasReordered.value = true;
+      suppressFade.value = true;
       const nextOrder = reorderVisibleHomeEntries(props.homeOrder, currentVisible, from, to);
       emit('reorder', nextOrder);
     }
@@ -802,16 +641,26 @@ function cancelDragImmediate(): void {
   itemRects = [];
 }
 
-function onItemTouchStart(key: HomeEntryKey, index: number, event: TouchEvent): void {
-  lastTouchTime = Date.now();
+/** 列表容器级单一 { passive: true } touchstart 代理：非拖拽态 0 阻塞、0 强制回流 */
+function onListTouchStart(event: TouchEvent): void {
   if (visibleOrderKeys.value.length < 2) return;
   if (draggingKey.value !== null || settlingKey.value !== null) return;
   if (!event.touches || event.touches.length !== 1) return;
 
+  const rawTarget = event.target as Element | null;
+  if (!rawTarget || typeof rawTarget.closest !== 'function') return;
+  if (rawTarget.closest('[data-no-drag]')) return;
+  const itemEl = rawTarget.closest('.today-sort-item') as HTMLElement | null;
+  if (!itemEl) return;
+
+  const entryKey = itemEl.dataset.entryKey as HomeEntryKey | undefined;
+  const entryIdx = Number(itemEl.dataset.entryIndex);
+  if (!entryKey || !Number.isInteger(entryIdx) || entryIdx < 0) return;
+
   const touch = event.touches[0];
   clearPendingPress();
-  pendingKey = key;
-  pendingIndex = index;
+  pendingKey = entryKey;
+  pendingIndex = entryIdx;
   pressStartX = touch.clientX;
   pressStartY = touch.clientY;
 
@@ -848,27 +697,43 @@ function onItemTouchStart(key: HomeEntryKey, index: number, event: TouchEvent): 
     const startY = pressStartY;
     clearPendingPress();
     if (activeKey === null || activeIdx < 0) return;
-    startActiveDrag(activeKey, activeIdx, startY, false);
+    startActiveDrag(activeKey, activeIdx, startY);
   }, LONG_PRESS_MS);
 }
 
-function onHandleTouchStart(key: HomeEntryKey, index: number, event: TouchEvent): void {
-  lastTouchTime = Date.now();
-  if (!sortMode.value || visibleOrderKeys.value.length < 2) return;
-  if (draggingKey.value !== null || settlingKey.value !== null) return;
-  if (!event.touches || event.touches.length !== 1) return;
-  if (event.cancelable) event.preventDefault();
-  clearPendingPress();
-  startActiveDrag(key, index, event.touches[0].clientY, false);
+function unbindListTouch(): void {
+  if (!boundListEl) return;
+  boundListEl.removeEventListener('touchstart', onListTouchStart);
+  boundListEl = null;
 }
 
-function onHandleMouseDown(key: HomeEntryKey, index: number, event: MouseEvent): void {
-  if (Date.now() - lastTouchTime < 600) return;
-  if (!sortMode.value || visibleOrderKeys.value.length < 2) return;
-  if (draggingKey.value !== null || settlingKey.value !== null) return;
-  clearPendingPress();
-  startActiveDrag(key, index, event.clientY, true);
+function bindListTouch(): void {
+  const el = resolveListElement();
+  if (!el) {
+    unbindListTouch();
+    return;
+  }
+  if (el === boundListEl) return;
+  unbindListTouch();
+  boundListEl = el;
+  el.addEventListener('touchstart', onListTouchStart, { passive: true });
 }
+
+watch(
+  () => visibleOrderKeys.value.length > 0,
+  async (hasItems) => {
+    if (!hasItems) {
+      unbindListTouch();
+      return;
+    }
+    await nextTick();
+    bindListTouch();
+  }
+);
+
+onMounted(() => {
+  bindListTouch();
+});
 
 function itemMotionStyle(key: HomeEntryKey, index: number): Record<string, string> | undefined {
   if (draggingKey.value === key) {
@@ -894,10 +759,12 @@ function itemMotionStyle(key: HomeEntryKey, index: number): Record<string, strin
 }
 
 onBeforeUnmount(() => {
+  unbindListTouch();
   cancelDragImmediate();
 });
 
 onUnmounted(() => {
+  unbindListTouch();
   cancelDragImmediate();
 });
 
@@ -925,47 +792,6 @@ function tempBadgeStyle(temp: MemoryTempInfo): Record<string, string> | undefine
 <style scoped>
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 16rpx; margin: 38rpx 0 20rpx; }
 .section-head .section-title { margin: 0; }
-.section-head-actions { display: inline-flex; align-items: center; gap: 10rpx; flex: 0 0 auto; }
-
-.sort-toggle-pill {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6rpx;
-  margin: 0;
-  padding: 10rpx 16rpx;
-  border-radius: 999rpx;
-  border: 1rpx solid var(--line);
-  background: var(--surface-soft);
-  color: var(--text-secondary);
-  font-size: 21rpx;
-  font-weight: 700;
-  line-height: 1.25;
-  transition: transform 120ms ease, opacity 160ms ease;
-}
-.sort-toggle-pill::after { border: 0; }
-.sort-toggle-pill:active { transform: scale(.95); }
-.sort-toggle-pill.is-active {
-  border-color: rgba(var(--accent-rgb), 0.48);
-  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.22), rgba(var(--accent-2-rgb), 0.16));
-  color: var(--accent-ink);
-}
-.sort-toggle-icon { font-size: 20rpx; line-height: 1; }
-.sort-toggle-text { line-height: 1.25; }
-
-.sort-mode-tip {
-  margin: -6rpx 0 14rpx;
-  padding: 10rpx 18rpx;
-  border-radius: 18rpx;
-  border: 1rpx solid rgba(var(--accent-rgb), 0.24);
-  background: rgba(var(--accent-rgb), 0.09);
-}
-.sort-mode-tip-text {
-  color: var(--accent-ink);
-  font-size: 20rpx;
-  font-weight: 640;
-  line-height: 1.4;
-}
 
 .report-pill {
   flex: 0 0 auto;
@@ -994,8 +820,10 @@ function tempBadgeStyle(temp: MemoryTempInfo): Record<string, string> | undefine
   gap: 16rpx;
   position: relative;
 }
+/* 轻量渲染隔离（仅 layout style，严禁 paint 以免裁切浮起投影），平时 0 常驻 will-change */
 .today-sort-item {
   position: relative;
+  contain: layout style;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -1015,39 +843,8 @@ function tempBadgeStyle(temp: MemoryTempInfo): Record<string, string> | undefine
   will-change: transform;
   transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.today-sort-list.has-reordered .fade-up {
+.today-sort-list.is-fade-suppressed .fade-up {
   animation: none;
-}
-
-.today-drag-handle {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 56rpx;
-  height: 64rpx;
-  margin-left: 10rpx;
-  margin-right: -8rpx;
-  border-radius: 16rpx;
-  background: rgba(var(--accent-rgb), 0.10);
-  border: 1rpx solid rgba(var(--accent-rgb), 0.22);
-  touch-action: none;
-  cursor: grab;
-}
-.today-drag-handle:active {
-  cursor: grabbing;
-}
-.today-drag-dots {
-  display: grid;
-  grid-template-columns: repeat(2, 7rpx);
-  gap: 6rpx 7rpx;
-}
-.today-drag-dot {
-  width: 7rpx;
-  height: 7rpx;
-  border-radius: 50%;
-  background: var(--accent-ink);
-  opacity: 0.78;
 }
 
 .today-favorites-wrap {
@@ -1057,7 +854,7 @@ function tempBadgeStyle(temp: MemoryTempInfo): Record<string, string> | undefine
 .entry { width: 100%; min-height: 128rpx; display: flex; align-items: center; margin: 0; padding: 22rpx 26rpx; text-align: left; transition: transform 120ms ease; }
 .entry::after { border: 0; }
 .entry:active { transform: scale(.98); }
-.entry-icon { width: 76rpx; height: 76rpx; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; border-radius: 22rpx; color: var(--accent-contrast); background: var(--accent-gradient); box-shadow: 6rpx 8rpx 16rpx var(--glow); }
+.entry-icon { width: 76rpx; height: 76rpx; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; border-radius: 22rpx; color: var(--accent-contrast); background: var(--accent-gradient); box-shadow: 0 6rpx 14rpx -4rpx var(--glow); }
 .entry-copy { flex: 1; min-width: 0; margin-left: 22rpx; }
 .entry-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10rpx; }
 .entry-title { font-size: 30rpx; font-weight: 720; }
@@ -1084,9 +881,7 @@ function tempBadgeStyle(temp: MemoryTempInfo): Record<string, string> | undefine
   padding: 20rpx 26rpx;
   text-align: left;
   border-color: rgba(var(--accent-rgb), .32);
-  background:
-    radial-gradient(110% 140% at 0% 0%, rgba(var(--accent-rgb), .18), transparent 58%),
-    linear-gradient(135deg, rgba(var(--accent-2-rgb), .12), var(--surface) 64%);
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), .16), rgba(var(--accent-2-rgb), .08) 44%, var(--surface) 74%);
   transition: transform 120ms ease;
 }
 .radio-entry::after { border: 0; }
@@ -1101,7 +896,7 @@ function tempBadgeStyle(temp: MemoryTempInfo): Record<string, string> | undefine
   border-radius: 22rpx;
   color: var(--accent-contrast);
   background: linear-gradient(145deg, var(--accent-3), var(--accent));
-  box-shadow: 6rpx 8rpx 16rpx var(--glow);
+  box-shadow: 0 6rpx 14rpx -4rpx var(--glow);
 }
 .radio-entry-copy { flex: 1; min-width: 0; margin-left: 22rpx; }
 .radio-entry-head { display: flex; align-items: center; gap: 10rpx; min-width: 0; }
@@ -1145,8 +940,12 @@ function tempBadgeStyle(temp: MemoryTempInfo): Record<string, string> | undefine
 
 <style>
 .words-panel .radio-entry { box-sizing: border-box; }
-.words-panel .today-sort-list.is-dragging-list .glass-card:active,
-.words-panel .today-sort-list.is-sort-mode .glass-card:active {
+/* 密集 12 卡列表静息态统一收口为单层轻柔投影 + 顶边高光，大幅降低 WebView 阴影模糊掩码重绘，
+   100% 保留用户「雾化与玻璃」全部 CSS 变量驱动与卡片立体感；拖拽浮起时再启用双层强调投影。 */
+.words-panel .today-sort-item > .glass-card {
+  box-shadow: 0 8rpx 20rpx -6rpx var(--shadow-dark), inset 0 1rpx 0 var(--glass-sheen);
+}
+.words-panel .today-sort-list.is-dragging-list .glass-card:active {
   transform: none;
 }
 .words-panel .today-sort-item.is-dragging > .glass-card {
@@ -1163,30 +962,6 @@ html.has-photo.photo-dark .words-panel .today-sort-item.is-dragging > .glass-car
     0 10rpx 26rpx -8rpx rgba(var(--accent-rgb), 0.42),
     inset 0 1rpx 0 var(--glass-sheen);
   border-color: rgba(var(--accent-rgb), 0.68);
-}
-html[data-theme="dark"] .words-panel .sort-toggle-pill,
-html.has-photo.photo-dark .words-panel .sort-toggle-pill {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.16);
-  color: var(--text-secondary);
-}
-html[data-theme="dark"] .words-panel .sort-toggle-pill.is-active,
-html.has-photo.photo-dark .words-panel .sort-toggle-pill.is-active {
-  border-color: rgba(var(--accent-rgb), 0.56);
-  background: rgba(var(--accent-rgb), 0.24);
-  color: var(--accent-ink);
-}
-html[data-theme="dark"] .words-panel .today-drag-handle,
-html.has-photo.photo-dark .words-panel .today-drag-handle {
-  background: rgba(var(--accent-rgb), 0.18);
-  border-color: rgba(var(--accent-rgb), 0.34);
-}
-html.glass-off .words-panel .sort-toggle-pill {
-  background: var(--surface-strong);
-}
-html.glass-off .words-panel .sort-mode-tip {
-  background: var(--surface-strong);
-  border-color: rgba(var(--accent-rgb), 0.34);
 }
 
 .words-panel .starmap-entry,
@@ -1213,23 +988,15 @@ html.glass-off .words-panel .sort-mode-tip {
 .words-panel .favorites-entry:active { transform: scale(.98); }
 .words-panel .starmap-entry {
   border-color: rgba(126, 168, 255, .36);
-  background:
-    radial-gradient(110% 140% at 0% 0%, rgba(96, 140, 255, .20), transparent 58%),
-    radial-gradient(90% 120% at 100% 100%, rgba(192, 132, 252, .16), transparent 62%),
-    linear-gradient(135deg, rgba(16, 28, 60, .20), var(--surface) 66%);
+  background: linear-gradient(135deg, rgba(96, 140, 255, .20), rgba(192, 132, 252, .11) 46%, var(--surface) 76%);
 }
 .words-panel .emergency-entry {
   border-color: rgba(235, 112, 92, .34);
-  background:
-    radial-gradient(110% 140% at 0% 0%, rgba(240, 118, 92, .18), transparent 58%),
-    linear-gradient(135deg, rgba(245, 164, 78, .12), var(--surface) 66%);
+  background: linear-gradient(135deg, rgba(240, 118, 92, .18), rgba(245, 164, 78, .10) 46%, var(--surface) 74%);
 }
 .words-panel .exam-entry {
   border-color: rgba(67, 182, 141, .34);
-  background:
-    radial-gradient(110% 140% at 0% 0%, rgba(67, 182, 141, .18), transparent 58%),
-    radial-gradient(90% 120% at 100% 100%, rgba(var(--accent-rgb), .12), transparent 62%),
-    linear-gradient(135deg, rgba(67, 182, 141, .08), var(--surface) 66%);
+  background: linear-gradient(135deg, rgba(67, 182, 141, .18), rgba(var(--accent-rgb), .08) 46%, var(--surface) 74%);
 }
 .words-panel .favorites-entry.is-compact {
   min-height: 76rpx;
@@ -1277,19 +1044,19 @@ html.glass-off .words-panel .sort-mode-tip {
 }
 .words-panel .starmap-entry-icon {
   background: linear-gradient(145deg, #5B8CFF, #A855F7);
-  box-shadow: 6rpx 8rpx 18rpx rgba(96, 140, 255, .34);
+  box-shadow: 0 6rpx 14rpx -4rpx rgba(96, 140, 255, .36);
 }
 .words-panel .emergency-entry-icon {
   background: linear-gradient(145deg, #F06272, #EA9248);
-  box-shadow: 6rpx 8rpx 18rpx rgba(236, 108, 104, .30);
+  box-shadow: 0 6rpx 14rpx -4rpx rgba(236, 108, 104, .32);
 }
 .words-panel .exam-entry-icon {
   background: linear-gradient(145deg, #2FA37C, #4C9FD6);
-  box-shadow: 6rpx 8rpx 18rpx rgba(47, 163, 124, .30);
+  box-shadow: 0 6rpx 14rpx -4rpx rgba(47, 163, 124, .32);
 }
 .words-panel .favorites-entry-icon {
   background: linear-gradient(145deg, #F59E0B, #A855F7);
-  box-shadow: 6rpx 8rpx 18rpx rgba(245, 158, 11, .30);
+  box-shadow: 0 6rpx 14rpx -4rpx rgba(245, 158, 11, .32);
 }
 .words-panel .starmap-entry-copy,
 .words-panel .emergency-entry-copy,
@@ -1394,26 +1161,17 @@ html.glass-off .words-panel .sort-mode-tip {
 html[data-theme="dark"] .words-panel .starmap-entry,
 html.has-photo.photo-dark .words-panel .starmap-entry {
   border-color: rgba(126, 168, 255, .34);
-  background:
-    radial-gradient(110% 140% at 0% 0%, rgba(96, 140, 255, .24), transparent 58%),
-    radial-gradient(90% 120% at 100% 100%, rgba(192, 132, 252, .18), transparent 62%),
-    linear-gradient(135deg, rgba(16, 28, 60, .46), var(--surface) 66%);
+  background: linear-gradient(135deg, rgba(44, 72, 148, .44), rgba(132, 84, 196, .18) 46%, var(--surface) 76%);
 }
 html[data-theme="dark"] .words-panel .exam-entry,
 html.has-photo.photo-dark .words-panel .exam-entry {
   border-color: rgba(94, 214, 170, .34);
-  background:
-    radial-gradient(110% 140% at 0% 0%, rgba(67, 182, 141, .22), transparent 58%),
-    radial-gradient(90% 120% at 100% 100%, rgba(var(--accent-rgb), .16), transparent 62%),
-    linear-gradient(135deg, rgba(14, 42, 36, .42), var(--surface) 66%);
+  background: linear-gradient(135deg, rgba(24, 96, 78, .42), rgba(var(--accent-rgb), .14) 46%, var(--surface) 76%);
 }
 html[data-theme="dark"] .words-panel .favorites-entry,
 html.has-photo.photo-dark .words-panel .favorites-entry {
   border-color: rgba(251, 191, 36, .34);
-  background:
-    radial-gradient(110% 140% at 0% 0%, rgba(245, 158, 11, .22), transparent 58%),
-    radial-gradient(90% 120% at 100% 100%, rgba(168, 85, 247, .16), transparent 62%),
-    linear-gradient(135deg, rgba(46, 28, 12, .44), var(--surface) 66%);
+  background: linear-gradient(135deg, rgba(96, 58, 18, .42), var(--surface) 74%);
 }
 html[data-theme="dark"] .words-panel .starmap-entry-tag,
 html.has-photo.photo-dark .words-panel .starmap-entry-tag { color: #A9D4FF; background: rgba(96, 140, 255, .22); }
@@ -1444,76 +1202,56 @@ html.glass-off .words-panel .emergency-entry { background: var(--surface-strong)
 html.glass-off .words-panel .exam-entry { background: var(--surface-strong); border-color: rgba(67, 182, 141, .40); }
 html.glass-off .words-panel .favorites-entry { background: var(--surface-strong); border-color: rgba(245, 158, 11, .42); }
 
-/* ── 首页「今日学习」4 张老功能卡片：彩色透明玻璃体系 ── */
+/* ── 首页「今日学习」4 张老功能卡片：彩色透明玻璃体系（单层精简渐变，降 GPU 片元重绘） ── */
 .words-panel .entry.glass-card.action-review {
   border-color: rgba(14, 165, 233, .38);
-  background:
-    radial-gradient(110% 140% at 0% 0%, rgba(56, 189, 248, .22), transparent 58%),
-    radial-gradient(90% 120% at 100% 100%, rgba(37, 99, 235, .14), transparent 62%),
-    linear-gradient(135deg, rgba(14, 165, 233, .12), var(--surface) 66%);
-  box-shadow: 10rpx 14rpx 34rpx var(--shadow-dark), 0 8rpx 22rpx -12rpx rgba(14, 165, 233, .30), inset 0 1rpx 0 var(--glass-sheen);
+  background: linear-gradient(135deg, rgba(56, 189, 248, .20), rgba(37, 99, 235, .10) 44%, var(--surface) 74%);
 }
-.words-panel .entry.action-review .entry-icon { color: #FFFFFF; background: linear-gradient(145deg, #38BDF8, #2563EB); box-shadow: 6rpx 8rpx 18rpx rgba(14, 165, 233, .34); }
+.words-panel .entry.action-review .entry-icon { color: #FFFFFF; background: linear-gradient(145deg, #38BDF8, #2563EB); box-shadow: 0 6rpx 14rpx -4rpx rgba(14, 165, 233, .36); }
 .words-panel .entry.action-review .entry-badge { border: 1rpx solid rgba(14, 165, 233, .34); background: rgba(14, 165, 233, .15); color: #0369A1; }
 .words-panel .entry.action-review .entry-arrow { color: #0284C7; }
 
 .words-panel .entry.glass-card.action-words {
   border-color: rgba(6, 182, 212, .38);
-  background:
-    radial-gradient(110% 140% at 0% 0%, rgba(45, 212, 191, .20), transparent 58%),
-    radial-gradient(90% 120% at 100% 100%, rgba(6, 182, 212, .14), transparent 62%),
-    linear-gradient(135deg, rgba(6, 182, 212, .11), var(--surface) 66%);
-  box-shadow: 10rpx 14rpx 34rpx var(--shadow-dark), 0 8rpx 22rpx -12rpx rgba(6, 182, 212, .28), inset 0 1rpx 0 var(--glass-sheen);
+  background: linear-gradient(135deg, rgba(45, 212, 191, .18), rgba(6, 182, 212, .10) 44%, var(--surface) 74%);
 }
-.words-panel .entry.action-words .entry-icon { color: #FFFFFF; background: linear-gradient(145deg, #2DD4BF, #06B6D4); box-shadow: 6rpx 8rpx 18rpx rgba(6, 182, 212, .32); }
+.words-panel .entry.action-words .entry-icon { color: #FFFFFF; background: linear-gradient(145deg, #2DD4BF, #06B6D4); box-shadow: 0 6rpx 14rpx -4rpx rgba(6, 182, 212, .34); }
 .words-panel .entry.action-words .entry-arrow { color: #0891B2; }
 
 .words-panel .entry.glass-card.action-mistakes {
   border-color: rgba(249, 115, 22, .38);
-  background:
-    radial-gradient(110% 140% at 0% 0%, rgba(249, 115, 22, .20), transparent 58%),
-    radial-gradient(90% 120% at 100% 100%, rgba(234, 88, 12, .14), transparent 62%),
-    linear-gradient(135deg, rgba(249, 115, 22, .11), var(--surface) 66%);
-  box-shadow: 10rpx 14rpx 34rpx var(--shadow-dark), 0 8rpx 22rpx -12rpx rgba(249, 115, 22, .30), inset 0 1rpx 0 var(--glass-sheen);
+  background: linear-gradient(135deg, rgba(249, 115, 22, .18), rgba(234, 88, 12, .10) 44%, var(--surface) 74%);
 }
-.words-panel .entry.action-mistakes .entry-icon { color: #FFFFFF; background: linear-gradient(145deg, #FB923C, #EA580C); box-shadow: 6rpx 8rpx 18rpx rgba(249, 115, 22, .34); }
+.words-panel .entry.action-mistakes .entry-icon { color: #FFFFFF; background: linear-gradient(145deg, #FB923C, #EA580C); box-shadow: 0 6rpx 14rpx -4rpx rgba(249, 115, 22, .36); }
 .words-panel .entry.action-mistakes .entry-badge { border: 1rpx solid rgba(249, 115, 22, .34); background: rgba(249, 115, 22, .15); color: #C2410C; }
 .words-panel .entry.action-mistakes .entry-arrow { color: #EA580C; }
 
 .words-panel .entry.glass-card.action-quiz {
   border-color: rgba(245, 158, 11, .38);
-  background:
-    radial-gradient(110% 140% at 0% 0%, rgba(251, 191, 36, .22), transparent 58%),
-    radial-gradient(90% 120% at 100% 100%, rgba(217, 119, 6, .14), transparent 62%),
-    linear-gradient(135deg, rgba(245, 158, 11, .11), var(--surface) 66%);
-  box-shadow: 10rpx 14rpx 34rpx var(--shadow-dark), 0 8rpx 22rpx -12rpx rgba(245, 158, 11, .28), inset 0 1rpx 0 var(--glass-sheen);
+  background: linear-gradient(135deg, rgba(251, 191, 36, .20), rgba(217, 119, 6, .10) 44%, var(--surface) 74%);
 }
-.words-panel .entry.action-quiz .entry-icon { color: #FFFFFF; background: linear-gradient(145deg, #FBBF24, #D97706); box-shadow: 6rpx 8rpx 18rpx rgba(245, 158, 11, .34); }
+.words-panel .entry.action-quiz .entry-icon { color: #FFFFFF; background: linear-gradient(145deg, #FBBF24, #D97706); box-shadow: 0 6rpx 14rpx -4rpx rgba(245, 158, 11, .36); }
 .words-panel .entry.action-quiz .entry-arrow { color: #D97706; }
 
 html[data-theme="dark"] .words-panel .entry.glass-card.action-review,
 html.has-photo.photo-dark .words-panel .entry.glass-card.action-review {
   border-color: rgba(56, 189, 248, .38);
-  background: radial-gradient(110% 140% at 0% 0%, rgba(56, 189, 248, .24), transparent 58%), radial-gradient(90% 120% at 100% 100%, rgba(37, 99, 235, .18), transparent 62%), linear-gradient(135deg, rgba(12, 42, 74, .46), var(--surface) 66%);
-  box-shadow: 10rpx 14rpx 34rpx var(--shadow-dark), 0 8rpx 24rpx -12rpx rgba(56, 189, 248, .26), inset 0 1rpx 0 var(--glass-sheen);
+  background: linear-gradient(135deg, rgba(22, 84, 138, .44), rgba(37, 99, 235, .16) 46%, var(--surface) 76%);
 }
 html[data-theme="dark"] .words-panel .entry.glass-card.action-words,
 html.has-photo.photo-dark .words-panel .entry.glass-card.action-words {
   border-color: rgba(45, 212, 191, .38);
-  background: radial-gradient(110% 140% at 0% 0%, rgba(45, 212, 191, .22), transparent 58%), radial-gradient(90% 120% at 100% 100%, rgba(6, 182, 212, .18), transparent 62%), linear-gradient(135deg, rgba(10, 46, 54, .46), var(--surface) 66%);
-  box-shadow: 10rpx 14rpx 34rpx var(--shadow-dark), 0 8rpx 24rpx -12rpx rgba(45, 212, 191, .24), inset 0 1rpx 0 var(--glass-sheen);
+  background: linear-gradient(135deg, rgba(16, 92, 102, .44), rgba(6, 182, 212, .16) 46%, var(--surface) 76%);
 }
 html[data-theme="dark"] .words-panel .entry.glass-card.action-mistakes,
 html.has-photo.photo-dark .words-panel .entry.glass-card.action-mistakes {
   border-color: rgba(251, 146, 60, .38);
-  background: radial-gradient(110% 140% at 0% 0%, rgba(249, 115, 22, .24), transparent 58%), radial-gradient(90% 120% at 100% 100%, rgba(234, 88, 12, .18), transparent 62%), linear-gradient(135deg, rgba(58, 24, 10, .46), var(--surface) 66%);
-  box-shadow: 10rpx 14rpx 34rpx var(--shadow-dark), 0 8rpx 24rpx -12rpx rgba(251, 146, 60, .26), inset 0 1rpx 0 var(--glass-sheen);
+  background: linear-gradient(135deg, rgba(112, 48, 18, .44), rgba(234, 88, 12, .16) 46%, var(--surface) 76%);
 }
 html[data-theme="dark"] .words-panel .entry.glass-card.action-quiz,
 html.has-photo.photo-dark .words-panel .entry.glass-card.action-quiz {
   border-color: rgba(251, 191, 36, .38);
-  background: radial-gradient(110% 140% at 0% 0%, rgba(245, 158, 11, .24), transparent 58%), radial-gradient(90% 120% at 100% 100%, rgba(217, 119, 6, .18), transparent 62%), linear-gradient(135deg, rgba(52, 34, 8, .46), var(--surface) 66%);
-  box-shadow: 10rpx 14rpx 34rpx var(--shadow-dark), 0 8rpx 24rpx -12rpx rgba(251, 191, 36, .24), inset 0 1rpx 0 var(--glass-sheen);
+  background: linear-gradient(135deg, rgba(102, 68, 16, .44), rgba(217, 119, 6, .16) 46%, var(--surface) 76%);
 }
 html[data-theme="dark"] .words-panel .entry.action-review .entry-badge,
 html.has-photo.photo-dark .words-panel .entry.action-review .entry-badge { color: #7DD3FC; background: rgba(14, 165, 233, .24); border-color: rgba(56, 189, 248, .44); }
@@ -1530,43 +1268,39 @@ html.has-photo.photo-dark .words-panel .entry.action-quiz .entry-arrow { color: 
 
 html.glass-liquid .words-panel .entry.glass-card.action-review {
   border-color: rgba(56, 189, 248, .54);
-  background: linear-gradient(135deg, rgba(255, 255, 255, .28), rgba(255, 255, 255, .04) 46%, rgba(56, 189, 248, .12)), radial-gradient(110% 140% at 0% 0%, rgba(56, 189, 248, .22), transparent 60%), linear-gradient(135deg, rgba(14, 165, 233, .12), var(--surface) 68%);
-  box-shadow: 10rpx 14rpx 34rpx var(--shadow-dark), 0 8rpx 24rpx -12rpx rgba(14, 165, 233, .28), inset 0 1rpx 0 var(--glass-sheen), inset 0 -1rpx 0 rgba(56, 189, 248, .24);
+  background: linear-gradient(135deg, rgba(255, 255, 255, .24), rgba(56, 189, 248, .18) 42%, var(--surface) 76%);
 }
 html.glass-liquid .words-panel .entry.glass-card.action-words {
   border-color: rgba(45, 212, 191, .54);
-  background: linear-gradient(135deg, rgba(255, 255, 255, .28), rgba(255, 255, 255, .04) 46%, rgba(45, 212, 191, .12)), radial-gradient(110% 140% at 0% 0%, rgba(45, 212, 191, .20), transparent 60%), linear-gradient(135deg, rgba(6, 182, 212, .11), var(--surface) 68%);
-  box-shadow: 10rpx 14rpx 34rpx var(--shadow-dark), 0 8rpx 24rpx -12rpx rgba(6, 182, 212, .26), inset 0 1rpx 0 var(--glass-sheen), inset 0 -1rpx 0 rgba(45, 212, 191, .24);
+  background: linear-gradient(135deg, rgba(255, 255, 255, .24), rgba(45, 212, 191, .16) 42%, var(--surface) 76%);
 }
 html.glass-liquid .words-panel .entry.glass-card.action-mistakes {
   border-color: rgba(251, 146, 60, .54);
-  background: linear-gradient(135deg, rgba(255, 255, 255, .28), rgba(255, 255, 255, .04) 46%, rgba(249, 115, 22, .12)), radial-gradient(110% 140% at 0% 0%, rgba(249, 115, 22, .20), transparent 60%), linear-gradient(135deg, rgba(249, 115, 22, .11), var(--surface) 68%);
-  box-shadow: 10rpx 14rpx 34rpx var(--shadow-dark), 0 8rpx 24rpx -12rpx rgba(249, 115, 22, .28), inset 0 1rpx 0 var(--glass-sheen), inset 0 -1rpx 0 rgba(251, 146, 60, .24);
+  background: linear-gradient(135deg, rgba(255, 255, 255, .24), rgba(249, 115, 22, .16) 42%, var(--surface) 76%);
 }
 html.glass-liquid .words-panel .entry.glass-card.action-quiz {
   border-color: rgba(251, 191, 36, .56);
-  background: linear-gradient(135deg, rgba(255, 255, 255, .28), rgba(255, 255, 255, .04) 46%, rgba(245, 158, 11, .12)), radial-gradient(110% 140% at 0% 0%, rgba(251, 191, 36, .22), transparent 60%), linear-gradient(135deg, rgba(245, 158, 11, .11), var(--surface) 68%);
-  box-shadow: 10rpx 14rpx 34rpx var(--shadow-dark), 0 8rpx 24rpx -12rpx rgba(245, 158, 11, .28), inset 0 1rpx 0 var(--glass-sheen), inset 0 -1rpx 0 rgba(251, 191, 36, .24);
+  background: linear-gradient(135deg, rgba(255, 255, 255, .24), rgba(245, 158, 11, .18) 42%, var(--surface) 76%);
 }
 html.glass-liquid[data-theme="dark"] .words-panel .entry.glass-card.action-review,
 html.glass-liquid.has-photo.photo-dark .words-panel .entry.glass-card.action-review {
   border-color: rgba(125, 211, 252, .44);
-  background: linear-gradient(135deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .02) 46%, rgba(56, 189, 248, .10)), radial-gradient(110% 140% at 0% 0%, rgba(56, 189, 248, .22), transparent 60%), linear-gradient(135deg, rgba(12, 42, 74, .34), var(--surface) 68%);
+  background: linear-gradient(135deg, rgba(56, 189, 248, .22), rgba(12, 42, 74, .28) 46%, var(--surface) 76%);
 }
 html.glass-liquid[data-theme="dark"] .words-panel .entry.glass-card.action-words,
 html.glass-liquid.has-photo.photo-dark .words-panel .entry.glass-card.action-words {
   border-color: rgba(94, 234, 212, .44);
-  background: linear-gradient(135deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .02) 46%, rgba(45, 212, 191, .10)), radial-gradient(110% 140% at 0% 0%, rgba(45, 212, 191, .20), transparent 60%), linear-gradient(135deg, rgba(10, 46, 54, .34), var(--surface) 68%);
+  background: linear-gradient(135deg, rgba(45, 212, 191, .20), rgba(10, 46, 54, .28) 46%, var(--surface) 76%);
 }
 html.glass-liquid[data-theme="dark"] .words-panel .entry.glass-card.action-mistakes,
 html.glass-liquid.has-photo.photo-dark .words-panel .entry.glass-card.action-mistakes {
   border-color: rgba(253, 186, 116, .44);
-  background: linear-gradient(135deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .02) 46%, rgba(249, 115, 22, .10)), radial-gradient(110% 140% at 0% 0%, rgba(249, 115, 22, .22), transparent 60%), linear-gradient(135deg, rgba(58, 24, 10, .34), var(--surface) 68%);
+  background: linear-gradient(135deg, rgba(249, 115, 22, .22), rgba(58, 24, 10, .28) 46%, var(--surface) 76%);
 }
 html.glass-liquid[data-theme="dark"] .words-panel .entry.glass-card.action-quiz,
 html.glass-liquid.has-photo.photo-dark .words-panel .entry.glass-card.action-quiz {
   border-color: rgba(252, 211, 77, .44);
-  background: linear-gradient(135deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .02) 46%, rgba(245, 158, 11, .10)), radial-gradient(110% 140% at 0% 0%, rgba(245, 158, 11, .22), transparent 60%), linear-gradient(135deg, rgba(52, 34, 8, .34), var(--surface) 68%);
+  background: linear-gradient(135deg, rgba(245, 158, 11, .22), rgba(52, 34, 8, .28) 46%, var(--surface) 76%);
 }
 
 html.glass-off .words-panel .entry.glass-card.action-review,
@@ -1591,7 +1325,7 @@ html.glass-off.has-photo.photo-dark .words-panel .entry.glass-card.action-quiz {
   transition: transform 140ms ease; cursor: pointer;
 }
 .words-panel .custom-lexicon-banner:active { transform: scale(.985); }
-.words-panel .custom-banner-icon { flex: 0 0 auto; width: 72rpx; height: 72rpx; display: flex; align-items: center; justify-content: center; border-radius: 22rpx; background: linear-gradient(145deg, #6366f1, #8b5cf6); color: #ffffff; box-shadow: 6rpx 8rpx 18rpx rgba(99, 102, 241, .30); }
+.words-panel .custom-banner-icon { flex: 0 0 auto; width: 72rpx; height: 72rpx; display: flex; align-items: center; justify-content: center; border-radius: 22rpx; background: linear-gradient(145deg, #6366f1, #8b5cf6); color: #ffffff; box-shadow: 0 6rpx 14rpx -4rpx rgba(99, 102, 241, .32); }
 .words-panel .custom-banner-copy { flex: 1; min-width: 0; }
 .words-panel .custom-banner-title { display: flex; align-items: center; flex-wrap: wrap; gap: 10rpx; font-size: 29rpx; font-weight: 740; color: var(--text); }
 .words-panel .custom-banner-total { padding: 2rpx 12rpx; border-radius: 999rpx; background: rgba(99, 102, 241, .16); color: #4f46e5; font-size: 19rpx; font-weight: 760; }
@@ -1614,7 +1348,7 @@ html.glass-off.has-photo.photo-dark .words-panel .entry.glass-card.action-quiz {
 }
 .words-panel .rare-banner::after { border: 0; }
 .words-panel .rare-banner:active { transform: scale(.985); }
-.words-panel .rare-banner-icon { flex: 0 0 auto; width: 72rpx; height: 72rpx; display: flex; align-items: center; justify-content: center; border-radius: 22rpx; background: linear-gradient(145deg, #f59e0b, #ea580c); color: #ffffff; box-shadow: 6rpx 8rpx 18rpx rgba(245, 158, 11, .30); }
+.words-panel .rare-banner-icon { flex: 0 0 auto; width: 72rpx; height: 72rpx; display: flex; align-items: center; justify-content: center; border-radius: 22rpx; background: linear-gradient(145deg, #f59e0b, #ea580c); color: #ffffff; box-shadow: 0 6rpx 14rpx -4rpx rgba(245, 158, 11, .32); }
 .words-panel .rare-banner-copy { flex: 1; min-width: 0; }
 .words-panel .rare-banner-title { display: flex; align-items: center; flex-wrap: wrap; gap: 10rpx; font-size: 29rpx; font-weight: 740; color: var(--text); }
 .words-panel .rare-banner-badge { padding: 3rpx 12rpx; border-radius: 999rpx; background: rgba(217, 119, 6, .16); color: #b45309; font-size: 18rpx; font-weight: 740; }
@@ -1650,7 +1384,7 @@ html.glass-off.has-photo.photo-dark .words-panel .rare-banner { background-color
 }
 .words-panel .story-entry::after { border: 0; }
 .words-panel .story-entry:active { transform: scale(.985); }
-.words-panel .story-entry-icon { flex: 0 0 auto; width: 72rpx; height: 72rpx; display: flex; align-items: center; justify-content: center; border-radius: 22rpx; background: linear-gradient(145deg, #8b5cf6, #ec4899); color: #ffffff; box-shadow: 6rpx 8rpx 18rpx rgba(168, 85, 247, .30); }
+.words-panel .story-entry-icon { flex: 0 0 auto; width: 72rpx; height: 72rpx; display: flex; align-items: center; justify-content: center; border-radius: 22rpx; background: linear-gradient(145deg, #8b5cf6, #ec4899); color: #ffffff; box-shadow: 0 6rpx 14rpx -4rpx rgba(168, 85, 247, .32); }
 .words-panel .story-entry-copy { flex: 1; min-width: 0; margin-left: 22rpx; }
 .words-panel .story-entry-head { display: flex; align-items: center; gap: 10rpx; min-width: 0; }
 .words-panel .story-entry-title { min-width: 0; font-size: 29rpx; font-weight: 740; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
