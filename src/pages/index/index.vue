@@ -42,23 +42,15 @@ import { useLabStore } from '@/stores/lab';
 import { useExamStore } from '@/stores/exam';
 import { useAiContextStore } from '@/stores/aiContext';
 import { useAiRuntimeStore } from '@/stores/aiRuntime';
-import { createTabScrollMemory } from '@/utils/tabMotion';
 import {
-  CAROUSEL_AXIS_RATIO,
-  CAROUSEL_DEADZONE_PX,
-  CAROUSEL_EDGE_GUARD_PX,
-  CAROUSEL_EXEMPT_SELECTOR,
-  carouselDirectMs,
-  carouselSettleMs,
-  computeCarouselPose,
-  dampCarouselBoundary,
-  evalCarouselEasing,
-  panelOffsetsForProgress,
-  resolveCarouselAxis,
-  resolveCarouselPair,
-  shouldCommitCarousel,
-  type CarouselDir
-} from '@/utils/tabCarousel';
+  TAB_SETTLE_EASING,
+  createTabScrollMemory,
+  dampBeyond,
+  flatSlideTransform,
+  settleMs,
+  shouldCommit,
+  spanMs
+} from '@/utils/tabMotion';
 
 const TAB_KEY = 'ky_v1_tab';
 const LAST_TAB = 3;
@@ -139,34 +131,43 @@ function restoreWindowScroll(targetY: number) {
   });
 }
 
-/* ── Android WebView 零闪屏 2.5D 旋转木马引擎（Phase A3-4b-4）──
-   1. 绝不使用 transform-style: preserve-3d 或外层 perspective，杜绝与 backdrop-filter 嵌套导致的闪白/玻璃击穿；
-   2. 仅驱动单平面独立透视矩阵 perspective(1200px) translate3d(tx, 0, 0) rotateY(±19deg) scale(0.91..1) + 克制 opacity；
-   3. 任何切页（含底栏跨格 AI ↔ 音乐）仅激活「离场页 + 入场页」2 张面板，非参与面板保持 display:none 零重绘；
-   4. 单帧 rAF 精确驱动 cubic-bezier(0.22, 1, 0.36, 1)，支持转场中途触摸/连点底栏无缝接管，落定原子清零样式。 */
+/* ── 恒定玻璃参数 2D 平面平推转场（v6.2.6）──
+   严禁在横滑期间临时开关 backdrop-filter、改写 --surface、拆分 ::before 层或给面板设 opacity < 1：
+   让前后两页卡片 100% 保持用户当前设置页调好的玻璃 CSS 变量纯 2D translate3d 平推，
+   绝不反复拆建 WebView 合成层，彻底消除整屏闪空与卡片噼里啪啦闪烁。 */
+
+/**
+ * 落地：先让 Vue 原子切换 .is-on 并撤掉 .is-live/.is-turning，
+ * 在同一微任务 nextTick 内清理内联 transform 并校正滚动位置，杜绝 1 帧重叠或闪空。
+ */
+function land(after?: () => void) {
+  turning.value = false;
+  liveTabs.value = [];
+  turn = null;
+  nextTick(() => {
+    clearPanels();
+    after?.();
+  });
+}
 
 interface TurnState {
   from: number;
   to: number;
-  /** +1 = 去视觉右侧（手指往左滑），-1 = 去视觉左侧 */
-  dir: CarouselDir;
-  /** 归一化进度 ∈ [0, 1]（0 = 完全在 from，1 = 完全落到 to） */
+  /** +1 = 去视觉上的右邻（手指往左滑），-1 = 去左邻 */
+  dir: 1 | -1;
+  /** 跨几格：手势恒为 1，点底栏跨格时可能是 2 */
+  span: number;
   progress: number;
   /** 起手时页面滚到哪，转场层要照着这个位置铺内容 */
   scroll: number;
-  /** 首尾端阻尼（AI 左边缘 / 音乐右边缘），仅 from 面板参与微倾 */
+  /** 到头了还往里拖：只跟 20%，松手弹回 */
   blocked: boolean;
-  /** 低动效降级模式：退化为无 3D 旋转的极简柔和过渡 */
-  reduced: boolean;
-  /** 落地后跳过滚动记忆恢复（如 AI 待直达对话视图） */
-  skipScrollRestore?: boolean;
 }
 
 let turn: TurnState | null = null;
 let raf = 0;
 let pending = 0;
-let settleRaf = 0;
-let settling = false;
+let savedScroll = 0;
 /** 每个板块（含单词主页 tab 0、AI、收藏、音乐）各自独立记住离开时的滚动位置。
  *  横滑来回、点底栏来回都严格恢复各自记忆值，不再把主页强行归零或被其他板块污染。 */
 const scrollMemo = createTabScrollMemory();
@@ -203,16 +204,9 @@ function reduceMotion() {
   return typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-/** 软键盘弹起态（含全屏 AI 对话输入态）整页锁死，绝不触发横滑旋转 */
+/** 键盘弹着的时候整页是锁死的，硬做 3D 会和锁窗布局打架，直接切 */
 function keyboardLocked() {
-  if (typeof document === 'undefined' || !document.documentElement?.classList) return false;
-  const cls = document.documentElement.classList;
-  return cls.contains('keyboard-open') || cls.contains('keyboard-chat') || cls.contains('keyboard-ai-full');
-}
-
-function isGlobalDragging() {
-  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return false;
-  return !!document.querySelector('.today-sort-list.is-dragging-list, .is-dragging');
+  return typeof document !== 'undefined' && document.documentElement.classList.contains('keyboard-chat');
 }
 
 function panels(): HTMLElement[] {
@@ -220,29 +214,32 @@ function panels(): HTMLElement[] {
   return Array.from(document.querySelectorAll('.tab-panel')) as HTMLElement[];
 }
 
-/** 对单张面板施加 2.5D 独立透视矩阵与克制透明度（opacity=1 时清掉内联值避免多余 Backdrop Root） */
-function applyPanelPose(el: HTMLElement, offset: number, width: number, reduced: boolean) {
-  const pose = computeCarouselPose(offset, width, { reducedMotion: reduced });
-  el.style.transform = pose.transform;
-  el.style.transformOrigin = pose.transformOrigin;
-  el.style.opacity = pose.opacity >= 0.999 ? '' : String(pose.opacity);
-  el.style.zIndex = String(pose.zIndex);
+/** 把一个面板摆到纯 2D 水平平推轨道的 offset 位置（严禁置 opacity < 1，避免创建 Backdrop Root） */
+function placePanel(el: HTMLElement, offset: number, width: number) {
+  el.style.transform = flatSlideTransform(offset, width);
+  el.style.zIndex = String(20 - Math.round(Math.min(3, Math.abs(offset)) * 5));
 }
 
-/** 按归一化进度 p ∈ [0, 1] 仅重绘参与转场的 2 张面板（或首尾阻尼态的 1 张） */
+/**
+ * 按进度重新摆所有面板。
+ * base 是「此刻正对镜头的位置」，用视觉坐标表示；每个面板的 offset
+ * 就是它离镜头的页数。progress 走到 span 时目标页正好落在 0。
+ */
 function paint(progress: number) {
   if (!turn) return;
-  const width = window.innerWidth || 390;
-  const { fromOffset, toOffset } = panelOffsetsForProgress(progress, turn.dir, turn.blocked);
+  const width = window.innerWidth || 1;
+  const base = visual(turn.from) + turn.dir * progress;
   for (const el of panels()) {
     const value = Number(el.dataset.tab);
     if (!liveTabs.value.includes(value)) continue;
     if (!el.style.getPropertyValue('--tab-shift')) {
+      // 被翻走的页照着起手时的真实滚动位置铺；新进来的页照着它上次离开时记住的位置铺
+      // （没有记忆就是 0，即从顶开始）——这样转场动画里目标页就直接落在该停的位置，
+      // 落地时 window.scrollTo 接上同一个数，不会先闪一下顶部再跳回中间。
       const remembered = restorePos(value);
       el.style.setProperty('--tab-shift', `${value === turn.from ? turn.scroll : remembered}px`);
     }
-    const offset = value === turn.from ? fromOffset : toOffset;
-    applyPanelPose(el, offset, width, turn.reduced);
+    placePanel(el, visual(value) - base, width);
   }
 }
 
@@ -262,147 +259,95 @@ function cancelFrame() {
   raf = 0;
 }
 
+/** 收尾的兜底定时器 + transitionend 监听，落地时一起摘掉，避免叠加 */
+let settleTimer = 0;
+let settleOff: (() => void) | null = null;
+
 function stopSettle() {
-  if (settleRaf && typeof window !== 'undefined') {
-    window.cancelAnimationFrame(settleRaf);
-  }
-  settleRaf = 0;
-  settling = false;
+  if (settleTimer) window.clearTimeout(settleTimer);
+  settleTimer = 0;
+  if (settleOff) settleOff();
+  settleOff = null;
 }
 
-/** 清掉所有内联样式，确保静止态零残留合成层、零 fixed 包含块劫持 */
+/**
+ * 等收尾动画真的走完再落地。
+ * 优先听 transitionend：它在终点那一帧就回调，比死等 ms+70 早得多，
+ * 不会让旧页在屏幕上多停三四帧。定时器只作兜底（面板被打断时事件不会来）。
+ */
+function whenSettled(targets: HTMLElement[], ms: number, cb: () => void) {
+  stopSettle();
+  let fired = false;
+  const once = () => {
+    if (fired) return;
+    fired = true;
+    stopSettle();
+    cb();
+  };
+  const onEnd = (event: Event) => {
+    const e = event as TransitionEvent;
+    if (e.propertyName !== 'transform') return;
+    if (!targets.includes(e.target as HTMLElement)) return;
+    once();
+  };
+  for (const el of targets) el.addEventListener('transitionend', onEnd);
+  settleOff = () => {
+    for (const el of targets) el.removeEventListener('transitionend', onEnd);
+  };
+  settleTimer = window.setTimeout(once, ms + 60);
+}
+
+/** 清掉所有内联样式，让面板回到文档流里的原样 */
 function clearPanels() {
   for (const el of panels()) {
     el.style.transform = '';
-    el.style.transformOrigin = '';
     el.style.opacity = '';
     el.style.transition = '';
     el.style.zIndex = '';
-    el.style.willChange = '';
     el.style.removeProperty('--tab-shift');
   }
 }
 
-/** 原子落地：更新激活 Tab 并撤除 .is-live/.is-turning，同微任务清理样式并恢复目标滚动位置 */
-function commitLanding(state: TurnState, commit: boolean) {
-  if (turn !== state) return;
-  stopSettle();
-  cancelFrame();
-  previewTab.value = null;
-  const targetY = commit ? restorePos(state.to) : state.scroll;
-  const skipScroll = commit && Boolean(state.skipScrollRestore);
-  if (commit) {
-    tab.value = state.to;
-    persist(state.to);
-    // 同步刷新全屏 AI 激活态，杜绝离开 AI Tab 时其 ResizeObserver 晚一拍污染新面板滚动
-    syncFullScreenAiActive();
-  }
-  turning.value = false;
-  liveTabs.value = [];
-  turn = null;
-  nextTick(() => {
-    clearPanels();
-    if (!skipScroll) {
-      restoreWindowScroll(targetY);
-    }
-  });
-}
-
-/** 单帧 rAF 驱动 cubic-bezier(0.22, 1, 0.36, 1) 收尾/直达，支持中途触摸或连点底栏无缝接管 */
-function animateTurnTo(state: TurnState, targetProgress: 0 | 1, durationMs: number, commit: boolean) {
-  stopSettle();
-  cancelFrame();
-  if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function' || durationMs <= 0) {
-    state.progress = targetProgress;
-    paint(targetProgress);
-    commitLanding(state, commit);
-    return;
-  }
-  const startProgress = state.progress;
-  const delta = targetProgress - startProgress;
-  if (Math.abs(delta) < 1e-4) {
-    state.progress = targetProgress;
-    paint(targetProgress);
-    commitLanding(state, commit);
-    return;
-  }
-
-  settling = true;
-  const nowFn = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
-  let startedAt = nowFn();
-  let firstFrame = true;
-
-  const tick = (ts?: number) => {
-    settleRaf = 0;
-    if (!turn || turn !== state) {
-      settling = false;
-      return;
-    }
-    const frameTime = typeof ts === 'number' && Number.isFinite(ts) ? ts : nowFn();
-    if (firstFrame) {
-      firstFrame = false;
-      if (frameTime < startedAt || frameTime - startedAt > 1000) {
-        startedAt = frameTime;
-      }
-    }
-    const rawT = Math.min(1, Math.max(0, (frameTime - startedAt) / durationMs));
-    const nextProgress = startProgress + delta * evalCarouselEasing(rawT);
-    state.progress = nextProgress;
-    paint(nextProgress);
-
-    if (rawT >= 1) {
-      settling = false;
-      state.progress = targetProgress;
-      paint(targetProgress);
-      commitLanding(state, commit);
-      return;
-    }
-    settleRaf = window.requestAnimationFrame(tick);
-  };
-
-  settleRaf = window.requestAnimationFrame(tick);
-}
-
 /**
- * 启动一次严格 2 面板的旋转木马转场（首尾阻尼态仅 1 面板）。
- * 在切出 display:none 前同步写入起始位姿与 --tab-shift，杜绝首帧闪空或位置跳变。
+ * 开始一次转场：把 from/to 两块面板挂成 3D 层，页面锁一屏。
+ * 目标越界（已经到头）时只有当前页参与，用来做撞边回弹。
  */
-function beginTurn(
-  to: number,
-  dir: CarouselDir,
-  blocked: boolean,
-  options?: { skipScrollRestore?: boolean }
-) {
+function beginTurn(to: number, dir: 1 | -1, span: number, blocked: boolean) {
+  /* 兜底：实验性功能关着时只有一屏，不存在「翻到哪」这回事。
+     正常路径已经在 onTouchStart 拦住了，这里防的是以后新加的调用点。 */
   if (!experimental.value) return;
-  stopSettle();
-  cancelFrame();
   cancelPendingScrollRestore();
   hasEntered.value = true;
   const currentScroll = readWindowScrollY();
-  const reduced = reduceMotion();
   turn = {
     from: tab.value,
     to,
     dir,
+    span,
     progress: 0,
     scroll: currentScroll,
-    blocked,
-    reduced,
-    skipScrollRestore: options?.skipScrollRestore
+    blocked
   };
+  savedScroll = turn.scroll;
+  // 离开这一页前先把它此刻的滚动位置独立存下（所有 Tab 一视同仁，含主页 tab 0）
   scrollMemo.save(turn.from, turn.scroll);
-
-  const nextLive = blocked ? [turn.from] : [turn.from, to];
+  const live = [tab.value];
+  // 跨格时把中间那块也挂上，否则动画中途会露出空白
+  for (let i = 1; i < span; i++) live.push(TAB_ORDER[visual(tab.value) + dir * i]);
+  if (!blocked) live.push(to);
+  const nextLive = live.filter((v) => typeof v === 'number');
+  // 在切出 display:none 之前，同步把参与平推的面板摆到起手位置与 --tab-shift，
+  // 避免首帧以 translate3d(0,0,0) 叠在屏幕上或闪空一帧
   if (typeof window !== 'undefined') {
-    const width = window.innerWidth || 390;
-    const { fromOffset, toOffset } = panelOffsetsForProgress(0, dir, blocked);
+    const width = window.innerWidth || 1;
+    const base = visual(turn.from);
     for (const el of panels()) {
       const value = Number(el.dataset.tab);
       if (!nextLive.includes(value)) continue;
-      el.style.transition = '';
+      el.style.transition = 'none';
       const shift = value === turn.from ? turn.scroll : restorePos(value);
       el.style.setProperty('--tab-shift', `${shift}px`);
-      applyPanelPose(el, value === turn.from ? fromOffset : toOffset, width, reduced);
+      placePanel(el, visual(value) - base, width);
     }
   }
   liveTabs.value = nextLive;
@@ -413,54 +358,55 @@ function beginTurn(
   });
 }
 
-/** 收尾：commit=true 翻到目标页，false 弹回起手页 */
+/** 收尾：commit=true 翻过去，false 弹回来 */
 function finish(commit: boolean) {
   if (!turn) return;
   const state = turn;
-  const effectiveCommit = commit && !state.blocked;
-  const target: 0 | 1 = effectiveCommit ? 1 : 0;
+  const target = commit ? state.span : 0;
   const remain = Math.abs(target - state.progress);
-  const ms = carouselSettleMs(remain, state.reduced);
-  previewTab.value = effectiveCommit ? state.to : state.from;
-  animateTurnTo(state, target, ms, effectiveCommit);
+  const ms = Math.round(settleMs(remain) * (state.span > 1 ? 1.15 : 1));
+  cancelFrame();
+  if (commit) previewTab.value = state.to;
+  state.progress = target;
+  const animate = panels().filter((el) => liveTabs.value.includes(Number(el.dataset.tab)));
+  const transitionCss = `transform ${ms}ms ${TAB_SETTLE_EASING}`;
+  for (const el of animate) {
+    el.style.transition = transitionCss;
+    // 读一次布局，让浏览器先把「起点」记下来，否则同一帧里改两端不会补间
+    void el.offsetWidth;
+  }
+  paint(target);
+
+  const done = () => {
+    // 收尾期间可能已经被新手势接管
+    if (turn !== state) return;
+    previewTab.value = null;
+    // 翻过去：落到目标页各自记住的滚动位置；弹回来：回到起手页原位
+    const y = commit ? restorePos(state.to) : savedScroll;
+    if (commit) {
+      tab.value = state.to;
+      persist(state.to);
+      // 同步刷新全屏 AI 激活态，杜绝离开 AI Tab 时其 ResizeObserver 晚一拍污染新面板滚动
+      syncFullScreenAiActive();
+    }
+    // 先由 land() 原子移除 .is-live/.is-turning，同一微任务再 clearPanels + 校正滚动，杜绝 1 帧闪空或跳位
+    land(() => {
+      restoreWindowScroll(y);
+    });
+  };
+  whenSettled(animate, ms, done);
 }
 
-/** 底栏点击：统一单跳直达（含 AI ↔ 音乐），支持转场中途连点瞬间平滑接管或折返 */
+/** 底栏点击：能动画就动画，跨格也走同一套坐标，只是跨度大一点 */
 function go(next: number, options?: { skipScrollRestore?: boolean }) {
   const target = Math.min(Math.max(next, 0), experimental.value ? LAST_TAB : 0);
-  const skipScroll = Boolean(options?.skipScrollRestore || (target === 1 && aiRuntime.pendingOpenChatView));
-
-  if (turn) {
-    // 正在转场中：点击当前目标则继续走完；点击起手页则丝滑原路折返；点击第三页则就地收敛后直达新目标
-    if (target === turn.to && !turn.blocked) {
-      if (skipScroll) turn.skipScrollRestore = true;
-      if (!settling) finish(true);
-      return;
-    }
-    if (target === turn.from) {
-      finish(false);
-      return;
-    }
-    const anchor = !turn.blocked && turn.progress >= 0.5 ? turn.to : turn.from;
-    stopSettle();
-    cancelFrame();
-    tab.value = anchor;
-    persist(anchor);
-    syncFullScreenAiActive();
-    turning.value = false;
-    liveTabs.value = [];
-    turn = null;
-    previewTab.value = null;
-    clearPanels();
-    if (anchor === target) {
-      if (!skipScroll) nextTick(() => restoreWindowScroll(restorePos(target)));
-      return;
-    }
-  }
-
   if (target === tab.value) return;
-
-  if (!experimental.value || keyboardLocked()) {
+  // 转场还没落地就再点一下：直接丢掉，别在半路改 tab（会把两层摆位搅乱）
+  if (turn || turning.value) return;
+  const skipScroll = Boolean(options?.skipScrollRestore || (target === 1 && aiRuntime.pendingOpenChatView));
+  const instant = !experimental.value || reduceMotion() || keyboardLocked();
+  if (instant) {
+    // 这条路径不经过 beginTurn，离开页的位置要在这里自己记下（含主页 tab 0）
     cancelPendingScrollRestore();
     hasEntered.value = true;
     scrollMemo.save(tab.value, readWindowScrollY());
@@ -472,18 +418,40 @@ function go(next: number, options?: { skipScrollRestore?: boolean }) {
     }
     return;
   }
-
-  const pair = resolveCarouselPair(tab.value, target, TAB_ORDER);
-  if (!pair || pair.blocked) return;
-
-  beginTurn(pair.to, pair.dir, false, { skipScrollRestore: skipScroll });
+  const fromPos = visual(tab.value);
+  const toPos = visual(target);
+  const dir: 1 | -1 = toPos > fromPos ? 1 : -1;
+  const span = Math.abs(toPos - fromPos);
+  beginTurn(target, dir, span, false);
+  // 点底栏也要让胶囊和页面同时起步（以前等动画落地才提交 tab，胶囊晚 280ms 才动）
   previewTab.value = target;
-  const state = turn;
-  if (!state) return;
-  const ms = carouselDirectMs(state.reduced);
+  const ms = Math.round(spanMs(span));
   nextTick(() => {
-    if (!turn || turn !== state) return;
-    animateTurnTo(state, 1, ms, true);
+    if (!turn) return;
+    const state = turn;
+    window.requestAnimationFrame(() => {
+      if (!turn || turn !== state) return;
+      const animate = panels().filter((el) => liveTabs.value.includes(Number(el.dataset.tab)));
+      const transitionCss = `transform ${ms}ms ${TAB_SETTLE_EASING}`;
+      for (const el of animate) {
+        el.style.transition = transitionCss;
+        void el.offsetWidth;
+      }
+      state.progress = span;
+      paint(span);
+      whenSettled(animate, ms, () => {
+        if (!turn || turn !== state) return;
+        tab.value = target;
+        persist(target);
+        syncFullScreenAiActive();
+        previewTab.value = null;
+        land(() => {
+          if (!skipScroll) {
+            restoreWindowScroll(restorePos(target));
+          }
+        });
+      });
+    });
   });
 }
 
@@ -593,20 +561,6 @@ onShow(() => {
 });
 
 onHide(() => {
-  if (turn || turning.value) {
-    const finalTab = turn && !turn.blocked && turn.progress >= 0.5 ? turn.to : tab.value;
-    stopSettle();
-    cancelFrame();
-    if (finalTab !== tab.value) {
-      tab.value = finalTab;
-      persist(finalTab);
-    }
-    turning.value = false;
-    liveTabs.value = [];
-    turn = null;
-    previewTab.value = null;
-    clearPanels();
-  }
   if (typeof window !== 'undefined') {
     savedSubPageScrollY = readWindowScrollY();
     scrollMemo.save(tab.value, savedSubPageScrollY);
@@ -618,7 +572,13 @@ onHide(() => {
   aiRuntime.setFullScreenAiActive(false);
 });
 
-/* ── 左右滑动：2.5D 旋转木马实时跟手 + 中途无缝接管 + 方向锁严格互斥 ── */
+/* ── 左右滑动：这次是真的跟手 ──
+   方向跟底栏一致：AI 在最左、单词在中、音乐在最右，
+   手指往右移露出来的是左边那块，往左移才是右边那块。
+   起手先锁一次轴向，锁成横向就一路认到底，不再看纵向漂移 ——
+   AI 面板内容长，斜着滑很容易被判成"在竖着滚"，音乐就永远到不了。 */
+const EDGE_GUARD = 36;
+const AXIS_LOCK = 10;
 const SWIPE_SLOP = 160;
 const SWIPE_MIN = 44;
 let startX = 0;
@@ -627,9 +587,6 @@ let startAt = 0;
 let axis: '' | 'x' | 'y' = '';
 /** 已经进入转场并跟手拖过 */
 let dragging = false;
-/** 是否在收尾动画中途截停并接管了已有转场 */
-let caughtTurn = false;
-let caughtProgress = 0;
 let samples: { x: number; t: number }[] = [];
 
 /** 向上检查触点是否落在任意横向可滚容器内，避免横向划条带偏整页切换 */
@@ -652,34 +609,36 @@ function hasHorizontalScroller(el: HTMLElement | null): boolean {
 function onTouchStart(event: TouchEvent) {
   axis = '';
   dragging = false;
-  caughtTurn = false;
-  caughtProgress = 0;
   samples = [];
-
+  /* 实验性功能关着时只有单词板块一屏，横向手势什么都不该做。
+     这里是唯一的闸口：startAt 留 0，后面的 move / end 第一行就会返回，
+     纵向滚动完全不受影响。
+     必须在起手拦，不能只靠 onTouchEnd 的 step() —— 拖动那条路走的是
+     beginTurn(TAB_ORDER[targetPos])，不经过 go() 的 clamp，会把 tab 改成
+     1 / 2，而这两块面板是 v-if 渲染的，结果就是滑到一片空白。 */
   if (!experimental.value) {
     startAt = 0;
     return;
   }
-  if (!event.touches || event.touches.length !== 1) {
+  if (turn || isScrollLocked()) {
+    // 上一段收尾还没走完，或页面正处于拖拽/浮层滚动锁，这一下手势不接
     startAt = 0;
     return;
   }
-  if (isScrollLocked() || keyboardLocked() || isGlobalDragging()) {
-    startAt = 0;
-    return;
-  }
-  const touch = event.touches[0];
+  const touch = event.touches?.[0];
   if (!touch) return;
+  // 优先直接取原生 DOM event.target，避免每次普通竖滑起手都触发 elementFromPoint 强制命中布局；
+  // 仅当 uni 包装对象不是真实 DOM 节点时再回退 elementFromPoint。
   const rawTarget = event.target as unknown;
   const target = (typeof HTMLElement !== 'undefined' && rawTarget instanceof HTMLElement)
     ? rawTarget
     : (typeof document !== 'undefined'
       ? document.elementFromPoint(touch.clientX, touch.clientY) as HTMLElement | null
       : null);
-
-  // 无条件让权白名单：输入、滑块、横滚容器、三颗悬浮球、底栏、拖拽排序、弹窗、全屏 AI 输入栏及 [data-no-tab-swipe]
+  // 输入框挪光标、AI 宽表格/代码块横向阅读、收藏夹/热力图等横向滚动条与音乐进度拖动，都独占本趟手势。
+  // 落在纵向排列的 .today-sort-list 卡片区时直接跳过祖先横向滚动探测，避免 touchstart 触发同步布局回流。
   if (target && typeof target.closest === 'function') {
-    if (target.closest(CAROUSEL_EXEMPT_SELECTOR)) {
+    if (target.closest('input, textarea, [data-horizontal-scroll], .md-table, .md-pre, .player-slider')) {
       startAt = 0;
       return;
     }
@@ -690,23 +649,10 @@ function onTouchStart(event: TouchEvent) {
   }
   // 贴着屏幕左右边缘起手的是系统返回手势，别和它抢
   const width = window.innerWidth || 0;
-  if (touch.clientX < CAROUSEL_EDGE_GUARD_PX || touch.clientX > width - CAROUSEL_EDGE_GUARD_PX) {
+  if (touch.clientX < EDGE_GUARD || touch.clientX > width - EDGE_GUARD) {
     startAt = 0;
     return;
   }
-
-  // 转场动画中途再次触摸：立即冻结 rAF 并在当前进度无缝接管，绝不闪白或跳回
-  if (turn && settling) {
-    stopSettle();
-    cancelFrame();
-    caughtTurn = true;
-    caughtProgress = turn.progress;
-    previewTab.value = null;
-  } else if (turn) {
-    startAt = 0;
-    return;
-  }
-
   startX = touch.clientX;
   startY = touch.clientY;
   startAt = Date.now();
@@ -724,6 +670,7 @@ function swipeSpeed() {
   if (samples.length < 2) return 0;
   const last = samples[samples.length - 1];
   const first = samples[0];
+  // 松手前手指已经停了：那就是"放下去"，不是"甩出去"
   if (Date.now() - last.t > 90) return 0;
   const dt = last.t - first.t;
   if (dt <= 0) return 0;
@@ -731,83 +678,60 @@ function swipeSpeed() {
 }
 
 function onTouchMove(event: TouchEvent) {
-  if (isScrollLocked() || keyboardLocked() || isGlobalDragging()) {
-    if ((dragging || caughtTurn) && turn) finish(false);
+  if (isScrollLocked()) {
+    if (dragging && turn) finish(false);
     startAt = 0;
     axis = '';
     dragging = false;
-    caughtTurn = false;
     return;
   }
   if (!startAt || axis === 'y') return;
-  if (!event.touches || event.touches.length !== 1) {
-    if ((dragging || caughtTurn) && turn) finish(false);
-    startAt = 0;
-    axis = '';
-    dragging = false;
-    caughtTurn = false;
-    return;
-  }
-  const touch = event.touches[0];
+  const touch = event.touches?.[0];
   if (!touch) return;
   const dx = touch.clientX - startX;
   const dy = touch.clientY - startY;
-
   if (!axis) {
-    const locked = resolveCarouselAxis(dx, dy, CAROUSEL_DEADZONE_PX, CAROUSEL_AXIS_RATIO);
-    if (!locked) return;
-    axis = locked;
+    if (Math.abs(dx) < AXIS_LOCK && Math.abs(dy) < AXIS_LOCK) return;
+    // 横向要明确压过纵向，才算是想翻板块
+    axis = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'x' : 'y';
     if (axis === 'y') {
-      // 纵向主导：本次手势永久让权给原生滚动与 useContentBounce
-      if (caughtTurn && turn) {
-        finish(!turn.blocked && caughtProgress >= 0.5);
-      }
       startAt = 0;
-      caughtTurn = false;
       return;
     }
   }
   trackSample(touch.clientX);
+  if (reduceMotion() || keyboardLocked()) return;
 
-  const width = window.innerWidth || 390;
-
-  if (caughtTurn && turn) {
-    dragging = true;
-    const signed = turn.dir === 1 ? -dx : dx;
-    const nextProgress = turn.blocked
-      ? dampCarouselBoundary(Math.max(0, caughtProgress * width + signed), width)
-      : Math.min(1, Math.max(0, caughtProgress + signed / width));
-    turn.progress = nextProgress;
-    schedule(nextProgress);
-    return;
-  }
-
-  const dir: CarouselDir = dx > 0 ? -1 : 1;
+  const width = window.innerWidth || 1;
+  const dir: 1 | -1 = dx > 0 ? -1 : 1;
   const pos = visual(tab.value);
   const targetPos = pos + dir;
   const blocked = targetPos < 0 || targetPos >= TAB_ORDER.length;
 
   if (!dragging) {
+    if (Math.abs(dx) < 4) return;
     dragging = true;
-    beginTurn(blocked ? tab.value : TAB_ORDER[targetPos], dir, blocked);
+    beginTurn(blocked ? tab.value : TAB_ORDER[targetPos], dir, blocked ? 0 : 1, blocked);
   }
   if (!turn) return;
   const signed = turn.dir === 1 ? -dx : dx;
-  const effectiveSigned = Math.max(0, signed - CAROUSEL_DEADZONE_PX);
   const progress = turn.blocked
-    ? dampCarouselBoundary(effectiveSigned, width)
-    : Math.min(1, Math.max(0, effectiveSigned / width));
+    ? dampBeyond(signed) / width
+    : Math.min(spanOf(turn), Math.max(0, signed / width));
   turn.progress = progress;
   schedule(progress);
 }
 
+function spanOf(state: TurnState) {
+  return state.blocked ? 1 : state.span;
+}
+
 function onTouchEnd(event: TouchEvent) {
-  if (isScrollLocked() || keyboardLocked() || isGlobalDragging()) {
-    if ((dragging || caughtTurn) && turn) finish(false);
+  if (isScrollLocked()) {
+    if (dragging && turn) finish(false);
     startAt = 0;
     axis = '';
     dragging = false;
-    caughtTurn = false;
     return;
   }
   if (!startAt) return;
@@ -815,23 +739,22 @@ function onTouchEnd(event: TouchEvent) {
   const elapsed = Date.now() - startAt;
   const locked = axis;
   const wasDragging = dragging;
-  const wasCaught = caughtTurn;
   const state = turn;
   startAt = 0;
   axis = '';
   dragging = false;
-  caughtTurn = false;
+  // 部分 WebView 的 touchend 不带 changedTouches，退回到最后一个移动点
   const endX = touch ? touch.clientX : samples.length ? samples[samples.length - 1].x : startX;
   const endY = touch ? touch.clientY : startY;
   const dx = endX - startX;
   const dy = endY - startY;
   const speed = swipeSpeed();
 
-  if ((wasDragging || wasCaught) && state) {
+  if (wasDragging && state) {
+    // 只有沿着「切到目标」方向甩才算数，反着甩是要回去。
+    // 不卡总时长：跟手拖动时用户可能慢慢比划半天才松手，那也该认。
     const along = state.dir === 1 ? -speed : speed;
-    const commit = !state.blocked && (wasDragging
-      ? shouldCommitCarousel(state.progress, Math.max(0, along))
-      : state.progress >= 0.5);
+    const commit = !state.blocked && shouldCommit(state.progress, Math.max(0, along));
     finish(commit);
     return;
   }
@@ -839,6 +762,7 @@ function onTouchEnd(event: TouchEvent) {
   if (elapsed > 900) return;
   if (locked !== 'x') return;
   if (Math.abs(dx) < SWIPE_MIN) return;
+  // 锁成横向之后又一路往下拉，多半是想滚页面
   if (Math.abs(dy) > SWIPE_SLOP) return;
   step(dx > 0 ? -1 : 1);
 }
@@ -852,11 +776,10 @@ function step(direction: -1 | 1) {
 }
 
 function resetGesture() {
-  if ((dragging || caughtTurn) && turn) finish(false);
+  if (dragging && turn) finish(false);
   startAt = 0;
   axis = '';
   dragging = false;
-  caughtTurn = false;
 }
 
 onBeforeUnmount(() => {
@@ -897,10 +820,10 @@ onBeforeUnmount(() => {
 .tab-panel { display: none; }
 .tab-panel.is-on { display: block; }
 
-/* ── Android WebView 零闪屏 2.5D 旋转木马舞台（Phase A3-4b-4）────────────────────
-   严禁设置 transform-style: preserve-3d 或在外层 .tab-track 上设 perspective / opacity：
-   每张参与转场的 .tab-panel.is-live 独立应用单平面 perspective(1200px) 矩阵与 backface-visibility: hidden，
-   全程仅激活 2 张面板（静止态零 will-change / transform 残留），毛玻璃卡片零闪白、零击穿、满帧 120Hz。 */
+/* ── 恒定玻璃参数 2D 平面平推转场（v6.2.6）────────────────────
+   严禁使用 perspective / rotateY / opacity < 1 / 临时关闭 backdrop-filter：
+   相邻面板并排以纯 translate3d(x, 0, 0) 平移，全程严格沿用用户当前设置的
+   雾化与玻璃 CSS 变量，不反复拆建合成层，彻底杜绝整屏闪空与卡片闪烁。 */
 .page.is-turning {
   height: 100vh;
   min-height: 0;
@@ -922,8 +845,6 @@ onBeforeUnmount(() => {
   height: 100vh;
   padding: var(--pad-t, 0px) var(--pad-x, 28rpx) 0;
   overflow: hidden;
-  -webkit-backface-visibility: hidden;
-  backface-visibility: hidden;
   will-change: transform;
 }
 /* 起手时页面滚到哪，转场层就从哪开始铺：内容整体上移同样的距离 */
