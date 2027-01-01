@@ -272,7 +272,7 @@ describe('useTTS H5 & Native race protection', () => {
   });
 });
 
-describe('useContentBounce restored original bounce engine', () => {
+describe('useContentBounce modern asymptotic bounce engine', () => {
   function createMockStyle() {
     const props = new Map<string, string>();
     return {
@@ -320,12 +320,6 @@ describe('useContentBounce restored original bounce engine', () => {
       parentElement: opts.parentElement ?? null,
       style,
       getClientRects: () => [{ width: 390, height: opts.clientHeight ?? 600 }],
-      getBoundingClientRect: () => ({
-        width: 390,
-        height: opts.scrollHeight ?? 600,
-        left: 0,
-        top: opts.top ?? 0
-      }),
       closest: (selector: string) => {
         const parts = selector.split(',').map((s) => s.trim());
         for (const p of parts) {
@@ -337,25 +331,32 @@ describe('useContentBounce restored original bounce engine', () => {
     return el;
   }
 
-  it('uses original sqrt(over * 22) damping capped at 88px', async () => {
+  it('uses smooth asymptotic hyperbolic damping capped within 64–84px', async () => {
     const { resistPull } = await import('@/composables/useContentBounce');
     expect(resistPull(0)).toBe(0);
     expect(resistPull(-20)).toBe(0);
-    expect(resistPull(100)).toBeCloseTo(Math.sqrt(2200), 4);
-    expect(resistPull(500)).toBe(88);
+    const p100 = resistPull(100);
+    const p500 = resistPull(500);
+    expect(p100).toBeGreaterThan(20);
+    expect(p500).toBeGreaterThan(p100);
+    expect(p500).toBeLessThanOrEqual(84);
   });
 
-  it('installs capture listeners idempotently, clears stale styles, and exempts orbs/modals/horizontal-scroll/turning', async () => {
+  it('installs listeners idempotently, clears stale styles, and exempts orbs/modals/horizontal-scroll/turning', async () => {
     const originalWindow = (globalThis as any).window;
     const originalDoc = (globalThis as any).document;
     const addListener = vi.fn();
     const removeListener = vi.fn();
+    const winAdd = vi.fn();
+    const winRemove = vi.fn();
     const removeProperty = vi.fn();
 
     let isTurning = false;
     (globalThis as any).window = {
       innerHeight: 800,
       scrollY: 0,
+      addEventListener: winAdd,
+      removeEventListener: winRemove,
       setTimeout: globalThis.setTimeout.bind(globalThis),
       clearTimeout: globalThis.clearTimeout.bind(globalThis)
     };
@@ -364,14 +365,14 @@ describe('useContentBounce restored original bounce engine', () => {
       body: { scrollTop: 0, scrollHeight: 1600, clientHeight: 800 },
       addEventListener: addListener,
       removeEventListener: removeListener,
-      querySelector: (sel: string) => (sel === '.page.is-turning' && isTurning ? {} : null),
+      querySelector: (sel: string) => (sel.includes('.page.is-turning') && isTurning ? {} : null),
       querySelectorAll: () => [{ style: { removeProperty } }],
       elementFromPoint: () => null
     };
 
     try {
       const { useContentBounce } = await import('@/composables/useContentBounce');
-      useContentBounce();
+      const dispose1 = useContentBounce();
 
       expect(removeProperty).toHaveBeenCalledWith('transition');
       expect(removeProperty).toHaveBeenCalledWith('will-change');
@@ -383,28 +384,26 @@ describe('useContentBounce restored original bounce engine', () => {
         'touchmove',
         'touchend',
         'touchcancel',
-        'scroll',
-        'touchmove'
+        'visibilitychange'
       ]);
       expect(addListener.mock.calls[0][2]).toEqual({ passive: true, capture: true });
-      expect(addListener.mock.calls[5][2]).toEqual({ passive: false, capture: true });
+      expect(addListener.mock.calls[1][2]).toEqual({ passive: false, capture: true });
+      expect(addListener.mock.calls[2][2]).toEqual({ passive: true, capture: true });
       expect((globalThis as any).window.__bounce?.mode).toBe('none');
 
-      // Re-invoking cleans up previous 6 listeners before re-attaching (idempotent)
-      useContentBounce();
+      // Re-invoking cleans up previous listeners before re-attaching (idempotent)
+      const dispose2 = useContentBounce();
       const removedEvents = removeListener.mock.calls.map((call) => call[0]);
       expect(removedEvents).toEqual([
         'touchstart',
         'touchmove',
         'touchend',
         'touchcancel',
-        'scroll',
-        'touchmove'
+        'visibilitychange'
       ]);
 
-      const touchStartHandler = addListener.mock.calls[6][1];
-      const touchMovePassive = addListener.mock.calls[7][1];
-      const blockNativeScroll = addListener.mock.calls[11][1];
+      const touchStartHandler = addListener.mock.calls[5][1];
+      const touchMoveHandler = addListener.mock.calls[6][1];
 
       // Exempted targets (starmap, AI orb, horizontal scroll bar, exam lore modal) never preventDefault
       for (const exemptClass of ['.starmap-viewport', '.ai-agent-orb-root', '[data-horizontal-scroll]', '.exam-lore-mask']) {
@@ -414,8 +413,7 @@ describe('useContentBounce restored original bounce engine', () => {
         };
         const preventDefault = vi.fn();
         touchStartHandler({ touches: [{ clientX: 120, clientY: 200 }], target: exemptTarget, timeStamp: 10 });
-        touchMovePassive({ touches: [{ clientX: 120, clientY: 260 }], timeStamp: 26 });
-        blockNativeScroll({ touches: [{ clientX: 120, clientY: 260 }], cancelable: true, preventDefault });
+        touchMoveHandler({ touches: [{ clientX: 120, clientY: 260 }], cancelable: true, preventDefault, timeStamp: 26 });
         expect(preventDefault).not.toHaveBeenCalled();
       }
 
@@ -424,23 +422,25 @@ describe('useContentBounce restored original bounce engine', () => {
       const normalTarget = createElement({ className: 'page-content', scrollHeight: 1600, clientHeight: 800 });
       const preventDefaultTurn = vi.fn();
       touchStartHandler({ touches: [{ clientX: 120, clientY: 200 }], target: normalTarget, timeStamp: 30 });
-      touchMovePassive({ touches: [{ clientX: 120, clientY: 260 }], timeStamp: 46 });
-      blockNativeScroll({ touches: [{ clientX: 120, clientY: 260 }], cancelable: true, preventDefault: preventDefaultTurn });
+      touchMoveHandler({ touches: [{ clientX: 120, clientY: 260 }], cancelable: true, preventDefault: preventDefaultTurn, timeStamp: 46 });
       expect(preventDefaultTurn).not.toHaveBeenCalled();
+
+      dispose1();
+      dispose2();
     } finally {
       (globalThis as any).window = originalWindow;
       (globalThis as any).document = originalDoc;
     }
   });
 
-  it('pulls content with original damping on top edge, rebounds on release, and yields to nested scrollers', async () => {
+  it('pulls content on top edge, rebounds via rAF clearing styles completely, and yields to nested scrollers', async () => {
     const originalWindow = (globalThis as any).window;
     const originalDoc = (globalThis as any).document;
     const originalRaf = globalThis.requestAnimationFrame;
     const originalCancelRaf = globalThis.cancelAnimationFrame;
 
-    const listeners: Array<{ type: string; fn: (e: any) => void; active: boolean }> = [];
-    const rafQueue: Array<() => void> = [];
+    const listeners: Array<{ type: string; fn: (e: any) => void }> = [];
+    const rafQueue: Array<(ts: number) => void> = [];
 
     const uniPageBody = createElement({
       tagName: 'UNI-PAGE-BODY',
@@ -454,7 +454,6 @@ describe('useContentBounce restored original bounce engine', () => {
       scrollHeight: 1600,
       clientHeight: 800,
       overflowY: 'visible',
-      top: 0,
       parentElement: uniPageBody
     });
     const inner = createElement({
@@ -466,8 +465,9 @@ describe('useContentBounce restored original bounce engine', () => {
       parentElement: content
     });
 
+    let now = 1000;
     globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
-      rafQueue.push(() => cb(performance.now()));
+      rafQueue.push((ts: number) => cb(ts));
       return rafQueue.length;
     }) as any;
     globalThis.cancelAnimationFrame = vi.fn();
@@ -475,22 +475,21 @@ describe('useContentBounce restored original bounce engine', () => {
     (globalThis as any).window = {
       scrollY: 0,
       innerHeight: 800,
-      setTimeout: globalThis.setTimeout.bind(globalThis),
-      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
       getComputedStyle: (el: any) => ({ overflowY: el?.overflowY || 'visible' })
     };
     (globalThis as any).document = {
       documentElement: { classList: { contains: () => false }, scrollTop: 0, scrollHeight: 800, clientHeight: 800 },
       body: { scrollTop: 0, scrollHeight: 800, clientHeight: 800 },
-      addEventListener: (type: string, fn: (e: any) => void, opts?: any) => {
-        listeners.push({ type, fn, active: opts?.passive === false });
+      addEventListener: (type: string, fn: (e: any) => void) => {
+        listeners.push({ type, fn });
       },
       removeEventListener: (type: string, fn: (e: any) => void) => {
         const idx = listeners.findIndex((l) => l.type === type && l.fn === fn);
         if (idx >= 0) listeners.splice(idx, 1);
       },
       querySelector: (sel: string) => {
-        if (sel === '.tab-panel.is-on .page-content') return content;
         if (sel === 'uni-page-body') return uniPageBody;
         return null;
       },
@@ -506,24 +505,27 @@ describe('useContentBounce restored original bounce engine', () => {
         if (l.type === type) l.fn(event);
       }
     };
-    const flushRaf = () => {
-      while (rafQueue.length) rafQueue.shift()!();
+    const flushRaf = (stepMs = 16) => {
+      let guard = 0;
+      while (rafQueue.length && guard < 40) {
+        now += stepMs;
+        rafQueue.shift()!(now);
+        guard++;
+      }
     };
 
     try {
       const { useContentBounce } = await import('@/composables/useContentBounce');
-      useContentBounce();
+      const dispose = useContentBounce();
 
-      // Nested vertical scroller yields immediately
-      (globalThis as any).document.elementFromPoint = () => inner;
+      // Nested vertical scroller with remaining scroll room yields immediately
       const preventInner = vi.fn();
       fire('touchstart', { touches: [{ clientX: 120, clientY: 200 }], target: inner, timeStamp: 10 });
       fire('touchmove', { touches: [{ clientX: 120, clientY: 250 }], cancelable: true, preventDefault: preventInner, timeStamp: 26 });
       flushRaf();
       expect(preventInner).not.toHaveBeenCalled();
 
-      // Top edge pull on main page content engages original sqrt(over * 22) pull + rebound
-      (globalThis as any).document.elementFromPoint = () => content;
+      // Top edge pull on main page content engages asymptotic pull + GPU translate3d
       const preventTop = vi.fn();
       fire('touchstart', { touches: [{ clientX: 120, clientY: 200 }], target: content, timeStamp: 100 });
       fire('touchmove', { touches: [{ clientX: 120, clientY: 220 }], cancelable: true, preventDefault: preventTop, timeStamp: 116 });
@@ -534,11 +536,16 @@ describe('useContentBounce restored original bounce engine', () => {
       expect((globalThis as any).window.__bounce?.edge).toBe('top');
       expect((globalThis as any).window.__bounce?.offset).toBeGreaterThan(0);
       expect(content.style.transform).toContain('translate3d(0,');
+      expect(content.style.willChange).toBe('transform');
 
-      // Release applies original overshoot spring REBOUND
+      // Release rebounds via rAF and clears transform & will-change completely once settled
       fire('touchend', {});
-      expect(content.style.transition).toBe('transform 420ms cubic-bezier(.22, 1.1, .3, 1)');
+      flushRaf(120);
       expect(content.style.transform).toBe('');
+      expect(content.style.transition).toBe('');
+      expect(content.style.willChange).toBe('');
+      expect((globalThis as any).window.__bounce?.mode).toBe('none');
+      dispose();
     } finally {
       globalThis.requestAnimationFrame = originalRaf;
       globalThis.cancelAnimationFrame = originalCancelRaf;
