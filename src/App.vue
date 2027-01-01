@@ -209,6 +209,7 @@ html.has-photo.photo-dark {
 }
 html {
   background-color: var(--bg);
+  overscroll-behavior-x: none;
 }
 /* 无壁纸纯色/主题色模式同样使用独立视口级 fixed GPU 合成层：
    - 彻底脱离 .page 文档流高度变化，杜绝左右切 Tab 时 .page.is-turning 高度收缩导致
@@ -239,7 +240,9 @@ html:not(.has-photo)::before {
 page, body {
   min-height: 100%;
   margin: 0;
-  /* 关掉浏览器自身的边缘回弹/下拉刷新，只留我们自己给内容做的橡皮筋 */
+  /* 关掉浏览器自身的横向/纵向边缘回弹、暗影与下拉刷新，只留我们自己给内容做的橡皮筋 */
+  overscroll-behavior: none;
+  overscroll-behavior-x: none;
   overscroll-behavior-y: none;
   color: var(--text);
   background: transparent;
@@ -269,6 +272,7 @@ button::after { border: 0; }
      页面就整体上移半屏（v2.7.0 起彻底断掉这条路） */
   overflow: hidden;
   overflow: clip;
+  overscroll-behavior-x: none;
   background: transparent;
 }
 .page-content { width: 100%; max-width: 760px; margin: 0 auto; }

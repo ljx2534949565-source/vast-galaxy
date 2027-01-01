@@ -2,7 +2,7 @@
   <view class="page home-index-page" :class="{ 'has-nav': experimental, 'is-turning': turning, 'has-entered': hasEntered }">
     <view
       class="tab-track"
-      :class="{ 'is-turning': turning, 'is-returning': returning }"
+      :class="{ 'is-turning': turning || edgeBouncing, 'is-returning': returning, 'is-edge-bouncing': edgeBouncing }"
       @touchstart.passive="onTouchStart"
       @touchmove.passive="onTouchMove"
       @touchend.passive="onTouchEnd"
@@ -47,6 +47,8 @@ import {
   createTabScrollMemory,
   dampBeyond,
   flatSlideTransform,
+  horizontalEdgeTransform,
+  resolveHorizontalEdgeTargets,
   settleMs,
   shouldCommit,
   spanMs
@@ -75,6 +77,8 @@ let enterMarkTimer = 0;
 
 /** 转场中：相邻面板并排进入平面平推舞台，全程维持用户当前恒定玻璃参数 */
 const turning = ref(false);
+/** 横向边界橡皮筋中（最左 AI 右拉 / 最右音乐左拉）：仅前景轻盈阻尼回弹，不启用 .is-live 全屏裁切层 */
+const edgeBouncing = ref(false);
 /** 需要以平推层显示的面板（tab 值） */
 const liveTabs = ref<number[]>([]);
 /** 已经确定要翻过去、但 tab 还没提交：底栏胶囊提前跟着走 */
@@ -160,8 +164,12 @@ interface TurnState {
   progress: number;
   /** 起手时页面滚到哪，转场层要照着这个位置铺内容 */
   scroll: number;
-  /** 到头了还往里拖：只跟 20%，松手弹回 */
+  /** 到头了还往里拖：只跟 20%，松手弹回（仅平移前景内容节点，不动全宽壁纸与顶栏遮罩） */
   blocked: boolean;
+  /** 横向边界橡皮筋的目标前景节点（仅 blocked=true 时使用） */
+  edgeTargets?: HTMLElement[];
+  /** 横向边界橡皮筋当前像素位移（正=向右，负=向左） */
+  edgePx?: number;
 }
 
 let turn: TurnState | null = null;
@@ -220,13 +228,46 @@ function placePanel(el: HTMLElement, offset: number, width: number) {
   el.style.zIndex = String(20 - Math.round(Math.min(3, Math.abs(offset)) * 5));
 }
 
+/** 清掉横向边界橡皮筋前景节点上的所有内联变换与 will-change，静止态零合成层残留 */
+function clearEdgeTargets(targets?: HTMLElement[]) {
+  const list = targets ?? turn?.edgeTargets ?? [];
+  for (const el of list) {
+    el.style.transform = '';
+    el.style.transition = '';
+    el.style.willChange = '';
+  }
+}
+
+/** 立即终止并清理正在进行的横向边界橡皮筋（切 Tab / 离页 / 新手势打断时调用） */
+function cancelEdgeBounce() {
+  if (!turn?.blocked && !edgeBouncing.value) return;
+  cancelFrame();
+  stopSettle();
+  clearEdgeTargets(turn?.edgeTargets);
+  edgeBouncing.value = false;
+  if (turn?.blocked) turn = null;
+}
+
 /**
  * 按进度重新摆所有面板。
  * base 是「此刻正对镜头的位置」，用视觉坐标表示；每个面板的 offset
  * 就是它离镜头的页数。progress 走到 span 时目标页正好落在 0。
+ * 若为横向边界橡皮筋（turn.blocked），仅驱动前景目标节点 translate3d(edgePx, 0, 0)，
+ * 绝不激活 .tab-panel.is-live，确保壁纸、雾化暗层与 .ai-head::before 全宽遮罩静止无接缝。
  */
 function paint(progress: number) {
   if (!turn) return;
+  if (turn.blocked) {
+    const targets = turn.edgeTargets ?? [];
+    const width = window.innerWidth || 1;
+    const edgePx = -turn.dir * progress * width;
+    turn.edgePx = edgePx;
+    const transform = horizontalEdgeTransform(edgePx);
+    for (const el of targets) {
+      el.style.transform = transform;
+    }
+    return;
+  }
   const width = window.innerWidth || 1;
   const base = visual(turn.from) + turn.dir * progress;
   for (const el of panels()) {
@@ -309,8 +350,10 @@ function clearPanels() {
 }
 
 /**
- * 开始一次转场：把 from/to 两块面板挂成 3D 层，页面锁一屏。
- * 目标越界（已经到头）时只有当前页参与，用来做撞边回弹。
+ * 开始一次转场：把 from/to 两块面板挂成 2D 平面平推层，页面锁一屏。
+ * 目标越界（最左 AI 右拉 / 最右音乐左拉，blocked=true）时走独立前景橡皮筋通道：
+ * 不启用 .page.is-turning / .tab-panel.is-live，仅平移前景内容节点，
+ * 避免全屏裁切盒切出竖向阴影边线或拉动 .ai-head::before 顶部压暗遮罩。
  */
 function beginTurn(to: number, dir: 1 | -1, span: number, blocked: boolean) {
   /* 兜底：实验性功能关着时只有一屏，不存在「翻到哪」这回事。
@@ -319,6 +362,29 @@ function beginTurn(to: number, dir: 1 | -1, span: number, blocked: boolean) {
   cancelPendingScrollRestore();
   hasEntered.value = true;
   const currentScroll = readWindowScrollY();
+  if (blocked) {
+    const activePanel = panels().find((el) => Number(el.dataset.tab) === tab.value) ?? null;
+    const edgeTargets = resolveHorizontalEdgeTargets(activePanel);
+    if (!edgeTargets.length) return;
+    for (const el of edgeTargets) {
+      el.style.transition = 'none';
+      el.style.willChange = 'transform';
+    }
+    turn = {
+      from: tab.value,
+      to: tab.value,
+      dir,
+      span: 0,
+      progress: 0,
+      scroll: currentScroll,
+      blocked: true,
+      edgeTargets,
+      edgePx: 0
+    };
+    savedScroll = currentScroll;
+    edgeBouncing.value = true;
+    return;
+  }
   turn = {
     from: tab.value,
     to,
@@ -326,7 +392,7 @@ function beginTurn(to: number, dir: 1 | -1, span: number, blocked: boolean) {
     span,
     progress: 0,
     scroll: currentScroll,
-    blocked
+    blocked: false
   };
   savedScroll = turn.scroll;
   // 离开这一页前先把它此刻的滚动位置独立存下（所有 Tab 一视同仁，含主页 tab 0）
@@ -334,7 +400,7 @@ function beginTurn(to: number, dir: 1 | -1, span: number, blocked: boolean) {
   const live = [tab.value];
   // 跨格时把中间那块也挂上，否则动画中途会露出空白
   for (let i = 1; i < span; i++) live.push(TAB_ORDER[visual(tab.value) + dir * i]);
-  if (!blocked) live.push(to);
+  live.push(to);
   const nextLive = live.filter((v) => typeof v === 'number');
   // 在切出 display:none 之前，同步把参与平推的面板摆到起手位置与 --tab-shift，
   // 避免首帧以 translate3d(0,0,0) 叠在屏幕上或闪空一帧
@@ -362,6 +428,32 @@ function beginTurn(to: number, dir: 1 | -1, span: number, blocked: boolean) {
 function finish(commit: boolean) {
   if (!turn) return;
   const state = turn;
+  if (state.blocked) {
+    cancelFrame();
+    const targets = state.edgeTargets ?? [];
+    const currentPx = Math.abs(state.edgePx ?? 0);
+    const doneEdge = () => {
+      if (turn !== state) return;
+      clearEdgeTargets(targets);
+      edgeBouncing.value = false;
+      turn = null;
+    };
+    if (!targets.length || currentPx < 0.5) {
+      doneEdge();
+      return;
+    }
+    const ms = Math.round(settleMs(Math.abs(state.progress)));
+    const transitionCss = `transform ${ms}ms ${TAB_SETTLE_EASING}`;
+    for (const el of targets) {
+      el.style.transition = transitionCss;
+      void el.offsetWidth;
+    }
+    state.progress = 0;
+    state.edgePx = 0;
+    paint(0);
+    whenSettled(targets, ms, doneEdge);
+    return;
+  }
   const target = commit ? state.span : 0;
   const remain = Math.abs(target - state.progress);
   const ms = Math.round(settleMs(remain) * (state.span > 1 ? 1.15 : 1));
@@ -401,6 +493,7 @@ function finish(commit: boolean) {
 function go(next: number, options?: { skipScrollRestore?: boolean }) {
   const target = Math.min(Math.max(next, 0), experimental.value ? LAST_TAB : 0);
   if (target === tab.value) return;
+  if (turn?.blocked) cancelEdgeBounce();
   // 转场还没落地就再点一下：直接丢掉，别在半路改 tab（会把两层摆位搅乱）
   if (turn || turning.value) return;
   const skipScroll = Boolean(options?.skipScrollRestore || (target === 1 && aiRuntime.pendingOpenChatView));
@@ -458,6 +551,7 @@ function go(next: number, options?: { skipScrollRestore?: boolean }) {
 /** 关掉实验性功能时，正停在 AI / 音乐上会看到空白页，直接收回单词板块 */
 watch(experimental, (on) => {
   if (on) return;
+  cancelEdgeBounce();
   /* 正在转场时 go() 会直接丢弃（它不允许半路改 tab）。但这两块面板马上
      被 v-if 卸载，tab 却还停在 1 / 2，整屏就空白了 —— 所以先把转场拆干净。 */
   if (turn || turning.value) {
@@ -494,6 +588,7 @@ function flushRequestedTab() {
   if (requested === null || requested === undefined) return;
   if (!TAB_ORDER.includes(requested)) return;
   if (!experimental.value && requested !== 0) return;
+  cancelEdgeBounce();
   if (turn || turning.value) {
     stopSettle();
     clearPanels();
@@ -561,6 +656,7 @@ onShow(() => {
 });
 
 onHide(() => {
+  cancelEdgeBounce();
   if (typeof window !== 'undefined') {
     savedSubPageScrollY = readWindowScrollY();
     scrollMemo.save(tab.value, savedSubPageScrollY);
@@ -619,6 +715,10 @@ function onTouchStart(event: TouchEvent) {
   if (!experimental.value) {
     startAt = 0;
     return;
+  }
+  if (turn?.blocked && !dragging) {
+    // 上一次横向边界回弹还在收尾：立即无缝中断归零，让新手势即时响应
+    cancelEdgeBounce();
   }
   if (turn || isScrollLocked()) {
     // 上一段收尾还没走完，或页面正处于拖拽/浮层滚动锁，这一下手势不接
@@ -716,7 +816,7 @@ function onTouchMove(event: TouchEvent) {
   if (!turn) return;
   const signed = turn.dir === 1 ? -dx : dx;
   const progress = turn.blocked
-    ? dampBeyond(signed) / width
+    ? dampBeyond(Math.max(0, signed)) / width
     : Math.min(spanOf(turn), Math.max(0, signed / width));
   turn.progress = progress;
   schedule(progress);
@@ -785,6 +885,7 @@ function resetGesture() {
 onBeforeUnmount(() => {
   pageVisible.value = false;
   aiRuntime.setFullScreenAiActive(false);
+  cancelEdgeBounce();
   cancelFrame();
   stopSettle();
   cancelPendingScrollRestore();
@@ -803,6 +904,9 @@ onBeforeUnmount(() => {
    确保短页面不会凭空多出 var(--pad-t) 的幽灵滚动区，彻底杜绝空对话页拖偏/回弹抢手势。 */
 .tab-track {
   min-height: calc(100vh - var(--pad-t, 0px) - 42rpx - max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+  background: transparent;
+  box-shadow: none;
+  overscroll-behavior-x: none;
 }
 /* 从二级页返回主界面时仅对激活面板内部的 .page-content 施加轻微上浮归位，
    绝不对 .tab-track 施加 transform / opacity —— 否则全屏 AI 的 position:fixed 顶栏
@@ -817,7 +921,12 @@ onBeforeUnmount(() => {
 .page.has-nav .tab-track {
   min-height: calc(100vh - var(--pad-t, 0px) - 164rpx - max(var(--inset-bottom, 0px), env(safe-area-inset-bottom, 0px)));
 }
-.tab-panel { display: none; }
+.tab-panel {
+  display: none;
+  background: transparent;
+  box-shadow: none;
+  overscroll-behavior-x: none;
+}
 .tab-panel.is-on { display: block; }
 
 /* ── 恒定玻璃参数 2D 平面平推转场（v6.2.6）────────────────────
@@ -844,6 +953,8 @@ onBeforeUnmount(() => {
   right: 0;
   height: 100vh;
   padding: var(--pad-t, 0px) var(--pad-x, 28rpx) 0;
+  background: transparent;
+  box-shadow: none;
   overflow: hidden;
   will-change: transform;
 }
