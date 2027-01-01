@@ -15,8 +15,17 @@
       @click="onClickOrb"
     >
       <view class="aao-orb-body" :class="{ 'is-busy': orbBusy }">
+        <view class="aao-orb-aura" aria-hidden="true" />
+        <view class="aao-orb-halo" aria-hidden="true" />
         <view class="aao-orb-ring" aria-hidden="true" />
-        <AppIcon class="aao-orb-icon" name="sparkles" :size="22" />
+        <view class="aao-orb-sphere" aria-hidden="true">
+          <view class="aao-orb-pearl" />
+          <view class="aao-orb-sheen" />
+          <view class="aao-orb-rim" />
+        </view>
+        <view class="aao-orb-emblem" aria-hidden="true">
+          <AppIcon class="aao-orb-icon" name="sparkles" :size="20" />
+        </view>
         <view
           v-if="orbUnreadCount > 0 || orbBusy"
           class="aao-orb-dot"
@@ -369,7 +378,14 @@
 
             <view v-if="activeStoryText || aiRuntime.storyRunning" class="aao-story-card">
               <view class="aao-story-card-head">
-                <text class="aao-story-style-tag">{{ storyStyleLabel(aiRuntime.storyStyle) }}</text>
+                <view class="aao-story-head-tags">
+                  <text class="aao-story-style-tag">{{ storyStyleLabel(aiRuntime.storyStyle) }}</text>
+                  <text
+                    v-for="roleName in activeStoryLoreNames"
+                    :key="`orb-cur-${roleName}`"
+                    class="aao-story-role-tag"
+                  >🎭 {{ roleName }}</text>
+                </view>
                 <text v-if="aiRuntime.storyRunning" class="aao-story-streaming">创作中…</text>
                 <view v-else-if="activeStoryText" class="aao-story-card-acts">
                   <button
@@ -459,6 +475,11 @@
               >
                 <view class="aao-hist-head" @click="toggleHistoryItem(rec.id)">
                   <text class="aao-story-style-tag">{{ storyStyleLabel(rec.style) }}</text>
+                  <text
+                    v-for="roleName in (rec.loreNames || [])"
+                    :key="`orb-h-${rec.id}-${roleName}`"
+                    class="aao-story-role-tag"
+                  >🎭 {{ roleName }}</text>
                   <text class="aao-hist-preview">{{ previewStory(rec.content) }}</text>
                 </view>
                 <view v-if="expandedHistoryId === rec.id" class="aao-hist-body">
@@ -529,27 +550,22 @@ import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
 import { useBackOverlay } from '@/utils/backNav';
 import { stripMarkdownForSpeech } from '@/utils/chatHelpers';
+import { clampOrbPosition, snapOrbToEdge, type OrbPoint } from '@/utils/musicOrbMotion';
 import { useScrollLock } from '@/utils/scrollLock';
 import type { WordItem } from '@/utils/quiz';
 import {
   STORY_STYLE_OPTIONS,
   buildStoryPrompt,
   parseStorySegments,
+  resolveStoryLoreCards,
   type StoryRecord,
   type StoryStyle
 } from '@/utils/storyTheater';
-
-interface OrbPoint {
-  x: number;
-  y: number;
-}
 
 const POSITION_KEY = 'ky_v1_ai_orb_position';
 const ORB_SIZE = 48;
 const EDGE_MARGIN = 10;
 const DRAG_THRESHOLD_PX = 7;
-const TOP_SAFE_GAP = 72;
-const BOTTOM_SAFE_GAP = 140;
 
 const quickPrompts = [
   '拆解当前难句',
@@ -827,16 +843,38 @@ function refreshStoryBatch() {
   aiRuntime.refreshStoryWords();
 }
 
+const activeStoryLoreCards = computed(() =>
+  resolveStoryLoreCards(aiRuntime.storySelectedLoreIds, exam.loreCards)
+);
+
+const activeStoryLoreNames = computed<string[]>(() => {
+  if (aiRuntime.storyRunning) {
+    return activeStoryLoreCards.value.map((c) => c.keyword);
+  }
+  const cur = aiRuntime.storyCurrent;
+  if (cur && cur.content.trim() === activeStoryText.value.trim() && Array.isArray(cur.loreNames)) {
+    return cur.loreNames;
+  }
+  return activeStoryLoreCards.value.map((c) => c.keyword);
+});
+
 function startStoryGen() {
   selectedStoryWords.value = [];
+  if (!exam.loaded) exam.init();
   void aiRuntime.generateStory([...aiRuntime.storyWordPool], aiRuntime.storyStyle, {
-    engine: activeStoryEngine.value
+    engine: activeStoryEngine.value,
+    loreCards: resolveStoryLoreCards(aiRuntime.storySelectedLoreIds, exam.loreCards)
   });
 }
 
 function copyStoryPrompt() {
   if (!aiRuntime.storyWordPool.length) return;
-  const built = buildStoryPrompt(aiRuntime.storyWordPool, aiRuntime.storyStyle);
+  if (!exam.loaded) exam.init();
+  const built = buildStoryPrompt(
+    aiRuntime.storyWordPool,
+    aiRuntime.storyStyle,
+    resolveStoryLoreCards(aiRuntime.storySelectedLoreIds, exam.loreCards)
+  );
   void chatShared.copyPlainText(built.combinedPrompt, 'Prompt 已复制');
 }
 
@@ -1046,14 +1084,7 @@ async function continueMessage(msgId: string) {
   scrollToBottom(false);
 }
 
-/* ── 纯 GPU 拖动与边缘吸附 ── */
-function readInsetPx(varName: string): number {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return 0;
-  const raw = window.getComputedStyle(document.documentElement).getPropertyValue(varName);
-  const parsed = Number.parseFloat(raw);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-}
-
+/* ── 纯 GPU 全屏自由拖动与边缘吸附（与音乐悬浮球统一边界算法，零上下空气墙） ── */
 function viewportSize(): { vw: number; vh: number } {
   if (typeof window === 'undefined') return { vw: 390, vh: 844 };
   return {
@@ -1062,32 +1093,37 @@ function viewportSize(): { vw: number; vh: number } {
   };
 }
 
+function orbSize(): { width: number; height: number } {
+  const rect = resolveOrbEl()?.getBoundingClientRect();
+  return {
+    width: rect && rect.width > 0 ? rect.width : ORB_SIZE,
+    height: rect && rect.height > 0 ? rect.height : ORB_SIZE
+  };
+}
+
 function computeDefaultPosition(): OrbPoint {
   const { vw, vh } = viewportSize();
-  const minY = readInsetPx('--inset-top') + TOP_SAFE_GAP;
-  const maxY = Math.max(minY, vh - readInsetPx('--inset-bottom') - BOTTOM_SAFE_GAP - ORB_SIZE);
-  const y = Math.min(maxY, Math.max(minY, vh * 0.22));
-  return { x: Math.max(EDGE_MARGIN, vw - ORB_SIZE - EDGE_MARGIN), y };
+  const { width, height } = orbSize();
+  return clampOrbPosition(
+    { x: Math.max(EDGE_MARGIN, vw - width - EDGE_MARGIN), y: vh * 0.22 },
+    vw,
+    vh,
+    width,
+    height,
+    EDGE_MARGIN
+  );
 }
 
 function clampPoint(p: OrbPoint): OrbPoint {
   const { vw, vh } = viewportSize();
-  const minX = EDGE_MARGIN;
-  const maxX = Math.max(EDGE_MARGIN, vw - ORB_SIZE - EDGE_MARGIN);
-  const minY = readInsetPx('--inset-top') + TOP_SAFE_GAP;
-  const maxY = Math.max(minY, vh - readInsetPx('--inset-bottom') - BOTTOM_SAFE_GAP - ORB_SIZE);
-  return {
-    x: Math.min(maxX, Math.max(minX, Number.isFinite(p.x) ? p.x : maxX)),
-    y: Math.min(maxY, Math.max(minY, Number.isFinite(p.y) ? p.y : vh * 0.22))
-  };
+  const { width, height } = orbSize();
+  return clampOrbPosition(p, vw, vh, width, height, EDGE_MARGIN);
 }
 
 function snapPoint(p: OrbPoint): OrbPoint {
-  const { vw } = viewportSize();
-  const clamped = clampPoint(p);
-  const maxX = Math.max(EDGE_MARGIN, vw - ORB_SIZE - EDGE_MARGIN);
-  const targetX = clamped.x + ORB_SIZE / 2 < vw / 2 ? EDGE_MARGIN : maxX;
-  return { x: targetX, y: clamped.y };
+  const { vw, vh } = viewportSize();
+  const { width, height } = orbSize();
+  return snapOrbToEdge(p, vw, vh, width, height, EDGE_MARGIN, 0).point;
 }
 
 function restorePosition() {
@@ -1834,22 +1870,122 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--accent-contrast);
-  border: 1px solid rgba(255, 255, 255, 0.42);
-  background: var(--accent-gradient);
-  box-shadow: 0 8px 22px -6px var(--glow), 0 6px 16px -8px var(--shadow-dark), inset 0 1px 0 rgba(255, 255, 255, 0.46);
+  overflow: visible;
   transform: scale(1);
-  transition: transform 140ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform;
 }
+.aao-orb-anchor:active .aao-orb-body { transform: scale(0.94); }
 .aao-orb-anchor.is-dragging .aao-orb-body { transform: scale(0.92); }
+/* 星璃珠光外晕（纯多段径向渐变，零 filter: blur()） */
+.aao-orb-aura {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 96px;
+  height: 96px;
+  margin: -48px 0 0 -48px;
+  border-radius: 50%;
+  background:
+    radial-gradient(
+      circle closest-side at 50% 50%,
+      rgba(var(--accent-2-rgb), 0.34) 0%,
+      rgba(var(--accent-3-rgb), 0.16) 40%,
+      rgba(var(--accent-rgb), 0.04) 64%,
+      transparent 78%
+    );
+  pointer-events: none;
+}
+/* 细腻星环微光描边 */
+.aao-orb-halo {
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.36);
+  box-shadow: 0 0 10px rgba(var(--accent-3-rgb), 0.24);
+  opacity: 0.72;
+  pointer-events: none;
+}
 .aao-orb-body.is-busy .aao-orb-ring { animation: aao-ring-pulse 1.3s ease-in-out infinite; }
-.aao-orb-ring { position: absolute; inset: -4px; border-radius: 50%; border: 1.5px solid rgba(var(--accent-rgb), 0.56); opacity: 0; pointer-events: none; will-change: transform, opacity; }
-@keyframes aao-ring-pulse { 0% { transform: scale(0.95); opacity: 0.8; } 100% { transform: scale(1.28); opacity: 0; } }
-.aao-orb-icon { pointer-events: none; }
-.aao-orb-dot { position: absolute; top: 2px; right: 2px; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid #ffffff; pointer-events: none; }
-.aao-orb-dot.is-unread { background: #ef4444; }
-.aao-orb-dot.is-running { background: #f59e0b; animation: aao-dot-blink 1.1s ease-in-out infinite; }
+.aao-orb-ring { position: absolute; inset: -5px; border-radius: 50%; border: 1.5px solid rgba(var(--accent-3-rgb), 0.68); opacity: 0; pointer-events: none; will-change: transform, opacity; }
+@keyframes aao-ring-pulse { 0% { transform: scale(0.95); opacity: 0.84; } 100% { transform: scale(1.32); opacity: 0; } }
+/* 3D 半透明珠光星璃球体（与音乐悬浮球同源光照模型） */
+.aao-orb-sphere {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.74);
+  background:
+    radial-gradient(circle at 27% 19%, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0.30) 26%, transparent 50%),
+    radial-gradient(circle at 76% 82%, rgba(var(--accent-3-rgb), 0.76) 0%, rgba(var(--accent-2-rgb), 0.34) 44%, transparent 72%),
+    linear-gradient(140deg, rgba(var(--accent-rgb), 0.86) 0%, rgba(var(--accent-2-rgb), 0.84) 55%, rgba(var(--accent-3-rgb), 0.78) 100%);
+  box-shadow:
+    0 10px 24px -5px rgba(var(--accent-rgb), 0.42),
+    0 3px 9px rgba(18, 26, 48, 0.22),
+    inset 0 2px 5px rgba(255, 255, 255, 0.68),
+    inset 0 -6px 12px rgba(20, 24, 58, 0.26);
+  pointer-events: none;
+}
+.aao-orb-pearl {
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 32% 26%, rgba(255, 255, 255, 0.48), transparent 44%),
+    linear-gradient(145deg, rgba(var(--accent-3-rgb), 0.34), rgba(var(--accent-2-rgb), 0.14));
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow: inset 0 0 10px rgba(255, 255, 255, 0.22);
+  pointer-events: none;
+}
+.aao-orb-sheen {
+  position: absolute;
+  left: 8px;
+  top: 5px;
+  width: 19px;
+  height: 7.5px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 35% 50%, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0.34) 50%, rgba(255, 255, 255, 0) 82%);
+  transform: rotate(-24deg);
+  pointer-events: none;
+}
+.aao-orb-rim {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  box-shadow:
+    inset 0 -5px 9px rgba(var(--accent-3-rgb), 0.44),
+    inset 2.5px 2.5px 6px rgba(255, 255, 255, 0.36);
+  pointer-events: none;
+}
+.aao-orb-emblem {
+  position: relative;
+  z-index: 2;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  background: radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.24) 0%, transparent 68%);
+  pointer-events: none;
+}
+.aao-orb-icon { display: block; pointer-events: none; }
+.aao-orb-dot {
+  position: absolute;
+  z-index: 3;
+  top: -1px;
+  right: -1px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.94);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.28), inset 0 1px 1px rgba(255, 255, 255, 0.65);
+  pointer-events: none;
+}
+.aao-orb-dot.is-unread { background: linear-gradient(135deg, #ff6b6b, #e11d48); }
+.aao-orb-dot.is-running { background: linear-gradient(135deg, #fbbf24, #f59e0b); animation: aao-dot-blink 1.1s ease-in-out infinite; }
 
 /* ── 半屏透视玻璃抽屉：z-index 420 ── */
 .aao-drawer-mask {
@@ -1998,7 +2134,9 @@ onBeforeUnmount(() => {
 .aao-story-err-text { color: var(--danger); font-size: 20rpx; }
 .aao-story-card { padding: 16rpx; border-radius: 18rpx; border: 1rpx solid var(--line); background: var(--surface-soft); display: flex; flex-direction: column; gap: 10rpx; }
 .aao-story-card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8rpx; }
-.aao-story-style-tag { padding: 3rpx 10rpx; border-radius: 999rpx; background: rgba(var(--accent-rgb), 0.14); color: var(--accent-ink); font-size: 18rpx; font-weight: 720; }
+.aao-story-head-tags { display: flex; align-items: center; flex-wrap: wrap; gap: 6rpx; min-width: 0; }
+.aao-story-style-tag { padding: 3rpx 10rpx; border-radius: 999rpx; background: rgba(var(--accent-rgb), 0.14); color: var(--accent-ink); font-size: 18rpx; font-weight: 720; flex: 0 0 auto; }
+.aao-story-role-tag { padding: 2rpx 9rpx; border-radius: 999rpx; border: 1rpx solid rgba(var(--accent-rgb), 0.28); background: rgba(var(--accent-rgb), 0.08); color: var(--accent-ink); font-size: 17rpx; font-weight: 660; flex: 0 0 auto; }
 .aao-story-streaming { color: var(--accent-ink); font-size: 19rpx; font-weight: 680; }
 .aao-story-card-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 6rpx; }
 .aao-story-body { color: var(--text); font-size: 23rpx; line-height: 1.75; white-space: pre-wrap; word-break: break-word; }
@@ -2141,6 +2279,60 @@ html.glass-off[data-theme="dark"] .ai-agent-orb-root .aao-drawer,
 html.glass-off.has-photo.photo-dark .ai-agent-orb-root .aao-drawer {
   background: #16202e;
   border-color: var(--line);
+}
+html[data-theme="dark"] .ai-agent-orb-root .aao-orb-sphere,
+html.has-photo.photo-dark .ai-agent-orb-root .aao-orb-sphere {
+  border-color: rgba(232, 242, 255, 0.58);
+  background:
+    radial-gradient(circle at 27% 19%, rgba(255, 255, 255, 0.86) 0%, rgba(255, 255, 255, 0.24) 26%, transparent 50%),
+    radial-gradient(circle at 76% 82%, rgba(var(--accent-3-rgb), 0.68) 0%, rgba(var(--accent-2-rgb), 0.34) 46%, transparent 74%),
+    linear-gradient(142deg, rgba(var(--accent-rgb), 0.82) 0%, rgba(var(--accent-2-rgb), 0.82) 56%, rgba(16, 26, 48, 0.88) 100%);
+  box-shadow:
+    0 12px 28px -4px rgba(0, 0, 0, 0.54),
+    0 4px 18px rgba(var(--accent-rgb), 0.44),
+    inset 0 2px 5px rgba(255, 255, 255, 0.56),
+    inset 0 -7px 14px rgba(6, 10, 26, 0.46);
+}
+html[data-theme="dark"] .ai-agent-orb-root .aao-orb-halo,
+html.has-photo.photo-dark .ai-agent-orb-root .aao-orb-halo {
+  border-color: rgba(214, 232, 255, 0.32);
+  box-shadow: 0 0 12px rgba(var(--accent-3-rgb), 0.34);
+}
+html[data-theme="dark"] .ai-agent-orb-root .aao-orb-dot,
+html.has-photo.photo-dark .ai-agent-orb-root .aao-orb-dot {
+  border-color: rgba(16, 24, 38, 0.92);
+}
+html.glass-liquid .ai-agent-orb-root .aao-orb-sphere {
+  border-color: rgba(255, 255, 255, 0.90);
+  box-shadow:
+    0 10px 24px -5px rgba(var(--accent-rgb), 0.38),
+    0 3px 10px rgba(18, 26, 48, 0.20),
+    inset 0 2px 6px rgba(255, 255, 255, 0.86),
+    inset 0 -5px 10px rgba(var(--accent-3-rgb), 0.36);
+}
+html.glass-liquid[data-theme="dark"] .ai-agent-orb-root .aao-orb-sphere,
+html.glass-liquid.has-photo.photo-dark .ai-agent-orb-root .aao-orb-sphere {
+  border-color: rgba(232, 244, 255, 0.72);
+  box-shadow:
+    0 12px 28px -4px rgba(0, 0, 0, 0.52),
+    0 4px 18px rgba(var(--accent-3-rgb), 0.42),
+    inset 0 2px 6px rgba(255, 255, 255, 0.68),
+    inset 0 -6px 12px rgba(var(--accent-3-rgb), 0.34);
+}
+html.glass-off .ai-agent-orb-root .aao-orb-sphere {
+  background:
+    radial-gradient(circle at 27% 19%, rgba(255, 255, 255, 0.84) 0%, rgba(255, 255, 255, 0.24) 28%, transparent 52%),
+    radial-gradient(circle at 76% 82%, rgba(var(--accent-3-rgb), 0.66) 0%, transparent 64%),
+    var(--accent-gradient);
+  border-color: rgba(255, 255, 255, 0.64);
+}
+html.glass-off[data-theme="dark"] .ai-agent-orb-root .aao-orb-sphere,
+html.glass-off.has-photo.photo-dark .ai-agent-orb-root .aao-orb-sphere {
+  background:
+    radial-gradient(circle at 27% 19%, rgba(255, 255, 255, 0.78) 0%, rgba(255, 255, 255, 0.20) 28%, transparent 52%),
+    radial-gradient(circle at 76% 82%, rgba(var(--accent-3-rgb), 0.56) 0%, transparent 64%),
+    linear-gradient(142deg, var(--accent) 0%, var(--accent-2) 60%, #1d2842 100%);
+  border-color: rgba(226, 238, 255, 0.48);
 }
 html.radio-sleep-active .ai-agent-orb-root {
   opacity: 0 !important;

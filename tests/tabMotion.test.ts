@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   POSE,
@@ -5,9 +7,11 @@ import {
   createTabScrollMemory,
   dampBeyond,
   flatSlideTransform,
+  horizontalEdgeTransform,
   panelOpacity,
   pillBlendProgress,
   poseTransform,
+  resolveHorizontalEdgeTargets,
   settleMs,
   shouldCommit,
   spanMs,
@@ -303,5 +307,85 @@ describe('v6.2.6 恒定玻璃纯 2D 平推摆位与全 Tab 独立滚动记忆', 
     memo.clear(1);
     expect(memo.get(1)).toBe(0);
     expect(memo.get(0)).toBe(680);
+  });
+});
+
+describe('横向边界橡皮筋无暗幕无缝回归（最左 AI 右拉 / 最右音乐左拉）', () => {
+  it('horizontalEdgeTransform 仅输出纯 GPU translate3d(x, 0, 0) 且不产生 -0px / NaN', () => {
+    expect(horizontalEdgeTransform(0)).toBe('translate3d(0px, 0, 0)');
+    expect(horizontalEdgeTransform(48.126)).toBe('translate3d(48.13px, 0, 0)');
+    expect(horizontalEdgeTransform(-52.4)).toBe('translate3d(-52.4px, 0, 0)');
+    expect(horizontalEdgeTransform(-0.0001)).toBe('translate3d(0px, 0, 0)');
+    expect(horizontalEdgeTransform(Number.NaN)).toBe('translate3d(0px, 0, 0)');
+  });
+
+  it('resolveHorizontalEdgeTargets 在 AI / 音乐面板只命中前景内容节点，严禁命中 .tab-panel 或含 --head-veil 的 .ai-head 外壳', () => {
+    const aiContent = { id: 'ai-content' } as unknown as HTMLElement;
+    const aiHead = { id: 'ai-head' } as unknown as HTMLElement;
+    const aiTopBar = { id: 'ai-top-bar' } as unknown as HTMLElement;
+    const aiPanel = {
+      id: 'tab-1',
+      classList: { contains: () => false },
+      querySelector: (sel: string) => {
+        if (sel === '.page-content') return aiContent;
+        if (sel === '.ai-head .top-bar') return aiTopBar;
+        return null;
+      }
+    } as unknown as HTMLElement;
+    const aiTargets = resolveHorizontalEdgeTargets(aiPanel);
+    expect(aiTargets).toEqual([aiContent, aiTopBar]);
+    expect(aiTargets).not.toContain(aiPanel);
+    expect(aiTargets).not.toContain(aiHead);
+
+    const musicContent = { id: 'music-content' } as unknown as HTMLElement;
+    const playerCard = { id: 'player-card' } as unknown as HTMLElement;
+    const musicPanel = {
+      id: 'tab-2',
+      classList: { contains: () => false },
+      querySelector: (sel: string) => {
+        if (sel === '.page-content') return musicContent;
+        if (sel === '.player-card') return playerCard;
+        return null;
+      }
+    } as unknown as HTMLElement;
+    const musicTargets = resolveHorizontalEdgeTargets(musicPanel);
+    expect(musicTargets).toEqual([musicContent, playerCard]);
+    expect(musicTargets).not.toContain(musicPanel);
+
+    expect(resolveHorizontalEdgeTargets(null)).toEqual([]);
+  });
+
+  it('App.vue 与 index.vue 源码契约：壁纸与雾化层稳居 .tab-track 之外、面板全透明零阴影、禁用横向原生 overscroll，且边界回弹不启 .is-live 全屏裁切', () => {
+    const root = resolve(process.cwd());
+    const appVue = readFileSync(resolve(root, 'src/App.vue'), 'utf8');
+    const indexVue = readFileSync(resolve(root, 'src/pages/index/index.vue'), 'utf8');
+
+    // 壁纸与压暗遮罩固定在 html 根伪元素，不在 .tab-track 内部
+    expect(appVue).toMatch(/html\.has-photo::before\s*\{[^}]*position:\s*fixed;[^}]*z-index:\s*-1;/s);
+    expect(appVue).toMatch(/html\s*\{[^}]*overscroll-behavior-x:\s*none;/s);
+    expect(appVue).toMatch(/page,\s*body\s*\{[^}]*overscroll-behavior-x:\s*none;/s);
+    expect(appVue).toMatch(/\.page\s*\{[^}]*overscroll-behavior-x:\s*none;[^}]*background:\s*transparent;/s);
+
+    // .tab-track / .tab-panel 强制透明、0 box-shadow、禁用横向原生 overscroll
+    expect(indexVue).toMatch(/\.tab-track\s*\{[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;[^}]*overscroll-behavior-x:\s*none;/s);
+    expect(indexVue).toMatch(/\.tab-panel\s*\{[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;[^}]*overscroll-behavior-x:\s*none;/s);
+
+    // blocked 横向边界橡皮筋仅平移前景目标节点，不激活 .page.is-turning / .tab-panel.is-live，归位彻底清空 transform/will-change
+    expect(indexVue).toContain('resolveHorizontalEdgeTargets');
+    expect(indexVue).toContain('horizontalEdgeTransform');
+    expect(indexVue).toContain("el.style.willChange = ''");
+    expect(indexVue).toMatch(/\.tab-panel\.is-live\s*\{[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;[^}]*overflow:\s*visible;/s);
+    expect(indexVue).not.toMatch(/v-html|\.innerHTML/);
+    expect(indexVue).not.toMatch(/transition\s*:[^;]*(?:backdrop-filter|border-radius|\bfilter\b)/i);
+
+    // AI 首页（非对话态）彻底剥离 --head-veil 顶部暗罩与固定顶栏，对话态（view === 'chat'）100% 保留无界渐变顶栏
+    const aiPanelVue = readFileSync(resolve(root, 'src/components/panels/AiPanel.vue'), 'utf8');
+    expect(aiPanelVue).toContain('<view v-if="view === \'chat\'" class="ai-head is-chat"');
+    expect(aiPanelVue).toContain('class="top-bar ai-home-top-bar"');
+    expect(aiPanelVue).not.toContain('.ai-head.is-solid::before');
+    expect(aiPanelVue).toMatch(/\.ai-head\.is-chat::before\s*\{[^}]*background:\s*var\(--head-veil\);[^}]*opacity:\s*1;/s);
+    expect(aiPanelVue).toMatch(/\.ai-page\.is-chat-view\s+\.page-content\s*\{\s*padding-top:\s*176rpx;\s*\}/);
+    expect(aiPanelVue).not.toMatch(/v-html|\.innerHTML/);
+    expect(aiPanelVue).not.toMatch(/transition\s*:[^;]*(?:backdrop-filter|border-radius|\bfilter\b)/i);
   });
 });

@@ -83,7 +83,7 @@
         :show-loc-badge="true"
         :show-known-tag="false"
         :show-rare="true"
-        :show-custom-meta="false"
+        :show-custom-meta="true"
         :show-note-feature="false"
         :force-known-class="true"
         unmark-label="↺ 移回未学会"
@@ -99,7 +99,7 @@
     <view v-else class="known-empty glass-card fade-up">
       <view class="known-empty-title">{{ knownCount > 0 ? '没有匹配的已学会单词' : '还没有标为已学会的单词' }}</view>
       <view class="known-empty-copy">
-        {{ knownCount > 0 ? '可以清空筛选词或切换回「全部」Unit 查看。' : '浏览「未学会」词表时，点右侧「✓ 已会」即可把熟词移到这里，答错会自动拉回。' }}
+        {{ knownCount > 0 ? '可以清空筛选词或切换回「全部」Unit 查看。' : '浏览「未学会」词表时，点词条底栏「✓ 已会」即可把熟词移到这里，答错会自动拉回。' }}
       </view>
       <button class="primary-button known-empty-btn" @click="emit('go-unlearned')">去「未学会」看看</button>
     </view>
@@ -176,6 +176,7 @@ function onKnownRowTap(row: WordRowView) {
   font-weight: 700;
   line-height: 54rpx;
   white-space: nowrap;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .known-fav-link::after { border: 0; }
 .known-fav-link:active { transform: scale(.95); }
@@ -212,14 +213,15 @@ function onKnownRowTap(row: WordRowView) {
   border: 0;
   background: var(--surface-soft);
   color: var(--text-secondary);
-  transition: transform 120ms ease, opacity 140ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .search-clear::after { border: 0; }
-.search-clear:active { transform: scale(.9); }
+.search-clear:active { transform: scale(.94); }
 .unit-scroll { width: 100%; margin-bottom: 20rpx; white-space: nowrap; }
 .unit-list { display: inline-flex; gap: 14rpx; padding: 3rpx 3rpx 12rpx; }
-.unit-chip { min-width: 126rpx; height: 62rpx; line-height: 62rpx; padding: 0 18rpx; border-radius: 20rpx; background: var(--surface); color: var(--text-secondary); font-size: 23rpx; border: 1rpx solid var(--line); }
+.unit-chip { min-width: 126rpx; height: 62rpx; line-height: 62rpx; padding: 0 18rpx; border-radius: 20rpx; background: var(--surface); color: var(--text-secondary); font-size: 23rpx; border: 1rpx solid var(--line); transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1); }
 .unit-chip::after { border: 0; }
+.unit-chip:active { transform: scale(.95); }
 .unit-chip.active { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--accent-contrast); box-shadow: 5rpx 7rpx 18rpx var(--glow); }
 .known-unit-scroll { margin-bottom: 8rpx; }
 .known-unit-chip {

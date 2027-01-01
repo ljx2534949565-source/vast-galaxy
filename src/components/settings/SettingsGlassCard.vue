@@ -36,7 +36,7 @@
           </button>
         </view>
 
-        <view v-if="settings.background" class="slider-block" :class="{ 'is-preset': settings.dimMode === 'preset' }">
+        <view v-if="settings.background" class="slider-block" :class="{ 'is-preset': settings.dimMode === 'preset' }" data-no-bounce>
           <view class="slider-head">
             <text class="slider-name">壁纸雾化</text>
             <text class="slider-value">{{ settings.bgDim }}</text>
@@ -60,7 +60,7 @@
           </view>
         </view>
 
-        <view v-if="settings.background" class="slider-block" :class="{ 'is-preset': settings.dimMode === 'preset' }">
+        <view v-if="settings.background" class="slider-block" :class="{ 'is-preset': settings.dimMode === 'preset' }" data-no-bounce>
           <view class="slider-head">
             <text class="slider-name">控件玻璃</text>
             <text class="slider-value">{{ settings.glass }}</text>
@@ -132,7 +132,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useSettingsStore } from '@/stores/settings';
-import { accentThemePalette } from '@/utils/accentTheme';
 import { playTapFeedback } from '@/utils/feedback';
 import { DIM_PRESETS } from '@/utils/storage';
 
@@ -144,7 +143,7 @@ const PRESET_SWATCH: Record<number, string> = {
   75: 'linear-gradient(135deg, rgba(14,20,30,.68), rgba(14,20,30,.86))'
 };
 const dimPresets = DIM_PRESETS.map((item) => ({ ...item, swatch: PRESET_SWATCH[item.value] }));
-const sliderPalette = computed(() => accentThemePalette(settings.accent, settings.resolved));
+const sliderPalette = computed(() => settings.activeAccentPalette);
 
 const dimState = computed(() => {
   if (settings.dimMode === 'preset') {
@@ -205,7 +204,8 @@ function applyPreset(value: number) {
 .dim-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 18rpx; }
 .glass-head-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 16rpx; }
 .dim-state { flex: 0 0 auto; min-width: 86rpx; padding: 8rpx 18rpx; border-radius: 999rpx; background: var(--surface-soft); border: 1rpx solid var(--line); color: var(--accent-ink); text-align: center; font-size: 22rpx; font-weight: 750; letter-spacing: 1rpx; }
-.toggle { position: relative; flex: 0 0 auto; width: 92rpx; height: 54rpx; margin-top: 4rpx; border-radius: 999rpx; background: rgba(126, 143, 167, .34); box-shadow: inset 0 2rpx 6rpx var(--shadow-dark); transition: background 200ms ease, box-shadow 200ms ease; }
+.toggle { position: relative; flex: 0 0 auto; width: 92rpx; height: 54rpx; margin-top: 4rpx; border-radius: 999rpx; background: rgba(126, 143, 167, .34); box-shadow: inset 0 2rpx 6rpx var(--shadow-dark); transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background 200ms ease, box-shadow 200ms ease; }
+.toggle:active { transform: scale(.94); }
 .toggle.on { background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
 .toggle-knob { position: absolute; top: 5rpx; left: 5rpx; width: 44rpx; height: 44rpx; border-radius: 50%; background: #fff; box-shadow: 0 2rpx 8rpx rgba(12, 18, 30, .22); transition: transform 200ms cubic-bezier(.32, .72, .24, 1); }
 .toggle.on .toggle-knob { transform: translateX(38rpx); }
@@ -213,9 +213,9 @@ function applyPreset(value: number) {
 .glass-body.is-off { opacity: .4; pointer-events: none; }
 .dim-row { display: flex; gap: 12rpx; margin-top: 24rpx; transition: opacity 220ms ease; }
 .dim-row.is-custom { opacity: .42; filter: grayscale(.6); }
-.dim-chip { display: flex; flex: 1; flex-direction: column; align-items: center; gap: 10rpx; height: auto; margin: 0; padding: 14rpx 10rpx 12rpx; border-radius: 18rpx; border: 1rpx solid var(--line); background: var(--surface-soft); color: var(--text-secondary); font-size: 21rpx; line-height: 1.2; transition: border-color 180ms ease, color 180ms ease, box-shadow 180ms ease, transform 120ms ease; }
+.dim-chip { display: flex; flex: 1; flex-direction: column; align-items: center; gap: 10rpx; height: auto; margin: 0; padding: 14rpx 10rpx 12rpx; border-radius: 18rpx; border: 1rpx solid var(--line); background: var(--surface-soft); color: var(--text-secondary); font-size: 21rpx; line-height: 1.2; transition: border-color 180ms ease, color 180ms ease, box-shadow 180ms ease, transform 0.14s cubic-bezier(0.22, 1, 0.36, 1); }
 .dim-chip::after { border: 0; }
-.dim-chip:active { transform: scale(.97); }
+.dim-chip:active { transform: scale(.95); }
 .dim-chip.active { border-color: var(--accent-ink); color: var(--text); box-shadow: 0 0 0 3rpx var(--glow); }
 .dim-swatch { width: 100%; height: 38rpx; border-radius: 10rpx; box-shadow: inset 0 0 0 1rpx var(--line); }
 .slider-block { margin-top: 20rpx; padding: 14rpx 4rpx 4rpx; border-radius: 18rpx; transition: opacity 220ms ease; }
@@ -232,9 +232,9 @@ function applyPreset(value: number) {
 :deep(.uni-slider-handle) { border: 0 !important; background: transparent !important; box-shadow: none !important; }
 :deep(.uni-slider-thumb) { box-shadow: 0 0 0 6rpx rgba(255, 255, 255, .55), 0 5rpx 14rpx rgba(40, 48, 83, .30) !important; }
 .glass-mode-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14rpx; margin-top: 24rpx; }
-.glass-mode { display: flex; align-items: center; gap: 14rpx; margin: 0; padding: 12rpx 14rpx 12rpx 12rpx; border-radius: 18rpx; border: 1rpx solid var(--line); background: var(--surface-soft); text-align: left; transition: border-color 180ms ease, box-shadow 180ms ease, transform 120ms ease; }
+.glass-mode { display: flex; align-items: center; gap: 14rpx; margin: 0; padding: 12rpx 14rpx 12rpx 12rpx; border-radius: 18rpx; border: 1rpx solid var(--line); background: var(--surface-soft); text-align: left; transition: border-color 180ms ease, box-shadow 180ms ease, transform 0.14s cubic-bezier(0.22, 1, 0.36, 1); }
 .glass-mode::after { border: 0; }
-.glass-mode:active { transform: scale(.97); }
+.glass-mode:active { transform: scale(.96); }
 .glass-mode.active { border-color: var(--accent-ink); box-shadow: 0 0 0 3rpx var(--glow); }
 .glass-sample { flex: 0 0 auto; width: 86rpx; height: 62rpx; border-radius: 12rpx; }
 .glass-sample.is-fog {

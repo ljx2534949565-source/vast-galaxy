@@ -1,6 +1,7 @@
 <template>
   <view class="page">
     <view v-if="feedback" :key="feedbackKey" class="screen-feedback" :class="feedback" aria-hidden="true" />
+    <StarlightShatterOverlay @ready="shatter.attachCanvas" />
     <CheerBanner :message="cheerMessage" />
     <view class="page-content">
       <view class="top-bar">
@@ -73,7 +74,7 @@
       </scroll-view>
 
       <view v-if="current" class="study-stage">
-        <view class="stage-progress"><view :style="{ width: `${(index / queue.length) * 100}%` }" /></view>
+        <view class="stage-progress"><view class="stage-progress-fill" :style="{ transform: `scaleX(${queue.length ? index / queue.length : 0})` }" /></view>
 
         <view class="stage-cols">
           <view class="stage-col stage-col-prompt">
@@ -144,21 +145,21 @@
           </view>
 
           <view class="stage-col stage-col-answer">
-            <view :key="`options-${questionKey}`" class="option-list" :class="{ 'is-locked': locked, 'is-powdered': powder }">
-              <button
-                v-for="(option, position) in options"
-                :key="option.id"
-                class="option"
-                :class="[optionClass(option), { 'is-en': isZh2En }]"
-                :style="{ '--fly-delay': `${90 + position * 55}ms` }"
-                :aria-disabled="locked"
-                @click="answer(option)"
-              >
-                <text class="option-index">{{ letters[position] }}</text>
-                <text class="option-text">{{ optionText(option) }}</text>
-                <AppIcon v-if="locked && option.id === current.id" class="option-mark" name="check" :size="20" />
-                <AppIcon v-else-if="locked && option.id === pickedId" class="option-mark" name="close" :size="20" />
-              </button>
+            <view class="option-list-slot">
+              <StarlightOptionList
+                ref="optionListRef"
+                :question-key="questionKey"
+                :items="optionItems"
+                :letters="letters"
+                :locked="locked"
+                :correct-id="current?.id ?? null"
+                :picked-id="pickedId"
+                :shattering="shatter.shattering.value"
+                :burst-vectors="shatter.burstVectors.value"
+                :reduced-motion="shatter.reducedMotionActive.value"
+                :is-en="isZh2En"
+                @select="onSelectOption"
+              />
             </view>
 
             <view class="answer-feedback">
@@ -202,7 +203,7 @@
             </view>
 
             <view v-if="autoPending" class="auto-next" @click="cancelAutoNext">
-              <view class="auto-next-track"><view class="auto-next-fill" /></view>
+              <view class="auto-next-track"><view class="auto-next-fill" :style="{ '--auto-next-ms': `${autoNextDurationMs}ms` }" /></view>
               <text class="auto-next-copy">即将进入下一题 · 点击暂停</text>
             </view>
 
@@ -306,6 +307,8 @@ import ConfusableCompare from '@/components/ConfusableCompare.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import DailyReportModal from '@/components/DailyReportModal.vue';
 import SessionMistakeOrb from '@/components/SessionMistakeOrb.vue';
+import StarlightOptionList from '@/components/StarlightOptionList.vue';
+import StarlightShatterOverlay from '@/components/StarlightShatterOverlay.vue';
 import WordAiHelperModal from '@/components/WordAiHelperModal.vue';
 import words from '@/data/wordsData';
 import { getRareMeaning, getRareMeaningWords } from '@/data/rareMeanings';
@@ -314,6 +317,7 @@ import { useAiContextStore } from '@/stores/aiContext';
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
+import { useStarlightShatter } from '@/composables/useStarlightShatter';
 import { resolveAutoSpeakAction, useTTS } from '@/composables/useTTS';
 import { moodForStudyMode } from '@/utils/bgmMood';
 import { applyBgmMood } from '@/utils/musicPlayer';
@@ -393,11 +397,24 @@ let aiHelperOpenedAt = 0;
 let aiHelperPausedAutoNext = false;
 const guessUsed = ref(false);
 const pickerLocked = ref(false);
-const powder = ref(false);
 const settled = ref(false);
+const optionListRef = ref<InstanceType<typeof StarlightOptionList> | null>(null);
+const shatter = useStarlightShatter({
+  getAccentPalette: () => settings.activeAccentPalette,
+  getWallpaperSource: () =>
+    settings.background
+      ? { key: settings.currentWallpaperMeta?.id || `wp_${settings.background.length}`, dataUrl: settings.background }
+      : null
+});
+watch(
+  () => [settings.background, settings.currentWallpaperMeta?.id ?? ''] as const,
+  () => {
+    void shatter.syncWallpaperSampleGrid();
+  },
+  { immediate: true }
+);
 const dialog = ref<null | { kind: 'switch' | 'reset'; title: string; content: string; confirmText: string; cancelText: string; danger: boolean }>(null);
 let settleTimer: ReturnType<typeof setTimeout> | null = null;
-let collapseTimer: ReturnType<typeof setTimeout> | null = null;
 const answeredCount = ref(0);
 const correctCount = ref(0);
 /** 只累计答对题的用时：答错的那次不计入均速，也不刷新显示的数值 */
@@ -408,8 +425,8 @@ const elapsedMs = ref(0);
 /** 再次打开已学完的课时，用上一次的成绩还原结算卡；没有明细时至少给出历史最快均速 */
 const historicBest = ref<number | null>(null);
 const clock = ref(0);
-/** 答对后 0.3 秒自动翻页；最后一题仍停下等用户确认 */
-const AUTO_NEXT_MS = 300;
+/** 答对后与星璃爆散舒展同步自动翻页（700ms，低动效 300ms）；最后一题仍停下等用户确认 */
+const autoNextDurationMs = ref(shatter.getAutoNextDelayMs());
 const autoPending = ref(false);
 let autoNextTimer: ReturnType<typeof setTimeout> | null = null;
 let questionStartedAt = 0;
@@ -602,6 +619,12 @@ const wordClass = computed(() => {
 });
 /** 选项文字与「正确答案是…」共用一套口径，避免两处对不上 */
 const optionText = (option: WordItem) => answerOf(option, activeDirection.value);
+const optionItems = computed(() =>
+  options.value.map((option) => ({
+    id: option.id,
+    text: optionText(option)
+  }))
+);
 /**
  * 切方向：只换「这一题按哪个方向出」。
  * 题面和选项文字都是 activeDirection 算出来的，改完自动重渲染——
@@ -918,21 +941,19 @@ function closeAiHelper() {
 }
 function scheduleAutoNext() {
   if (autoNextTimer) clearTimeout(autoNextTimer);
+  const delay = shatter.getAutoNextDelayMs();
+  autoNextDurationMs.value = delay;
   autoPending.value = true;
   autoNextTimer = setTimeout(() => {
     autoNextTimer = null;
     autoPending.value = false;
     nextQuestion();
-  }, AUTO_NEXT_MS);
+  }, delay);
 }
 function triggerCheer(event: CheerEvent) {
   const msg = pickCheerMessage(
     event,
-    {
-      cheerEnabled: settings.cheerEnabled,
-      cheerStyle: settings.cheerStyle,
-      cheerCustom: settings.cheerCustom
-    },
+    settings.cheerConfig,
     lastCheerText
   );
   if (!msg) return;
@@ -990,7 +1011,6 @@ function setupOptions() {
   pickedId.value = null;
   locked.value = false;
   settled.value = false;
-  powder.value = false;
   feedback.value = '';
   note.value = '';
   noteTone.value = '';
@@ -1012,11 +1032,10 @@ function setupOptions() {
 }
 function clearTimers() {
   clearAutoSpeakTimer();
+  shatter.resetShatter();
   if (settleTimer) clearTimeout(settleTimer);
-  if (collapseTimer) clearTimeout(collapseTimer);
   if (autoNextTimer) clearTimeout(autoNextTimer);
   settleTimer = null;
-  collapseTimer = null;
   autoNextTimer = null;
   autoPending.value = false;
 }
@@ -1200,12 +1219,11 @@ function toggleCurrentFavorite() {
 function goWords() {
   uni.navigateTo({ url: '/pages/words/words' });
 }
-function optionClass(option: WordItem) {
-  if (!locked.value) return '';
-  if (option.id === current.value?.id) return 'is-correct';
-  if (powder.value) return 'is-powder';
-  if (option.id === pickedId.value) return 'is-wrong';
-  return 'is-dim';
+function onSelectOption(id: number, position: number) {
+  const hit = options.value[position]?.id === id
+    ? options.value[position]
+    : options.value.find((item) => item.id === id);
+  if (hit) answer(hit, position);
 }
 function goBack() {
   uni.navigateBack({ delta: 1, fail: () => uni.reLaunch({ url: '/pages/index/index' }) });
@@ -1214,7 +1232,7 @@ function goBack() {
 function goMistakes() {
   uni.navigateTo({ url: '/pages/study/study?mode=mistakes' });
 }
-function answer(option: WordItem) {
+function answer(option: WordItem, position?: number) {
   const word = current.value;
   if (!word || locked.value) return;
   clearAutoSpeakTimer();
@@ -1274,14 +1292,23 @@ function answer(option: WordItem) {
   });
   if (correct) {
     // 先给触感再改状态：原生 bridge 只是一次 postMessage，开销可忽略；
-    // 放在渲染前，触感才和爆散同时到达（之前延后 30ms 反而错位）
+    // 放在渲染前，触感才和星璃爆散同时到达
     void playCorrectFeedback();
     void playCorrectSound();
-    powder.value = true;
-    settleTimer = setTimeout(() => { settled.value = true; }, 320);
-    collapseTimer = setTimeout(() => {
-      options.value = options.value.filter((item) => item.id === word.id);
-    }, 760);
+    const correctPos =
+      typeof position === 'number' && options.value[position]?.id === word.id
+        ? position
+        : options.value.findIndex((item) => item.id === word.id);
+    shatter.triggerShatter({
+      optionCount: options.value.length,
+      correctIndex: correctPos,
+      optionElements: optionListRef.value?.getOptionElements() ?? []
+    });
+    if (shatter.reducedMotionActive.value) {
+      settled.value = true;
+    } else {
+      settleTimer = setTimeout(() => { settled.value = true; }, 240);
+    }
     // 最后一题不自动翻：直接跳到结算页会来不及看，留给用户点「完成本课」
     if (settings.autoNext && !isLast.value) {
       scheduleAutoNext();
@@ -1329,11 +1356,12 @@ function finalizeScope(): boolean {
   pendingCelebration.value = showCelebration.value;
   return isNewRecord;
 }
-/** 点提示行即取消这次自动翻页，停在本题看答案 */
+/** 点提示行即取消这次自动翻页，停在本题看答案并立即可手动下一题 */
 function cancelAutoNext() {
   if (autoNextTimer) clearTimeout(autoNextTimer);
   autoNextTimer = null;
   autoPending.value = false;
+  if (locked.value) settled.value = true;
 }
 function markGuess() {
   const word = current.value;
@@ -1440,14 +1468,16 @@ onLoad((parameter) => {
 // 切后台时把当前题的起点顺延，回来的时间不算进这一题
 onHide(() => {
   hiddenAt = Date.now();
-  // 后台不该替用户翻页或滞后自动朗读，回来保持原题
+  // 后台不该替用户翻页、滞后自动朗读或残留粒子循环，回来保持原题
   clearAutoSpeakTimer();
+  shatter.resetShatter();
   cancelAutoNext();
   orbPausedAutoNext = false;
   aiHelperPausedAutoNext = false;
 });
 onShow(() => {
   reportDayKey.value = localDateKey();
+  void shatter.syncWallpaperSampleGrid();
   if (hiddenAt) {
     const hiddenDur = Math.max(0, Date.now() - hiddenAt);
     hiddenAt = 0;
@@ -1519,14 +1549,14 @@ onUnload(() => {
 .stage-cols { display: flex; flex-direction: column; }
 .stage-col { display: contents; }
 .stage-col-prompt .prompt { order: 1; }
-.stage-col-answer .option-list { order: 2; }
+.stage-col-answer .option-list-slot { order: 2; margin-top: 30rpx; }
 .stage-col-answer .answer-feedback { order: 3; }
 .stage-col-answer .rare-alert { order: 4; }
 .stage-col-answer .confusable-slot { order: 5; }
 .stage-col-answer .auto-next, .stage-col-answer .action-row { order: 6; }
 .stage-col-prompt .pace-card { order: 7; }
 .stage-progress { height: 6rpx; margin: 0 10rpx 24rpx; border-radius: 8rpx; background: var(--surface-soft); overflow: hidden; }
-.stage-progress > view { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width 300ms ease; }
+.stage-progress-fill { width: 100%; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transform-origin: left center; transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1); will-change: transform; }
 .prompt {
   position: relative;
   overflow: hidden;
@@ -1544,7 +1574,6 @@ onUnload(() => {
   -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
   backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
   box-shadow: 0 30rpx 58rpx -26rpx var(--shadow-dark), inset 0 2rpx 0 var(--glass-sheen), inset 0 -28rpx 44rpx -32rpx var(--glass-sheen);
-  transition: box-shadow 260ms ease;
   animation: prompt-fly-in 420ms cubic-bezier(.2, .86, .28, 1) both;
 }
 .study-temp-edge {
@@ -1683,128 +1712,6 @@ onUnload(() => {
 .reveal-phonetic { color: var(--text-secondary); font-size: 21rpx; }
 .sound-button { display: flex; align-items: center; gap: 12rpx; margin-top: 24rpx; padding: 13rpx 26rpx; border-radius: 30rpx; background: var(--surface-soft); color: var(--accent-ink); font-size: 25rpx; border: 1rpx solid var(--line); }
 .prompt-hint { margin-top: 26rpx; color: var(--text-secondary); font-size: 21rpx; letter-spacing: 1rpx; }
-.option-list { display: flex; flex-direction: column; gap: 22rpx; margin-top: 30rpx; transition: gap 300ms ease 380ms; }
-.option-list.is-powdered { gap: 0; }
-.option-list.is-locked .option { pointer-events: none; }
-.option {
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-  width: 100%;
-  min-height: 134rpx;
-  display: flex;
-  align-items: center;
-  padding: 22rpx 28rpx 22rpx 22rpx;
-  border-radius: 24rpx;
-  border: 1rpx solid transparent;
-  background:
-    linear-gradient(160deg, var(--glass-tint) 0%, var(--glass-tint-2) 58%, var(--glass-tint) 100%) padding-box,
-    linear-gradient(135deg, var(--glass-sheen), rgba(255, 255, 255, 0.06) 42%, var(--glass-refract) 78%) border-box;
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
-  box-shadow: 0 16rpx 34rpx -22rpx var(--shadow-dark), inset 0 2rpx 0 var(--glass-sheen);
-  color: var(--text);
-  text-align: left;
-  transition: transform 120ms ease, box-shadow 240ms ease, background 240ms ease, opacity 240ms ease;
-  animation: option-fly-in 380ms cubic-bezier(.2, .82, .26, 1) both;
-  animation-delay: var(--fly-delay, 90ms);
-}
-@keyframes option-fly-in {
-  0% { opacity: 0; transform: translate3d(34rpx, 22rpx, 0) scale(.975); }
-  70% { opacity: 1; transform: translate3d(-3rpx, 0, 0) scale(1.002); }
-  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
-}
-.option::before {
-  content: '';
-  position: absolute;
-  inset: -55% -20% auto -20%;
-  height: 140%;
-  z-index: -1;
-  pointer-events: none;
-  background: radial-gradient(46% 42% at 20% 34%, var(--glass-sheen), transparent 70%);
-  opacity: .55;
-}
-.option:active { transform: scale(.975); }
-.option.is-correct {
-  color: var(--text);
-  background: linear-gradient(135deg, rgba(67, 182, 141, .34), rgba(67, 182, 141, .16));
-  border-color: rgba(67, 182, 141, .9);
-  box-shadow: 0 0 0 1rpx rgba(67, 182, 141, .48), 0 12rpx 30rpx rgba(67, 182, 141, .28);
-  animation: correct-pop 400ms cubic-bezier(.2, 1.2, .35, 1);
-  animation-delay: 0ms;
-}
-.option.is-correct .option-index { color: var(--success); font-weight: 800; }
-.option.is-correct .option-text { font-weight: 650; }
-.option.is-powder {
-  pointer-events: none;
-  /* 动画期间卸掉实时毛玻璃，只合成 transform / opacity，避免五层高斯模糊一起重算 */
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  will-change: transform, opacity;
-  animation: powder-burst 520ms cubic-bezier(.22, .72, .3, 1) forwards, powder-collapse 300ms cubic-bezier(.4, 0, .2, 1) 380ms forwards;
-  animation-delay: 0ms, 380ms;
-}
-.option.is-powder::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  z-index: 2;
-  width: 9rpx;
-  height: 9rpx;
-  border-radius: 50%;
-  background: currentColor;
-  opacity: 0;
-  pointer-events: none;
-  box-shadow:
-    -150rpx -14rpx 0 -2rpx currentColor,
-    -86rpx -30rpx 0 0 currentColor,
-    -40rpx -22rpx 0 -1rpx currentColor,
-    18rpx -34rpx 0 0 currentColor,
-    72rpx -26rpx 0 -2rpx currentColor,
-    132rpx -8rpx 0 0 currentColor,
-    156rpx 16rpx 0 -1rpx currentColor,
-    96rpx 24rpx 0 0 currentColor,
-    34rpx 26rpx 0 -2rpx currentColor,
-    -22rpx 20rpx 0 0 currentColor,
-    -82rpx 26rpx 0 -1rpx currentColor,
-    -140rpx 14rpx 0 0 currentColor,
-    -58rpx 2rpx 0 -2rpx currentColor,
-    8rpx 4rpx 0 -1rpx currentColor,
-    66rpx 6rpx 0 0 currentColor,
-    118rpx -30rpx 0 -2rpx currentColor;
-  animation: dust-fly 620ms cubic-bezier(.2, .7, .4, 1) forwards;
-}
-@keyframes correct-pop {
-  0% { transform: scale(1); }
-  30% { transform: scale(1.03); }
-  100% { transform: scale(1); }
-}
-@keyframes powder-burst {
-  0% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
-  12% { transform: translate3d(-3rpx, 0, 0) scale(1.008); }
-  24% { transform: translate3d(3rpx, 0, 0) scale(1.014); }
-  38% { opacity: .9; transform: translate3d(-1rpx, 0, 0) scale(1.018); }
-  68% { opacity: .38; transform: translate3d(0, 2rpx, 0) scale(1.025); }
-  100% { opacity: 0; transform: translate3d(0, 12rpx, 0) scale(.94); }
-}
-@keyframes powder-collapse {
-  0% { max-height: 260rpx; min-height: 134rpx; padding-top: 22rpx; padding-bottom: 22rpx; }
-  100% { max-height: 0; min-height: 0; padding-top: 0; padding-bottom: 0; border-width: 0; }
-}
-@keyframes dust-fly {
-  0% { opacity: 0; transform: translate(-50%, -50%) scale(.12); }
-  14% { opacity: 1; }
-  55% { opacity: .9; }
-  100% { opacity: 0; transform: translate(-50%, -50%) scale(2.1); }
-}
-.option.is-wrong { background: linear-gradient(135deg, rgba(220, 113, 135, .22), rgba(220, 113, 135, .10)); border-color: rgba(220, 113, 135, .78); box-shadow: 0 0 0 1rpx rgba(220, 113, 135, .40), 0 12rpx 30rpx rgba(220, 113, 135, .26); animation: option-shake 320ms ease; animation-delay: 0ms; }
-.option.is-dim { opacity: .48; animation-delay: 0ms; }
-.option-index { flex: 0 0 auto; width: 50rpx; height: 50rpx; margin-right: 20rpx; border-radius: 16rpx; background: var(--surface-strong); box-shadow: 1rpx 2rpx 5rpx var(--shadow-dark); color: var(--text-secondary); text-align: center; line-height: 50rpx; font-size: 23rpx; font-weight: 800; }
-.option-text { flex: 1; font-size: 28rpx; line-height: 1.45; }
-/* 中→英模式的选项是英文单词，给一点字距更像一个词条 */
-.option.is-en .option-text { font-size: 32rpx; font-weight: 640; letter-spacing: .4rpx; }
-.option-mark { flex: 0 0 auto; margin-left: 14rpx; color: var(--text-secondary); }
 .answer-feedback { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10rpx 14rpx; min-height: 52rpx; padding: 16rpx 6rpx 0; }
 .answer-note { min-height: 0; padding: 0; text-align: center; color: var(--text-secondary); font-size: 23rpx; opacity: 0; transition: opacity 200ms ease; }
 .answer-note.note-correct { color: var(--success); opacity: 1; }
@@ -1899,9 +1806,9 @@ onUnload(() => {
 .rank-note { margin-top: 12rpx; color: var(--text-secondary); font-size: 19rpx; line-height: 1.5; }
 .auto-next { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12rpx; min-height: 88rpx; margin-top: 6rpx; }
 .auto-next-track { width: 100%; height: 4rpx; border-radius: 999rpx; background: var(--line); overflow: hidden; }
-.auto-next-fill { width: 0; height: 100%; border-radius: 999rpx; background: linear-gradient(90deg, var(--accent), var(--accent-2)); animation: auto-next-fill 300ms linear forwards; }
+.auto-next-fill { width: 100%; height: 100%; border-radius: 999rpx; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transform-origin: left center; will-change: transform; animation: auto-next-fill var(--auto-next-ms, 700ms) linear forwards; }
 .auto-next-copy { color: var(--text-secondary); font-size: 20rpx; letter-spacing: 1rpx; }
-@keyframes auto-next-fill { from { width: 0; } to { width: 100%; } }
+@keyframes auto-next-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .action-row { display: flex; gap: 14rpx; margin-top: 6rpx; }
 .action-row button { margin: 0; }
 .guess-button { display: flex; flex: 0 0 auto; align-items: center; justify-content: center; min-height: 88rpx; padding: 0 24rpx; border-radius: 22rpx; border: 1rpx dashed rgba(220, 113, 135, .55); background: var(--surface-soft); color: var(--danger); font-size: 23rpx; font-weight: 650; }
@@ -1947,12 +1854,6 @@ onUnload(() => {
 .result-score { margin-top: 24rpx; font-size: 82rpx; color: var(--accent-ink); }
 .result-total { font-size: 36rpx; color: var(--text-secondary); }
 .empty-action { width: 100%; margin-top: 20rpx; }
-@keyframes option-shake {
-  0%, 100% { transform: translateX(0); }
-  25% { transform: translateX(-9rpx); }
-  60% { transform: translateX(8rpx); }
-  85% { transform: translateX(-4rpx); }
-}
 
 .mistake-action { display: flex; align-items: center; justify-content: center; gap: 10rpx; color: var(--danger); border-color: rgba(220, 113, 135, .42); }
 
@@ -1963,7 +1864,7 @@ onUnload(() => {
   .stage-cols { flex: 1; }
   /* 撑开题卡与选项之间那段空白，选项自然落到屏幕下半部分 */
   .stage-col-prompt .prompt { margin-bottom: auto; }
-  .stage-col-answer .option-list { margin-top: 28rpx; }
+  .stage-col-answer .option-list-slot { margin-top: 28rpx; }
 }
 
 /* 矮屏（老机型 / 分屏）：题卡和选项一起收紧一点，5 个选项不用滚动也能全看见 */
@@ -1976,11 +1877,7 @@ onUnload(() => {
   .word.is-xlong { font-size: 38rpx; }
   .sound-button { margin-top: 16rpx; padding: 10rpx 22rpx; font-size: 22rpx; }
   .prompt-hint { margin-top: 16rpx; }
-  .option-list { gap: 14rpx; margin-top: 18rpx; }
-  .option { min-height: 106rpx; padding: 16rpx 24rpx 16rpx 18rpx; border-radius: 20rpx; }
-  .option-index { width: 44rpx; height: 44rpx; margin-right: 16rpx; line-height: 44rpx; font-size: 21rpx; }
-  .option-text { font-size: 26rpx; }
-  .option.is-en .option-text { font-size: 29rpx; }
+  .stage-col-answer .option-list-slot { margin-top: 18rpx; }
   .pace-card { margin-top: 18rpx; padding: 16rpx 20rpx 14rpx; }
   .pace-value { font-size: 32rpx; }
 }
@@ -2009,10 +1906,7 @@ html.is-wide .word.is-cn { font-size: 58rpx; }
 html.is-wide .word.is-long { font-size: 70rpx; }
 html.is-wide .word.is-xlong { font-size: 54rpx; }
 html.is-wide .prompt.is-zh2en { min-height: 340rpx; }
-html.is-wide .option-list { margin-top: 0; gap: 24rpx; }
-html.is-wide .option { min-height: 142rpx; padding: 22rpx 30rpx 22rpx 24rpx; }
-html.is-wide .option-text { font-size: 32rpx; }
-html.is-wide .option.is-en .option-text { font-size: 36rpx; }
+html.is-wide .stage-col-answer .option-list-slot { margin-top: 0; }
 /* 平板上横滑列表看着像出了 bug，宽度够就直接换行铺开；手机横屏不加这条，
    否则一排 chip 占掉半屏。uni 的 button 自带左右 auto margin，不压掉会居中 */
 html.is-tablet.is-wide .unit-scroll { white-space: normal; }
@@ -2031,13 +1925,10 @@ html.is-wide .empty-state { margin-top: 8vh; max-width: 760px; margin-left: auto
   html.is-wide .prompt { min-height: 0; padding: 44rpx 32rpx 38rpx; }
   html.is-wide .word { font-size: 68rpx; }
   html.is-wide .word.is-cn { font-size: 46rpx; }
-  html.is-wide .option { min-height: 100rpx; }
-  html.is-wide .option-list { gap: 16rpx; }
 }
 @media (prefers-reduced-motion: reduce) {
   .screen-feedback { display: none; }
-  .prompt, .option, .rare-alert { animation: none; }
-  .option.is-powder { opacity: 0; }
+  .prompt, .rare-alert { animation: none; }
   .confetti { display: none; }
   .celebrate-title { animation: none; }
 }

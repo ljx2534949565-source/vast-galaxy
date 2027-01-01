@@ -12,19 +12,26 @@ vi.stubGlobal('uni', {
 
 const {
   STORY_HISTORY_LIMIT,
+  STORY_MAX_LORE_CARDS,
   STORY_STYLE_OPTIONS,
   normalizeStoryStyle,
   pickStoryWords,
   buildStoryPrompt,
-  parseStorySegments
+  parseStorySegments,
+  resolveStoryLoreCards,
+  sanitizeStoryLoreIds,
+  sanitizeStoryLoreNames
 } = await import('@/utils/storyTheater');
 
 const {
   SCHEMA_VERSION,
   STORAGE_KEYS,
   sanitizeStoryHistory,
+  sanitizeFavoriteStories,
   getStoryHistory,
+  getFavoriteStories,
   saveStoryHistory,
+  saveFavoriteStories,
   appendStoryRecord,
   deleteStoryRecord,
   initStorage,
@@ -265,5 +272,155 @@ describe('aiRuntime 小剧场后台续跑与未读清零', () => {
     rt.openStoryModal(sampleWords.slice(0, 5));
     expect(rt.unreadStoryCount).toBe(0);
     expect(rt.hasUnread).toBe(false);
+  });
+
+  it('小剧场角色设定卡选择支持 1-3 位上限、清空与失效 ID 自动清理', async () => {
+    const { useAiRuntimeStore } = await import('@/stores/aiRuntime');
+    const rt = useAiRuntimeStore();
+
+    expect(rt.toggleStoryLoreId('l1')).toEqual({ selected: true });
+    expect(rt.toggleStoryLoreId('l2')).toEqual({ selected: true });
+    expect(rt.toggleStoryLoreId('l3')).toEqual({ selected: true });
+    expect(rt.toggleStoryLoreId('l4')).toEqual({ selected: false, limited: true });
+    expect(rt.storySelectedLoreIds).toEqual(['l1', 'l2', 'l3']);
+
+    expect(rt.toggleStoryLoreId('l2')).toEqual({ selected: false });
+    expect(rt.storySelectedLoreIds).toEqual(['l1', 'l3']);
+
+    rt.pruneStoryLoreIds(new Set(['l3']));
+    expect(rt.storySelectedLoreIds).toEqual(['l3']);
+
+    rt.clearStoryLoreIds();
+    expect(rt.storySelectedLoreIds).toEqual([]);
+  });
+});
+
+describe('storyTheater 角色设定卡 Prompt 注入与历史/收藏兼容', () => {
+  beforeEach(() => {
+    bucket.clear();
+  });
+
+  const sampleLoreCards = [
+    {
+      id: 'lore_1',
+      keyword: '芙宁娜',
+      summary: '枫丹前水神，热爱戏剧舞台与甜点，表面傲娇华丽、内心极其坚韧温柔，常用戏剧化口吻鼓励观众。',
+      source: 'manual' as const,
+      updatedAt: 1000
+    },
+    {
+      id: 'lore_2',
+      keyword: '那维莱特',
+      summary: '枫丹最高审判官，沉稳庄重、措辞考究，擅长理性拆解问题，对努力的人怀有深沉敬意。',
+      source: 'manual' as const,
+      updatedAt: 2000
+    },
+    {
+      id: 'lore_3',
+      keyword: '派蒙',
+      summary: '旅行者最忠实的应急食品兼向导，元气话痨、直觉敏锐，爱吐槽又超级护短。',
+      source: 'manual' as const,
+      updatedAt: 3000
+    },
+    {
+      id: 'lore_4',
+      keyword: '第四人应被截断',
+      summary: '超出最多 3 位上限的角色卡，不应注入 Prompt。',
+      source: 'manual' as const,
+      updatedAt: 4000
+    }
+  ];
+
+  it('单角色与多角色（最多 3 位）自然注入性格、口癖与世界观背景，且剔除 Base64', () => {
+    const targets = sampleWords.slice(0, 5);
+    const single = buildStoryPrompt(targets, 'catgirl', [sampleLoreCards[0]]);
+    expect(single.systemPrompt).toContain('芙宁娜');
+    expect(single.systemPrompt).toContain('口癖');
+    expect(single.userPrompt).toContain('【参演角色设定卡（共 1 位）】');
+    expect(single.userPrompt).toContain(sampleLoreCards[0].summary);
+
+    const multi = buildStoryPrompt(targets, 'suspense', [
+      ...sampleLoreCards,
+      { id: 'lore_bad', keyword: '含图 data:image/png;base64,AAAA', summary: '测试' }
+    ]);
+    expect(multi.systemPrompt).toContain(`${STORY_MAX_LORE_CARDS} 位角色设定卡`);
+    expect(multi.userPrompt).toContain('【参演角色设定卡（共 3 位）】');
+    expect(multi.userPrompt).toContain('芙宁娜');
+    expect(multi.userPrompt).toContain('那维莱特');
+    expect(multi.userPrompt).toContain('派蒙');
+    expect(multi.userPrompt).not.toContain('第四人应被截断');
+    expect(multi.combinedPrompt).not.toMatch(/data:image\//i);
+  });
+
+  it('resolveStoryLoreCards / sanitizeStoryLoreIds / sanitizeStoryLoreNames 精确去重截断并防 Base64', () => {
+    const resolved = resolveStoryLoreCards(
+      ['lore_2', 'missing_id', 'lore_1', 'lore_2', 'lore_3', 'lore_4'],
+      sampleLoreCards
+    );
+    expect(resolved.map((c) => c.id)).toEqual(['lore_2', 'lore_1', 'lore_3']);
+
+    expect(sanitizeStoryLoreIds(['a', 'a', 'b', 'c', 'd'])).toEqual(['a', 'b', 'c']);
+    expect(sanitizeStoryLoreNames([
+      '芙宁娜 data:image/png;base64,AAAA',
+      '芙宁娜',
+      '那维莱特',
+      '派蒙',
+      '多余角色'
+    ])).toEqual(['芙宁娜', '那维莱特', '派蒙']);
+  });
+
+  it('带 loreNames 的历史与收藏可完整导出导入备份，且 100% 兼容旧版无角色字段记录', () => {
+    initStorage();
+    const withRoles: StoryRecord = {
+      id: 'st_role_1',
+      createdAt: 5000,
+      style: 'catgirl',
+      wordIds: [1, 2],
+      words: ['abandon', 'create'],
+      content: '芙宁娜大喊 **abandon** 绝不允许！',
+      loreCardIds: ['lore_1', 'lore_2'],
+      loreNames: ['芙宁娜', '那维莱特']
+    };
+    const legacyNoRoles: StoryRecord = {
+      id: 'st_legacy_1',
+      createdAt: 4000,
+      style: 'kaoyan',
+      wordIds: [3],
+      words: ['study'],
+      content: '旧版无角色字段短剧 **study**。'
+    };
+
+    saveStoryHistory([withRoles, legacyNoRoles]);
+    saveFavoriteStories([
+      { ...withRoles, favoritedAt: 6000 },
+      { ...legacyNoRoles, favoritedAt: 5500 }
+    ]);
+
+    const exported = exportBackup();
+    expect(exported).not.toMatch(/data:image\//i);
+
+    bucket.clear();
+    importBackup(exported);
+
+    const hist = getStoryHistory();
+    expect(hist.length).toBe(2);
+    expect(hist[0].loreNames).toEqual(['芙宁娜', '那维莱特']);
+    expect(hist[0].loreCardIds).toEqual(['lore_1', 'lore_2']);
+    expect(hist[1].loreNames).toBeUndefined();
+
+    const favs = getFavoriteStories();
+    expect(favs.length).toBe(2);
+    expect(favs[0].loreNames).toEqual(['芙宁娜', '那维莱特']);
+    expect(favs[1].loreNames).toBeUndefined();
+
+    // sanitizeFavoriteStories 清洗脏角色名
+    const cleanedFavs = sanitizeFavoriteStories([
+      {
+        ...withRoles,
+        favoritedAt: 7000,
+        loreNames: ['角色A data:image/jpeg;base64,BBBB', '角色B', '角色C', '角色D']
+      }
+    ]);
+    expect(cleanedFavs[0].loreNames).toEqual(['角色A', '角色B', '角色C']);
   });
 });

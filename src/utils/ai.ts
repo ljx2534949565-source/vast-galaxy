@@ -175,6 +175,8 @@ export function normalizeSupportsVision(value: unknown): boolean | undefined {
 
 const VISION_MODEL_PATTERNS: readonly RegExp[] = [
   /(?:^|\/)gemini-/i,
+  /(?:^|\/)deepseek-(?:flash|vl\d*|v4|omni|ocr|vision|multimodal)(?:$|[-._])/i,
+  /(?:^|\/)janus(?:$|[-._])/i,
   /(?:^|\/)gpt-4o/i,
   /(?:^|\/)gpt-4\.1/i,
   /(?:^|\/)gpt-4\.5/i,
@@ -186,11 +188,11 @@ const VISION_MODEL_PATTERNS: readonly RegExp[] = [
   /(?:^|\/)claude-3/i,
   /(?:^|\/)claude-4/i,
   /(?:^|\/)claude-(?:sonnet|opus|haiku)-4/i,
-  /(?:^|\/)qwen[\d.]*-vl/i,
-  /(?:^|\/)qwen-vl/i,
+  /(?:^|\/)qwen[\d.]*-(?:vl|omni)/i,
+  /(?:^|\/)qwen-(?:vl|omni)/i,
   /(?:^|\/)qvq/i,
   /(?:^|\/)glm-4(?:\.\d+)?v/i,
-  /(?:^|\/)kimi-vl/i,
+  /(?:^|\/)kimi-(?:vl|k2\.5)/i,
   /(?:^|\/)moonshot-v1-\d+k-vision/i,
   /(?:^|\/)internvl/i,
   /(?:^|\/)pixtral/i,
@@ -200,17 +202,42 @@ const VISION_MODEL_PATTERNS: readonly RegExp[] = [
   /(?:^|\/)step-1v/i,
   /(?:^|\/)minicpm-v/i,
   /(?:^|\/)yi-vision/i,
+  /(?:^|\/)grok-[234]/i,
+  /(?:^|\/)gemma-3/i,
   /-vision(?:$|[-._])/i,
-  /-vl(?:$|[-._])/i
+  /-vl(?:m)?(?:$|[-._])/i,
+  /-omni(?:$|[-._])/i,
+  /-multimodal(?:$|[-._])/i
 ];
 
-const NON_VISION_MODEL_RE = /(?:^|[-_/:.])(embeddings?|embed|tts|whisper|audio|realtime|rerank|reranker|moderation|transcribe)(?:$|[-_/:.\d])/i;
+const NON_VISION_MODEL_RE = /(?:^|[-_/:.])(embeddings?|embed|tts|whisper|audio|realtime|rerank|reranker|moderation|transcribe|transcription|speech|imagen|dall-e|veo|lyria)(?:$|[-_/:.\d])/i;
 
-/** 启发式判断模型 ID 默认是否支持多模态识图（Vision） */
+/** 已知仅支持纯文本的历史模型族（避免对新版/未知中转模型一刀切误拦） */
+const KNOWN_TEXT_ONLY_MODEL_PATTERNS: readonly RegExp[] = [
+  /(?:^|\/)deepseek-(?:chat|reasoner|coder|v2(?:\.\d+)?|v3(?:\.\d+)?|r1)(?:$|[-._])/i,
+  /(?:^|\/)moonshot-v1-\d+k$/i,
+  /(?:^|\/)glm-(?:3-turbo|4(?:\.\d+)?-(?:flash|air|plus|long)|4(?:\.\d+)?$)/i,
+  /(?:^|\/)gpt-3\.5/i,
+  /(?:^|\/)claude-(?:2|instant)/i,
+  /(?:^|\/)qwen[\d.]*-(?:turbo|plus|max|long|coder|math|instruct)(?:$|[-._])/i,
+  /(?:^|\/)text-davinci/i,
+  /(?:^|\/)yi-(?:large|medium|spark)(?:$|[-._])/i,
+  /(?:^|\/)llama-3(?:\.[013])?(?:$|[-._])/i
+];
+
+/**
+ * 启发式判断模型 ID 默认是否支持多模态识图（Vision）：
+ * 1. 非视觉/非对话专用模型（embedding/tts/whisper 等）→ false；
+ * 2. 明确匹配多模态模型族（含 DeepSeek-Flash / VL / V4、Gemini、GPT-4o/5、Claude 3/4、Qwen-VL 等）→ true；
+ * 3. 明确属于已知纯文本旧模型（如 deepseek-chat / deepseek-reasoner / moonshot-v1-8k / glm-4-flash 等）→ false；
+ * 4. 其余新版或第三方中转自定义模型默认放行（true），避免过度保守提前拦截；仍可随时用三档手动开关强制覆写。
+ */
 export function inferModelSupportsVision(model: string): boolean {
   const name = typeof model === 'string' ? model.trim() : '';
   if (!name || NON_VISION_MODEL_RE.test(name)) return false;
-  return VISION_MODEL_PATTERNS.some((pattern) => pattern.test(name));
+  if (VISION_MODEL_PATTERNS.some((pattern) => pattern.test(name))) return true;
+  if (KNOWN_TEXT_ONLY_MODEL_PATTERNS.some((pattern) => pattern.test(name))) return false;
+  return true;
 }
 
 export interface VisionStatus {
@@ -235,7 +262,7 @@ export function getVisionStatus(config: AiConfig, options?: VisionStatusOptions)
   if (config.provider === null && !allowCloudBypass) {
     return {
       supported: false,
-      reason: '尚未接入 AI 模型，请先配置支持识图的云端模型（如 Gemini / GPT-4o / Claude / Qwen-VL）。',
+      reason: '尚未接入 AI 模型，请先配置支持识图的云端模型（如 DeepSeek-Flash / Gemini / GPT-4o / Claude / Qwen-VL）。',
       autoDetected,
       override
     };
@@ -270,7 +297,7 @@ export function getVisionStatus(config: AiConfig, options?: VisionStatusOptions)
       supported: false,
       reason: override === false
         ? `当前配置「${config.model}」已手动关闭识图能力，可在 AI 配置弹窗中重新开启或切换识图模型。`
-        : `当前模型「${config.model}」默认按纯文本识别，不支持发图；可切换 Gemini / GPT-4o / Claude / Qwen-VL，或在配置中手动开启「支持识图」。`,
+        : `当前模型「${config.model}」默认按纯文本识别，不支持发图；可切换 DeepSeek-Flash / Gemini / GPT-4o / Claude / Qwen-VL，或在配置中手动开启「支持识图」。`,
       autoDetected,
       override
     };

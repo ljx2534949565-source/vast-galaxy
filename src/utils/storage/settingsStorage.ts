@@ -1,12 +1,15 @@
 import { ACCENT_THEME_DEFAULT, normalizeAccentTheme, type AccentThemeName } from '../accentTheme';
 import { DEFAULT_DIRECTION, normalizeDirection, type DirectionMode } from '../direction';
 import {
-  DEFAULT_CHEER_CUSTOM,
-  normalizeCheerCustom,
-  normalizeCheerStyle,
-  type CheerCustomLines,
-  type CheerStyle
+  sanitizeWallpaperCheerMap,
+  sanitizeWallpaperCheerPack,
+  type WallpaperCheerMap,
+  type WallpaperCheerPack
 } from '../cheer';
+import {
+  sanitizeWallpaperAccentMap,
+  type WallpaperAccentMap
+} from '../wallpaperAccent';
 import {
   AI_OUTPUT_LENGTH_PRESETS,
   DEFAULT_AI_MAX_TOKENS,
@@ -126,6 +129,48 @@ export const HOME_ENTRY_META: ReadonlyArray<{ key: HomeEntryKey; label: string; 
   { key: 'storyTheater', label: '魔性串词小剧场', desc: '把易错词编成上头短剧记词' }
 ];
 
+export const DEFAULT_HOME_ENTRY_ORDER: ReadonlyArray<HomeEntryKey> = HOME_ENTRY_META.map(
+  (item) => item.key
+);
+
+const HOME_ENTRY_KEY_SET: ReadonlySet<string> = new Set<string>(DEFAULT_HOME_ENTRY_ORDER);
+
+export function defaultHomeEntryOrder(): HomeEntryKey[] {
+  return [...DEFAULT_HOME_ENTRY_ORDER];
+}
+
+/**
+ * 归一化主界面「今日学习」卡片顺序：
+ * - 去重；
+ * - 剔除非字符串或非法/已下线的入口 Key；
+ * - 自动按默认顺位补齐缺失或未来新增的入口 Key；
+ * 保证任何旧存档/损坏数据输入都能安全还原为完整排列。
+ */
+export function normalizeHomeEntryOrder(value: unknown): HomeEntryKey[] {
+  if (!Array.isArray(value)) return defaultHomeEntryOrder();
+  const result: HomeEntryKey[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const key = item.trim();
+    if (!key || seen.has(key) || !HOME_ENTRY_KEY_SET.has(key)) continue;
+    seen.add(key);
+    result.push(key as HomeEntryKey);
+  }
+  for (const key of DEFAULT_HOME_ENTRY_ORDER) {
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(key);
+    }
+  }
+  return result;
+}
+
+export function isDefaultHomeEntryOrder(value: readonly string[] | undefined): boolean {
+  const normalized = normalizeHomeEntryOrder(value);
+  return DEFAULT_HOME_ENTRY_ORDER.every((key, index) => normalized[index] === key);
+}
+
 export function defaultHomeEntryVisibility(): HomeEntryVisibility {
   return {
     review: true,
@@ -156,8 +201,10 @@ export function normalizeHomeEntryVisibility(value: unknown): HomeEntryVisibilit
 export interface Settings {
   /** 仅保留兼容：v2.5.0 起主题固定跟随系统，不再接受手动值 */
   theme: ThemeMode;
-  /** 控件主色调：整套渐变随预设切换；老存档缺省为星云紫 */
+  /** 控件主色调：支持 12 色水彩笔预设或 'wallpaper'（来自壁纸自动取色）；老存档缺省为星云紫 */
   accent: AccentThemeName;
+  /** 按壁纸 ID 索引的轻量纯文本取色缓存（仅 HEX 色值，0 Base64，兼容备份） */
+  wallpaperAccentMap: WallpaperAccentMap;
   /** 壁纸雾化程度：0 几乎原色，100 压到接近纯色 */
   bgDim: BgDim;
   /** 控件玻璃质感：0 近乎裸玻璃，100 接近实底；与雾化各走一个滑块 */
@@ -187,10 +234,10 @@ export interface Settings {
   direction: DirectionMode;
   /** 学习应援浮层总开关（默认开启，仅明确 false 关闭） */
   cheerEnabled: boolean;
-  /** 学习应援风格 */
-  cheerStyle: CheerStyle;
-  /** 自定义应援台词 */
-  cheerCustom: CheerCustomLines;
+  /** 壁纸人物识图生成的专属应援台词库（兼容旧版单对象字段，严禁任何 Base64） */
+  wallpaperCheer: WallpaperCheerPack | null;
+  /** 按壁纸 ID 索引的多份独立壁纸专属应援台词库（纯文本字典，严禁任何 Base64） */
+  wallpaperCheerMap: WallpaperCheerMap;
   /** 是否按学习模式自动切换 BGM（默认关闭） */
   bgmAutoSwitch: boolean;
   /** 舒缓曲库（曲目 ID 列表） */
@@ -219,12 +266,15 @@ export interface Settings {
   webSearchKey: string;
   /** 主界面「今日学习」各功能条目显示开关（默认全显，可自由精简） */
   homeEntries?: HomeEntryVisibility;
+  /** 主界面「今日学习」各功能条目排列顺序（默认按 HOME_ENTRY_META 顺位，可长按拖拽重排） */
+  homeEntryOrder?: HomeEntryKey[];
 }
 
 export function defaultSettings(): Settings {
   return {
     theme: 'system',
     accent: ACCENT_THEME_DEFAULT,
+    wallpaperAccentMap: {},
     bgDim: BG_DIM_DEFAULT,
     glass: GLASS_DEFAULT,
     dimMode: 'preset',
@@ -238,8 +288,8 @@ export function defaultSettings(): Settings {
     wrongSound: 'muted_double',
     direction: DEFAULT_DIRECTION,
     cheerEnabled: true,
-    cheerStyle: 'catgirl',
-    cheerCustom: { ...DEFAULT_CHEER_CUSTOM },
+    wallpaperCheer: null,
+    wallpaperCheerMap: {},
     bgmAutoSwitch: false,
     bgmChillIds: [],
     bgmHypeIds: [],
@@ -253,7 +303,8 @@ export function defaultSettings(): Settings {
     webSearchProvider: 'tavily',
     webSearchEndpoint: '',
     webSearchKey: '',
-    homeEntries: defaultHomeEntryVisibility()
+    homeEntries: defaultHomeEntryVisibility(),
+    homeEntryOrder: defaultHomeEntryOrder()
   };
 }
 
@@ -286,9 +337,13 @@ export function getSettings(): Settings {
     value.aiMaxTokens,
     presetDefaultMaxTokens(aiOutputLength, DEFAULT_AI_MAX_TOKENS)
   );
+  const legacyCheer = sanitizeWallpaperCheerPack(value.wallpaperCheer);
+  const wallpaperCheerMap = sanitizeWallpaperCheerMap(value.wallpaperCheerMap, legacyCheer);
+  const wallpaperAccentMap = sanitizeWallpaperAccentMap(value.wallpaperAccentMap);
   return {
     theme: normalizeTheme(value.theme),
     accent: normalizeAccentTheme(value.accent),
+    wallpaperAccentMap,
     bgDim: normalizeBgDim(value.bgDim),
     glass: normalizeBgDim(value.glass === undefined || value.glass === null ? value.bgDim : value.glass),
     dimMode: normalizeDimMode(value.dimMode, value.bgDim),
@@ -302,8 +357,8 @@ export function getSettings(): Settings {
     wrongSound: value.wrongSound === 'soft_wood_tap' ? 'soft_wood_tap' : 'muted_double',
     direction: normalizeDirection(value.direction),
     cheerEnabled: value.cheerEnabled !== false,
-    cheerStyle: normalizeCheerStyle(value.cheerStyle),
-    cheerCustom: normalizeCheerCustom(value.cheerCustom),
+    wallpaperCheer: legacyCheer,
+    wallpaperCheerMap,
     bgmAutoSwitch: value.bgmAutoSwitch === true,
     bgmChillIds: sanitizeTrackIdList(value.bgmChillIds),
     bgmHypeIds: sanitizeTrackIdList(value.bgmHypeIds),
@@ -317,12 +372,21 @@ export function getSettings(): Settings {
     webSearchProvider: normalizeWebSearchProvider(value.webSearchProvider),
     webSearchEndpoint: typeof value.webSearchEndpoint === 'string' ? value.webSearchEndpoint.trim() : '',
     webSearchKey: typeof value.webSearchKey === 'string' ? value.webSearchKey.trim() : '',
-    homeEntries: normalizeHomeEntryVisibility(value.homeEntries)
+    homeEntries: normalizeHomeEntryVisibility(value.homeEntries),
+    homeEntryOrder: normalizeHomeEntryOrder(value.homeEntryOrder)
   };
 }
 
 export function saveSettings(settings: Settings): void {
-  write(STORAGE_KEYS.settings, settings);
+  const legacyCheer = sanitizeWallpaperCheerPack(settings.wallpaperCheer);
+  const wallpaperCheerMap = sanitizeWallpaperCheerMap(settings.wallpaperCheerMap, legacyCheer);
+  const wallpaperAccentMap = sanitizeWallpaperAccentMap(settings.wallpaperAccentMap);
+  write(STORAGE_KEYS.settings, {
+    ...settings,
+    wallpaperCheer: legacyCheer,
+    wallpaperCheerMap,
+    wallpaperAccentMap
+  });
 }
 
 /** 将导入备份中的 settings 安全合并到本机当前 settings 上，避免旧备份冲掉新开关或覆盖本机密钥。 */
@@ -358,9 +422,27 @@ export function mergeImportedSettings(current: Settings, incomingSettings: Parti
     ? rawWebSearchKey.trim()
     : current.webSearchKey;
 
+  const hasIncomingCheerMap = incomingSettings?.wallpaperCheerMap !== undefined;
+  const hasIncomingLegacyCheer = incomingSettings?.wallpaperCheer !== undefined;
+  const nextWallpaperCheerMap = hasIncomingCheerMap
+    ? sanitizeWallpaperCheerMap(incomingSettings?.wallpaperCheerMap, incomingSettings?.wallpaperCheer)
+    : hasIncomingLegacyCheer
+      ? sanitizeWallpaperCheerMap(undefined, incomingSettings?.wallpaperCheer)
+      : sanitizeWallpaperCheerMap(current.wallpaperCheerMap, current.wallpaperCheer);
+  const nextLegacyCheer = hasIncomingLegacyCheer
+    ? sanitizeWallpaperCheerPack(incomingSettings?.wallpaperCheer)
+    : hasIncomingCheerMap
+      ? null
+      : sanitizeWallpaperCheerPack(current.wallpaperCheer);
+
+  const nextWallpaperAccentMap = incomingSettings?.wallpaperAccentMap !== undefined
+    ? sanitizeWallpaperAccentMap(incomingSettings.wallpaperAccentMap)
+    : sanitizeWallpaperAccentMap(current.wallpaperAccentMap);
+
   return {
     theme: incomingSettings?.theme === undefined ? current.theme : normalizeTheme(incomingSettings.theme),
     accent: incomingSettings?.accent === undefined ? current.accent : normalizeAccentTheme(incomingSettings.accent),
+    wallpaperAccentMap: nextWallpaperAccentMap,
     bgDim: incomingSettings?.bgDim === undefined ? current.bgDim : normalizeBgDim(incomingSettings.bgDim),
     glass: incomingSettings?.glass === undefined || incomingSettings?.glass === null
       ? current.glass
@@ -382,12 +464,8 @@ export function mergeImportedSettings(current: Settings, incomingSettings: Parti
     cheerEnabled: incomingSettings?.cheerEnabled === undefined
       ? current.cheerEnabled
       : incomingSettings.cheerEnabled !== false,
-    cheerStyle: incomingSettings?.cheerStyle === undefined
-      ? current.cheerStyle
-      : normalizeCheerStyle(incomingSettings.cheerStyle),
-    cheerCustom: incomingSettings?.cheerCustom === undefined
-      ? { ...current.cheerCustom }
-      : normalizeCheerCustom(incomingSettings.cheerCustom),
+    wallpaperCheer: nextLegacyCheer,
+    wallpaperCheerMap: nextWallpaperCheerMap,
     bgmAutoSwitch: incomingSettings?.bgmAutoSwitch === undefined
       ? current.bgmAutoSwitch
       : incomingSettings.bgmAutoSwitch === true,
@@ -419,7 +497,10 @@ export function mergeImportedSettings(current: Settings, incomingSettings: Parti
     webSearchKey: nextWebSearchKey,
     homeEntries: incomingSettings?.homeEntries === undefined
       ? normalizeHomeEntryVisibility(current.homeEntries)
-      : normalizeHomeEntryVisibility(incomingSettings.homeEntries)
+      : normalizeHomeEntryVisibility(incomingSettings.homeEntries),
+    homeEntryOrder: incomingSettings?.homeEntryOrder === undefined
+      ? normalizeHomeEntryOrder(current.homeEntryOrder)
+      : normalizeHomeEntryOrder(incomingSettings.homeEntryOrder)
   };
 }
 
@@ -458,14 +539,18 @@ export function savePhotoTone(dataUrl: string, dark: boolean): void {
 const BG_REF_PREFIX = 'wp:';
 const NAME_PATTERN = /^壁纸 (\d+)$/;
 
-/** 同一张图有稳定 ID：重复导入只更新使用时间，不会在历史里堆出一串副本 */
-function wallpaperId(dataUrl: string): string {
+/** 同一张图有稳定 ID：重复导入只更新使用时间，不会在历史里堆出一串副本（纯文本指纹，绝不含 Base64） */
+export function computeWallpaperId(dataUrl: string): string {
   let hash = 2166136261;
   for (let position = 0; position < dataUrl.length; position += 1) {
     hash ^= dataUrl.charCodeAt(position);
     hash = Math.imul(hash, 16777619);
   }
   return `wp_${(hash >>> 0).toString(36)}_${dataUrl.length.toString(36)}`;
+}
+
+function wallpaperId(dataUrl: string): string {
+  return computeWallpaperId(dataUrl);
 }
 
 function fillWallpaperNames(items: WallpaperItem[]): WallpaperItem[] {

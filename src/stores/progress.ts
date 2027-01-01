@@ -722,6 +722,8 @@ export const useProgressStore = defineStore('progress', {
       wordIds: number[];
       words: string[];
       content: string;
+      loreCardIds?: string[];
+      loreNames?: string[];
     }): boolean {
       const id = typeof story?.id === 'string' ? story.id.trim() : '';
       const content = typeof story?.content === 'string' ? story.content.trim() : '';
@@ -736,6 +738,8 @@ export const useProgressStore = defineStore('progress', {
         this.favoriteStories = getFavoriteStories();
         return false;
       }
+      const loreCardIds = Array.isArray(story.loreCardIds) ? [...story.loreCardIds] : [];
+      const loreNames = Array.isArray(story.loreNames) ? [...story.loreNames] : [];
       const entry: FavoriteStoryItem = {
         id,
         createdAt: story.createdAt,
@@ -743,7 +747,9 @@ export const useProgressStore = defineStore('progress', {
         wordIds: Array.isArray(story.wordIds) ? [...story.wordIds] : [],
         words: Array.isArray(story.words) ? [...story.words] : [],
         content,
-        favoritedAt: Date.now()
+        favoritedAt: Date.now(),
+        ...(loreCardIds.length ? { loreCardIds } : {}),
+        ...(loreNames.length ? { loreNames } : {})
       };
       saveFavoriteStories([entry, ...this.favoriteStories]);
       this.favoriteStories = getFavoriteStories();

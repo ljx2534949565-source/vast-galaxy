@@ -88,20 +88,25 @@ export {
   BG_DIM_DEFAULT,
   BG_DIM_MAX,
   BG_DIM_MIN,
+  DEFAULT_HOME_ENTRY_ORDER,
   DIM_PRESETS,
   GLASS_DEFAULT,
   GLASS_MODE_DEFAULT,
   HOME_ENTRY_META,
   clearBackground,
+  computeWallpaperId,
+  defaultHomeEntryOrder,
   defaultHomeEntryVisibility,
   deleteWallpaper,
   getBackground,
   getPhotoTone,
   getSettings,
   getWallpapers,
+  isDefaultHomeEntryOrder,
   isWallpaperUrl,
   normalizeBgDim,
   normalizeGlassMode,
+  normalizeHomeEntryOrder,
   normalizeHomeEntryVisibility,
   normalizeTheme,
   replaceWallpaperData,
@@ -120,6 +125,22 @@ export {
   type ThemeMode,
   type WallpaperItem
 } from './storage/settingsStorage';
+
+export {
+  WALLPAPER_ACCENT_CANVAS_SIZE,
+  WALLPAPER_ACCENT_FALLBACK_SECONDARY,
+  WALLPAPER_ACCENT_FALLBACK_SEED,
+  WALLPAPER_ACCENT_MAX_ENTRIES,
+  buildWallpaperAccentTheme,
+  extractDominantColorFromPixels,
+  extractWallpaperAccentFromDataUrl,
+  resolveWallpaperAccent,
+  sanitizeWallpaperAccentMap,
+  sanitizeWallpaperAccentRecord,
+  type WallpaperAccentMap,
+  type WallpaperAccentRecord,
+  type WallpaperAccentThemePair
+} from './wallpaperAccent';
 
 export {
   downloadBackup,

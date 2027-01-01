@@ -5,6 +5,7 @@
       :class="[`is-${activeMessage.tone}`, { 'is-visible': visible }]"
     >
       <view class="cheer-dot" aria-hidden="true" />
+      <text v-if="activeMessage.persona" class="cheer-persona">✦ {{ activeMessage.persona }}</text>
       <text class="cheer-tag">{{ activeMessage.tag }}</text>
       <text class="cheer-text">{{ activeMessage.text }}</text>
     </view>
@@ -156,6 +157,18 @@ onBeforeUnmount(() => {
 }
 .cheer-banner-pill.is-warm .cheer-dot {
   background: var(--warning);
+}
+
+.cheer-persona {
+  flex: 0 0 auto;
+  padding: 2rpx 10rpx;
+  border-radius: 999rpx;
+  font-size: 19rpx;
+  font-weight: 760;
+  line-height: 1.3;
+  letter-spacing: 0.3rpx;
+  color: var(--accent-contrast);
+  background: var(--accent-gradient);
 }
 
 .cheer-tag {

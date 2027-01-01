@@ -511,11 +511,15 @@ async function onTestWebSearch() {
   border-radius: 18rpx;
   border: 1rpx solid var(--line);
   background: var(--surface-soft);
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
+.aic-orb-row:active { transform: scale(.985); }
+.aic-orb-row:active .toggle { transform: scale(.94); }
 .aic-row-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }
 .aic-row-name { color: var(--text); font-size: 24rpx; font-weight: 700; line-height: 1.35; }
 .aic-row-sub { color: var(--text-secondary); font-size: 19rpx; line-height: 1.45; }
-.toggle { position: relative; flex: 0 0 auto; width: 92rpx; height: 54rpx; border-radius: 999rpx; background: rgba(126, 143, 167, .34); box-shadow: inset 0 2rpx 6rpx var(--shadow-dark); transition: background 200ms ease, box-shadow 200ms ease; }
+.toggle { position: relative; flex: 0 0 auto; width: 92rpx; height: 54rpx; border-radius: 999rpx; background: rgba(126, 143, 167, .34); box-shadow: inset 0 2rpx 6rpx var(--shadow-dark); transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background 200ms ease, box-shadow 200ms ease; }
+.toggle:active { transform: scale(.94); }
 .toggle.on { background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
 .toggle-knob { position: absolute; top: 5rpx; left: 5rpx; width: 44rpx; height: 44rpx; border-radius: 50%; background: #fff; box-shadow: 0 2rpx 8rpx rgba(12, 18, 30, .22); transition: transform 200ms cubic-bezier(.32, .72, .24, 1); }
 .toggle.on .toggle-knob { transform: translateX(38rpx); }
@@ -540,10 +544,10 @@ async function onTestWebSearch() {
   background: var(--surface-soft);
   color: var(--text-secondary);
   line-height: 1.25;
-  transition: transform 120ms ease, opacity 160ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .aic-preset-chip::after { border: 0; }
-.aic-preset-chip:active { transform: scale(.96); }
+.aic-preset-chip:active { transform: scale(.95); }
 .aic-preset-chip.active {
   border-color: var(--accent-ink);
   background: var(--accent-gradient-soft);
@@ -594,10 +598,10 @@ async function onTestWebSearch() {
   background: var(--surface);
   color: var(--text-secondary);
   line-height: 1.25;
-  transition: transform 120ms ease, opacity 140ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .aic-len-chip::after { border: 0; }
-.aic-len-chip:active { transform: scale(.96); }
+.aic-len-chip:active { transform: scale(.95); }
 .aic-len-chip.active {
   border-color: var(--accent-ink);
   background: var(--accent-gradient-soft);
@@ -634,10 +638,10 @@ async function onTestWebSearch() {
   color: var(--accent-ink);
   font-size: 20rpx;
   font-weight: 720;
-  transition: transform 120ms ease, opacity 140ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .aic-len-apply::after { border: 0; }
-.aic-len-apply:active { transform: scale(.96); }
+.aic-len-apply:active { transform: scale(.95); }
 .aic-len-summary { color: var(--accent-ink); font-size: 19rpx; font-weight: 680; font-variant-numeric: tabular-nums; }
 .aic-fold-btn {
   display: flex;
@@ -652,10 +656,10 @@ async function onTestWebSearch() {
   color: var(--text);
   text-align: left;
   line-height: 1.3;
-  transition: transform 120ms ease, opacity 160ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .aic-fold-btn::after { border: 0; }
-.aic-fold-btn:active { transform: scale(.99); opacity: .85; }
+.aic-fold-btn:active { transform: scale(.985); opacity: .88; }
 .aic-fold-title { flex: 1; min-width: 0; font-size: 23rpx; font-weight: 700; }
 .aic-fold-meta { flex: 0 0 auto; color: var(--text-secondary); font-size: 20rpx; font-weight: 650; }
 .aic-fold-arrow { display: flex; color: var(--text-secondary); transform: rotate(-90deg); transition: transform 180ms ease; }
@@ -675,6 +679,8 @@ async function onTestWebSearch() {
 .aic-group + .aic-group { padding-top: 14rpx; border-top: 1rpx solid var(--line); }
 .aic-group-title { color: var(--accent-ink); font-size: 20rpx; font-weight: 760; letter-spacing: 1rpx; padding: 0 2rpx; }
 .aic-item { display: flex; align-items: center; gap: 14rpx; padding: 10rpx 2rpx; }
+.aic-item:active .toggle,
+.aic-tool-item:active .toggle { transform: scale(.94); }
 .aic-item-head { padding: 12rpx 14rpx; border-radius: 14rpx; background: var(--surface); border: 1rpx solid var(--line); }
 .aic-tool-group { display: flex; flex-direction: column; gap: 8rpx; margin-top: 4rpx; }
 .aic-tool-sublist {
@@ -712,10 +718,10 @@ async function onTestWebSearch() {
   color: var(--text-secondary);
   font-size: 21rpx;
   font-weight: 680;
-  transition: transform 120ms ease, opacity 160ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .aic-ws-chip::after { border: 0; }
-.aic-ws-chip:active { transform: scale(.97); }
+.aic-ws-chip:active { transform: scale(.95); }
 .aic-ws-chip.active {
   border-color: var(--accent-ink);
   background: var(--accent-gradient-soft);
@@ -745,10 +751,10 @@ async function onTestWebSearch() {
   color: var(--accent-ink);
   font-size: 23rpx;
   font-weight: 720;
-  transition: transform 120ms ease, opacity 160ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .aic-ws-test-btn::after { border: 0; }
-.aic-ws-test-btn:active { transform: scale(.98); }
+.aic-ws-test-btn:active { transform: scale(.96); }
 .aic-ws-test-btn[disabled] { opacity: .6; }
 .aic-ws-result {
   padding: 12rpx 16rpx;

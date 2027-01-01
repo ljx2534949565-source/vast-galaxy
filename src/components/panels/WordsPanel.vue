@@ -44,6 +44,9 @@
       <HomeTodayHub
         :entries="entries"
         :home-vis="homeVis"
+        :home-order="settings.homeEntryOrder"
+        :haptic-enabled="settings.haptic"
+        :panel-active="props.panelActive"
         :next-lesson-temp="nextLessonTemp"
         :custom-words-count="store.customWordsCount"
         :extended-words-count="store.extendedWordsCount"
@@ -70,6 +73,7 @@
         @open-exam="openExam"
         @open-story="openStoryTheater"
         @open-favorites="openFavorites"
+        @reorder="onReorderHomeEntries"
       />
 
       <view class="home-block home-block-heatmap">
@@ -143,8 +147,14 @@ import { buildDailyReport, computeStreak } from '@/utils/heatmap';
 import { computeLessonTemperature, computeUnitTemperature, type MemoryTempInfo } from '@/utils/memoryTemp';
 import { SCOPE_MODES, scopeKey, scopesOf, type ScopeCell, type ScopeMode } from '@/utils/scopes';
 import { buildStarMap } from '@/utils/starMap';
-import { downloadBackup, importBackup, normalizeHomeEntryVisibility } from '@/utils/storage';
+import { downloadBackup, importBackup, normalizeHomeEntryVisibility, type HomeEntryKey } from '@/utils/storage';
 import { getWordById } from '@/utils/wordLookup';
+
+const props = withDefaults(defineProps<{
+  panelActive?: boolean;
+}>(), {
+  panelActive: true
+});
 
 const store = useProgressStore();
 const settings = useSettingsStore();
@@ -402,7 +412,7 @@ function maybeShowStreakCheer() {
   }
   const msg = pickCheerMessage(
     { kind: 'streak', streak },
-    { cheerEnabled: settings.cheerEnabled, cheerStyle: settings.cheerStyle, cheerCustom: settings.cheerCustom }
+    settings.cheerConfig
   );
   if (!msg) return;
   cheerMessage.value = msg;
@@ -440,6 +450,7 @@ function openCustomWords() { void playTapFeedback(); uni.navigateTo({ url: '/pag
 function startCustomPractice() { void playTapFeedback(); uni.navigateTo({ url: '/pages/study/study?mode=custom' }); }
 function openRarePractice() { void playTapFeedback(); uni.navigateTo({ url: '/pages/study/study?mode=rare' }); }
 function openStoryTheater() { void playTapFeedback(); aiRuntime.openStoryModal(); }
+function onReorderHomeEntries(nextOrder: HomeEntryKey[]) { settings.setHomeEntryOrder(nextOrder); }
 function openSettings() { uni.navigateTo({ url: '/pages/settings/settings' }); }
 function openScope(key: string) { uni.navigateTo({ url: `/pages/study/study?mode=new&scope=${encodeURIComponent(key)}` }); }
 function openEntry(key: string) {
@@ -450,7 +461,10 @@ function openEntry(key: string) {
     mistakes: '/pages/mistakes/mistakes',
     quiz: '/pages/quiz/quiz'
   };
-  uni.navigateTo({ url: routes[key] });
+  const url = routes[key];
+  if (!url) return;
+  void playTapFeedback();
+  uni.navigateTo({ url });
 }
 function openExport() { backupText.value = downloadBackup(); backupMode.value = 'export'; showBackup.value = true; }
 function openImport() { backupText.value = ''; backupMode.value = 'import'; showBackup.value = true; }

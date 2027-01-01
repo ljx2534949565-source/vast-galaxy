@@ -75,6 +75,95 @@
             </view>
           </view>
 
+          <!-- 参演角色（联动角色设定卡） -->
+          <view class="st-section">
+            <view class="st-section-head">
+              <view class="st-lore-title-group">
+                <text class="st-section-label">参演角色</text>
+                <text class="st-section-hint">
+                  {{ selectedLoreCards.length > 0 ? `已选 ${selectedLoreCards.length}/3 位 · 贴合原设演绎` : '自由发挥（不指定角色）' }}
+                </text>
+              </view>
+              <button
+                class="st-swap-btn"
+                :disabled="generating"
+                @click="openLoreModal(false)"
+              >
+                <AppIcon name="plus" :size="12" />
+                <text class="st-swap-text">{{ loreCards.length > 0 ? '管理角色卡' : '新建角色卡' }}</text>
+              </button>
+            </view>
+
+            <!-- 已选角色胶囊（生成中隐藏 × 切为锁定徽章态，空闲时可随时点击取消） -->
+            <view v-if="selectedLoreCards.length > 0" class="st-lore-selected-bar">
+              <view
+                v-for="card in selectedLoreCards"
+                :key="`sel-${card.id}`"
+                class="st-lore-selected-chip"
+                :class="{ 'is-locked': generating }"
+              >
+                <text class="st-lore-selected-name">🎭 {{ card.keyword }}</text>
+                <button
+                  v-if="!generating"
+                  class="st-lore-chip-x"
+                  :aria-label="`取消参演角色 ${card.keyword}`"
+                  @click="removeLoreCard(card.id)"
+                >
+                  <AppIcon name="close" :size="11" />
+                </button>
+              </view>
+              <button
+                v-if="!generating"
+                class="st-lore-clear-btn"
+                @click="clearLoreSelection"
+              >清空</button>
+            </view>
+
+            <!-- 角色卡候选胶囊行 -->
+            <view v-if="loreCards.length > 0" class="st-lore-picker-row">
+              <button
+                class="st-lore-pick-pill"
+                :class="{ on: selectedLoreCards.length === 0 }"
+                :disabled="generating"
+                :aria-pressed="selectedLoreCards.length === 0"
+                @click="clearLoreSelection"
+              >
+                <text class="st-lore-pick-text">自由发挥</text>
+              </button>
+              <button
+                v-for="card in loreCards"
+                :key="card.id"
+                class="st-lore-pick-pill"
+                :class="{ on: isLoreSelected(card.id) }"
+                :disabled="generating"
+                :aria-pressed="isLoreSelected(card.id)"
+                @click="toggleLoreCard(card)"
+              >
+                <text class="st-lore-pick-text">{{ card.keyword }}</text>
+              </button>
+            </view>
+
+            <!-- 角色设定摘要轻预览 -->
+            <view v-if="selectedLoreSummaryPreview" class="st-lore-summary-strip">
+              <text class="st-lore-summary-text">{{ selectedLoreSummaryPreview }}</text>
+            </view>
+
+            <!-- 无角色设定卡时的轻量引导 -->
+            <view v-if="loreCards.length === 0" class="st-lore-empty-guide">
+              <text class="st-lore-empty-text">
+                还没有角色设定卡？可新建或复用真题工坊沉淀的角色卡，让喜欢的人物以专属口吻上台演短剧。
+              </text>
+              <button
+                class="st-lore-create-btn"
+                :disabled="generating"
+                @click="openLoreModal(true)"
+              >
+                <AppIcon name="plus" :size="12" />
+                <text>新建角色设定卡</text>
+              </button>
+            </view>
+          </view>
+
           <!-- 入选目标词胶囊条 -->
           <view class="st-section">
             <view class="st-section-head">
@@ -185,7 +274,14 @@
           <!-- 交互故事展示区（纯 segment 遍历渲染，零富文本注入） -->
           <view v-if="storyContent || generating" class="st-story-box">
             <view class="st-story-head">
-              <text class="st-story-badge">{{ selectedStyleLabel }}</text>
+              <view class="st-story-head-left">
+                <text class="st-story-badge">{{ selectedStyleLabel }}</text>
+                <text
+                  v-for="roleName in currentStoryLoreNames"
+                  :key="`cur-role-${roleName}`"
+                  class="st-role-tag"
+                >🎭 {{ roleName }}</text>
+              </view>
               <text v-if="generating" class="st-streaming-tag">创作中…</text>
               <view v-else-if="storyContent" class="st-story-head-actions">
                 <button
@@ -232,66 +328,6 @@
               <text v-if="generating" class="st-cursor" aria-hidden="true">▍</text>
             </view>
           </view>
-
-          <!-- 点击高亮词后并发展开的多张词义卡（可独立滚动、不挤掉前一个） -->
-          <view v-if="selectedWords.length > 0" class="st-detail-panel">
-            <view v-if="selectedWords.length > 1" class="st-detail-bar">
-              <text class="st-detail-bar-text">已展开 {{ selectedWords.length }} 个词卡</text>
-              <button
-                class="st-detail-clear-btn"
-                @click="clearSelectedWords"
-              >全部收起</button>
-            </view>
-            <view class="st-detail-stack">
-              <view
-                v-for="item in selectedWords"
-                :key="item.id"
-                class="st-detail-card"
-              >
-                <view class="st-detail-head">
-                  <view class="st-detail-title-wrap">
-                    <view class="st-detail-word-line">
-                      <text class="st-detail-word serif">{{ item.word }}</text>
-                      <text v-if="item.phonetic" class="st-detail-phonetic">{{ item.phonetic }}</text>
-                      <text
-                        v-if="wrongBadgeFor(item.id)"
-                        class="st-wrong-pill"
-                        :class="`is-${wrongBadgeFor(item.id)!.level}`"
-                      >{{ wrongBadgeFor(item.id)!.label }}</text>
-                    </view>
-                    <view class="st-detail-meaning-line">
-                      <text v-if="posLabelFor(item)" class="st-detail-pos">{{ posLabelFor(item) }}</text>
-                      <text class="st-detail-meaning">{{ item.meaning }}</text>
-                    </view>
-                  </view>
-                  <view class="st-detail-btns">
-                    <button
-                      class="st-speak-btn"
-                      :class="{ 'is-speaking': speakingWord === item.word }"
-                      :aria-label="`朗读 ${item.word}`"
-                      @click.stop="playWord(item.word)"
-                    >
-                      <AppIcon name="volume" :size="16" />
-                    </button>
-                    <button
-                      class="st-detail-close"
-                      :aria-label="`收起 ${item.word} 词义卡`"
-                      @click.stop="removeSelectedWord(item.id)"
-                    >
-                      <AppIcon name="close" :size="14" />
-                    </button>
-                  </view>
-                </view>
-
-                <view v-if="rareInfoFor(item.word)" class="st-rare-note">
-                  <text class="st-rare-badge">僻义提醒</text>
-                  <text class="st-rare-text">
-                    熟义：{{ rareInfoFor(item.word)!.common }} → 高频：{{ rareInfoFor(item.word)!.highlight }}。{{ rareInfoFor(item.word)!.tip }}
-                  </text>
-                </view>
-              </view>
-            </view>
-          </view>
         </template>
 
         <!-- ═══ 往期小剧场视图 ═══ -->
@@ -318,6 +354,11 @@
                 <view class="st-history-meta">
                   <view class="st-history-tags">
                     <text class="st-history-style">{{ styleLabelOf(record.style) }}</text>
+                    <text
+                      v-for="roleName in (record.loreNames || [])"
+                      :key="`${record.id}-role-${roleName}`"
+                      class="st-role-tag"
+                    >🎭 {{ roleName }}</text>
                     <text class="st-history-count">{{ recordWordCount(record) }} 词</text>
                     <text class="st-history-date">{{ formatHistoryTime(record.createdAt) }}</text>
                   </view>
@@ -372,68 +413,68 @@
                 </view>
               </view>
             </view>
-
-            <!-- 往期视图同样支持多词并发查义卡 -->
-            <view v-if="selectedWords.length > 0" class="st-detail-panel">
-              <view v-if="selectedWords.length > 1" class="st-detail-bar">
-                <text class="st-detail-bar-text">已展开 {{ selectedWords.length }} 个词卡</text>
-                <button
-                  class="st-detail-clear-btn"
-                  @click="clearSelectedWords"
-                >全部收起</button>
-              </view>
-              <view class="st-detail-stack">
-                <view
-                  v-for="item in selectedWords"
-                  :key="item.id"
-                  class="st-detail-card"
-                >
-                  <view class="st-detail-head">
-                    <view class="st-detail-title-wrap">
-                      <view class="st-detail-word-line">
-                        <text class="st-detail-word serif">{{ item.word }}</text>
-                        <text v-if="item.phonetic" class="st-detail-phonetic">{{ item.phonetic }}</text>
-                        <text
-                          v-if="wrongBadgeFor(item.id)"
-                          class="st-wrong-pill"
-                          :class="`is-${wrongBadgeFor(item.id)!.level}`"
-                        >{{ wrongBadgeFor(item.id)!.label }}</text>
-                      </view>
-                      <view class="st-detail-meaning-line">
-                        <text v-if="posLabelFor(item)" class="st-detail-pos">{{ posLabelFor(item) }}</text>
-                        <text class="st-detail-meaning">{{ item.meaning }}</text>
-                      </view>
-                    </view>
-                    <view class="st-detail-btns">
-                      <button
-                        class="st-speak-btn"
-                        :class="{ 'is-speaking': speakingWord === item.word }"
-                        :aria-label="`朗读 ${item.word}`"
-                        @click.stop="playWord(item.word)"
-                      >
-                        <AppIcon name="volume" :size="16" />
-                      </button>
-                      <button
-                        class="st-detail-close"
-                        :aria-label="`收起 ${item.word} 词义卡`"
-                        @click.stop="removeSelectedWord(item.id)"
-                      >
-                        <AppIcon name="close" :size="14" />
-                      </button>
-                    </view>
-                  </view>
-
-                  <view v-if="rareInfoFor(item.word)" class="st-rare-note">
-                    <text class="st-rare-badge">僻义提醒</text>
-                    <text class="st-rare-text">
-                      熟义：{{ rareInfoFor(item.word)!.common }} → 高频：{{ rareInfoFor(item.word)!.highlight }}。{{ rareInfoFor(item.word)!.tip }}
-                    </text>
-                  </view>
-                </view>
-              </view>
-            </view>
           </view>
         </template>
+      </view>
+
+      <!-- 底部独立词卡抽屉（直挂弹窗主轴、与短剧正文解耦，绝不被挤出可视区或被底部操作栏截断） -->
+      <view v-if="selectedWords.length > 0" class="st-detail-panel" role="region" aria-label="已展开词卡抽屉">
+        <view class="st-detail-bar">
+          <text class="st-detail-bar-text">已展开 {{ selectedWords.length }} 个词卡</text>
+          <button
+            class="st-detail-clear-btn"
+            @click="clearSelectedWords"
+          >全部收起</button>
+        </view>
+        <view ref="detailStackRef" class="st-detail-stack">
+          <view
+            v-for="item in selectedWords"
+            :key="item.id"
+            class="st-detail-card"
+          >
+            <view class="st-detail-head">
+              <view class="st-detail-title-wrap">
+                <view class="st-detail-word-line">
+                  <text class="st-detail-word serif">{{ item.word }}</text>
+                  <text v-if="item.phonetic" class="st-detail-phonetic">{{ item.phonetic }}</text>
+                  <text
+                    v-if="wrongBadgeFor(item.id)"
+                    class="st-wrong-pill"
+                    :class="`is-${wrongBadgeFor(item.id)!.level}`"
+                  >{{ wrongBadgeFor(item.id)!.label }}</text>
+                </view>
+                <view class="st-detail-meaning-line">
+                  <text v-if="posLabelFor(item)" class="st-detail-pos">{{ posLabelFor(item) }}</text>
+                  <text class="st-detail-meaning">{{ item.meaning }}</text>
+                </view>
+              </view>
+              <view class="st-detail-btns">
+                <button
+                  class="st-speak-btn"
+                  :class="{ 'is-speaking': speakingWord === item.word }"
+                  :aria-label="`朗读 ${item.word}`"
+                  @click.stop="playWord(item.word)"
+                >
+                  <AppIcon name="volume" :size="16" />
+                </button>
+                <button
+                  class="st-detail-close"
+                  :aria-label="`收起 ${item.word} 词义卡`"
+                  @click.stop="removeSelectedWord(item.id)"
+                >
+                  <AppIcon name="close" :size="14" />
+                </button>
+              </view>
+            </view>
+
+            <view v-if="rareInfoFor(item.word)" class="st-rare-note">
+              <text class="st-rare-badge">僻义提醒</text>
+              <text class="st-rare-text">
+                熟义：{{ rareInfoFor(item.word)!.common }} → 高频：{{ rareInfoFor(item.word)!.highlight }}。{{ rareInfoFor(item.word)!.tip }}
+              </text>
+            </view>
+          </view>
+        </view>
       </view>
 
       <!-- 底部主操作区 -->
@@ -464,22 +505,42 @@
         </template>
       </view>
     </view>
+
+    <!-- 联动真题工坊的角色设定卡管理弹窗（z-index 385，平滑叠加在小剧场之上） -->
+    <ExamLoreModal
+      :open="loreModalOpen"
+      :lore-cards="loreCards"
+      :generating="generating"
+      :open-create-on-show="loreOpenCreate"
+      action-label="加入参演"
+      subtitle="选择或新建角色设定卡（最多 3 位），小剧场将按角色口吻与背景亲自演绎"
+      back-scope="global"
+      @close="closeLoreModal"
+      @save-card="onSaveLoreCard"
+      @use-card="onUseLoreCard"
+      @ask-delete="onAskDeleteLoreCard"
+    />
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
+import ExamLoreModal from '@/components/exam/ExamLoreModal.vue';
 import { useTTS } from '@/composables/useTTS';
 import { getRareMeaning } from '@/data/rareMeanings';
 import words from '@/data/wordsData';
 import { useAiRuntimeStore } from '@/stores/aiRuntime';
+import { useExamStore } from '@/stores/exam';
 import { useLabStore } from '@/stores/lab';
 import { useProgressStore } from '@/stores/progress';
+import type { LoreCard } from '@/utils/examStudio';
 import type { WordItem } from '@/utils/quiz';
 import {
   buildStoryPrompt,
   parseStorySegments,
+  resolveStoryLoreCards,
+  STORY_MAX_LORE_CARDS,
   STORY_STYLE_OPTIONS,
   type StoryRecord,
   type StoryStyle
@@ -499,6 +560,7 @@ const emit = defineEmits<{
 }>();
 
 const store = useProgressStore();
+const exam = useExamStore();
 const lab = useLabStore();
 const aiRuntime = useAiRuntimeStore();
 const { speak, stop } = useTTS();
@@ -506,10 +568,13 @@ const { speak, stop } = useTTS();
 const styleOptions = STORY_STYLE_OPTIONS;
 const activeTab = ref<'create' | 'history'>('create');
 const selectedWords = ref<WordItem[]>([]);
+const detailStackRef = ref<unknown>(null);
 const promptCopied = ref(false);
 const speakingWord = ref('');
 const readingStoryKey = ref('');
 const expandedHistoryId = ref('');
+const loreModalOpen = ref(false);
+const loreOpenCreate = ref(false);
 
 let ttsToken = 0;
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
@@ -534,19 +599,44 @@ const currentStyleObj = computed(() =>
 const selectedStyleLabel = computed(() => currentStyleObj.value?.label ?? '魔性剧场');
 const currentStyleDesc = computed(() => currentStyleObj.value?.desc ?? '');
 
+const loreCards = computed<LoreCard[]>(() => exam.loreCards);
+const selectedLoreCards = computed<LoreCard[]>(() =>
+  resolveStoryLoreCards(aiRuntime.storySelectedLoreIds, exam.loreCards)
+);
+const selectedLoreSummaryPreview = computed(() => {
+  if (selectedLoreCards.value.length === 0) return '';
+  return selectedLoreCards.value
+    .map((card) => `${card.keyword}：${card.summary.length > 42 ? `${card.summary.slice(0, 42)}…` : card.summary}`)
+    .join(' ｜ ');
+});
+const currentStoryLoreNames = computed<string[]>(() => {
+  if (aiRuntime.storyRunning) {
+    return selectedLoreCards.value.map((c) => c.keyword);
+  }
+  const cur = aiRuntime.storyCurrent;
+  if (cur && cur.content.trim() === storyContent.value.trim() && Array.isArray(cur.loreNames)) {
+    return cur.loreNames;
+  }
+  return selectedLoreCards.value.map((c) => c.keyword);
+});
+
 const currentStoryRecord = computed<StoryRecord | null>(() => {
   const content = storyContent.value.trim();
   if (!content) return null;
   if (aiRuntime.storyCurrent && aiRuntime.storyCurrent.content.trim() === content) {
     return aiRuntime.storyCurrent;
   }
+  const loreCardIds = selectedLoreCards.value.map((c) => c.id);
+  const loreNames = selectedLoreCards.value.map((c) => c.keyword);
   return {
     id: aiRuntime.storyCurrent?.id || `story_cur_${selectedStyle.value}_${content.length}`,
     createdAt: aiRuntime.storyCurrent?.createdAt || Date.now(),
     style: selectedStyle.value,
     wordIds: activeWords.value.map((w) => w.id),
     words: activeWords.value.map((w) => w.word),
-    content
+    content,
+    ...(loreCardIds.length ? { loreCardIds } : {}),
+    ...(loreNames.length ? { loreNames } : {})
   };
 });
 
@@ -658,12 +748,43 @@ function switchTab(tab: 'create' | 'history') {
   if (tab === 'history') loadHistory();
 }
 
+function resolveDetailStackEl(): HTMLElement | null {
+  const raw = detailStackRef.value as { $el?: unknown } | null;
+  if (typeof HTMLElement !== 'undefined') {
+    if (raw instanceof HTMLElement) return raw;
+    if (raw?.$el instanceof HTMLElement) return raw.$el;
+  }
+  return typeof document !== 'undefined'
+    ? (document.querySelector('.story-theater-card .st-detail-stack') as HTMLElement | null)
+    : null;
+}
+
+function scrollDetailStackToLatest() {
+  void nextTick(() => {
+    const run = () => {
+      const el = resolveDetailStackEl();
+      if (!el) return;
+      if (typeof el.scrollTo === 'function') {
+        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      } else {
+        el.scrollTop = el.scrollHeight;
+      }
+    };
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(run);
+    } else {
+      run();
+    }
+  });
+}
+
 function toggleWordDetail(word: WordItem) {
   const idx = selectedWords.value.findIndex((item) => item.id === word.id);
   if (idx >= 0) {
     selectedWords.value.splice(idx, 1);
   } else {
     selectedWords.value.push(word);
+    scrollDetailStackToLatest();
   }
 }
 
@@ -726,9 +847,84 @@ function copyText(text: string, toastTitle: string, isPrompt = false) {
   });
 }
 
+function isLoreSelected(id: string): boolean {
+  return aiRuntime.storySelectedLoreIds.includes(id);
+}
+
+function toggleLoreCard(card: LoreCard) {
+  if (generating.value) return;
+  const res = aiRuntime.toggleStoryLoreId(card.id);
+  if (res.limited) {
+    uni.showToast({ title: `最多选择 ${STORY_MAX_LORE_CARDS} 位参演角色`, icon: 'none', duration: 1500 });
+  }
+}
+
+function removeLoreCard(id: string) {
+  if (generating.value) return;
+  aiRuntime.setStoryLoreIds(aiRuntime.storySelectedLoreIds.filter((item) => item !== id));
+}
+
+function clearLoreSelection() {
+  if (generating.value) return;
+  aiRuntime.clearStoryLoreIds();
+}
+
+function openLoreModal(startWithCreate: boolean) {
+  if (!exam.loaded) exam.init();
+  loreOpenCreate.value = startWithCreate;
+  loreModalOpen.value = true;
+}
+
+function closeLoreModal() {
+  loreModalOpen.value = false;
+  loreOpenCreate.value = false;
+}
+
+function onSaveLoreCard(payload: { id?: string; keyword: string; summary: string; source: 'manual' | 'web' }) {
+  const saved = exam.upsertLoreCard(payload);
+  if (!saved) return;
+  const isNew = !payload.id;
+  if (isNew && !aiRuntime.storySelectedLoreIds.includes(saved.id) && aiRuntime.storySelectedLoreIds.length < STORY_MAX_LORE_CARDS) {
+    aiRuntime.toggleStoryLoreId(saved.id);
+    uni.showToast({ title: `已保存并加入参演：${saved.keyword}`, icon: 'none', duration: 1400 });
+  } else {
+    uni.showToast({ title: payload.id ? '角色设定卡已更新' : '角色设定卡已保存', icon: 'none', duration: 1200 });
+  }
+}
+
+function onUseLoreCard(card: LoreCard) {
+  if (isLoreSelected(card.id)) {
+    closeLoreModal();
+    uni.showToast({ title: `${card.keyword} 已在参演名单中`, icon: 'none', duration: 1200 });
+    return;
+  }
+  const res = aiRuntime.toggleStoryLoreId(card.id);
+  if (res.limited) {
+    uni.showToast({ title: `最多选择 ${STORY_MAX_LORE_CARDS} 位参演角色`, icon: 'none', duration: 1500 });
+    return;
+  }
+  closeLoreModal();
+  uni.showToast({ title: `已选参演：${card.keyword}`, icon: 'none', duration: 1200 });
+}
+
+function onAskDeleteLoreCard(card: LoreCard) {
+  uni.showModal({
+    title: '删除角色设定卡',
+    content: `确认删除「${card.keyword}」吗？真题工坊与小剧场都会移除该设定卡。`,
+    confirmText: '删除',
+    cancelText: '取消',
+    success: (res) => {
+      if (!res.confirm) return;
+      exam.deleteLoreCard(card.id);
+      aiRuntime.pruneStoryLoreIds(new Set(exam.loreCards.map((c) => c.id)));
+      uni.showToast({ title: '已删除角色设定卡', icon: 'none', duration: 1200 });
+    }
+  });
+}
+
 function copyExternalPrompt() {
   if (activeWords.value.length === 0) return;
-  const prompt = buildStoryPrompt(activeWords.value, selectedStyle.value);
+  const prompt = buildStoryPrompt(activeWords.value, selectedStyle.value, selectedLoreCards.value);
   copyText(prompt.combinedPrompt, 'Prompt 已复制', true);
 }
 
@@ -767,7 +963,8 @@ async function generateStory() {
   stopAllTts();
   clearSelectedWords();
   await aiRuntime.generateStory([...activeWords.value], selectedStyle.value, {
-    engine: activeEngine.value
+    engine: activeEngine.value,
+    loreCards: [...selectedLoreCards.value]
   });
 }
 
@@ -849,12 +1046,16 @@ watch(
   (isOpen) => {
     if (isOpen) {
       if (!store.loaded) store.init();
+      exam.init();
+      aiRuntime.pruneStoryLoreIds(new Set(exam.loreCards.map((c) => c.id)));
       lab.init();
       aiRuntime.initFromLab();
       aiRuntime.markStoryRead();
       aiRuntime.storyOpen = true;
       aiRuntime.storyMinimized = false;
       activeTab.value = 'create';
+      loreModalOpen.value = false;
+      loreOpenCreate.value = false;
       clearSelectedWords();
       promptCopied.value = false;
       loadHistory();
@@ -863,6 +1064,8 @@ watch(
       }
     } else {
       // 仅停止朗读，绝不中断后台小剧场生成
+      loreModalOpen.value = false;
+      loreOpenCreate.value = false;
       stopAllTts();
       clearCopiedTimer();
       promptCopied.value = false;
@@ -945,6 +1148,7 @@ onBeforeUnmount(() => {
 }
 
 .st-head {
+  flex: 0 0 auto;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -981,6 +1185,7 @@ onBeforeUnmount(() => {
 
 .st-mode-tabs {
   display: flex;
+  align-items: center;
   padding: 4rpx;
   border-radius: 999rpx;
   border: 1rpx solid var(--line);
@@ -989,13 +1194,17 @@ onBeforeUnmount(() => {
 }
 
 .st-mode-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 46rpx;
   margin: 0;
-  padding: 7rpx 16rpx;
+  padding: 0 16rpx;
   border: 0;
   border-radius: 999rpx;
   background: transparent;
   color: var(--text-secondary);
-  line-height: 1.25;
+  line-height: 1;
   transition: transform 120ms ease, opacity 120ms ease;
 }
 .st-mode-tab::after { border: 0; }
@@ -1005,8 +1214,12 @@ onBeforeUnmount(() => {
   color: var(--accent-contrast);
 }
 .st-mode-tab-text {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 21rpx;
   font-weight: 700;
+  line-height: 1;
   white-space: nowrap;
 }
 
@@ -1124,6 +1337,168 @@ onBeforeUnmount(() => {
   font-size: 22rpx;
   font-weight: 700;
   white-space: nowrap;
+}
+
+.st-lore-title-group {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+.st-lore-selected-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+.st-lore-selected-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  padding: 5rpx 8rpx 5rpx 14rpx;
+  border-radius: 999rpx;
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+  box-shadow: 0 4rpx 12rpx var(--glow);
+}
+.st-lore-selected-chip.is-locked {
+  padding: 5rpx 14rpx;
+}
+.st-lore-selected-name {
+  font-size: 21rpx;
+  font-weight: 720;
+  line-height: 1.3;
+}
+.st-lore-chip-x {
+  width: 30rpx;
+  height: 30rpx;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.24);
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.st-lore-chip-x::after { border: 0; }
+.st-lore-chip-x:active { transform: scale(0.9); }
+.st-lore-chip-x[disabled] { opacity: 0.45; }
+.st-lore-clear-btn {
+  margin: 0;
+  padding: 4rpx 12rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  font-size: 19rpx;
+  font-weight: 660;
+  line-height: 1.35;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.st-lore-clear-btn::after { border: 0; }
+.st-lore-clear-btn:active { transform: scale(0.94); }
+.st-lore-clear-btn[disabled] { opacity: 0.45; }
+
+.st-lore-picker-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8rpx;
+}
+.st-lore-pick-pill {
+  margin: 0;
+  padding: 8rpx 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--line);
+  background: var(--surface-soft);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  line-height: 1.25;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.st-lore-pick-pill::after { border: 0; }
+.st-lore-pick-pill:active { transform: scale(0.95); }
+.st-lore-pick-pill[disabled] { opacity: 0.48; }
+.st-lore-pick-pill.on {
+  background: rgba(var(--accent-rgb), 0.16);
+  border-color: rgba(var(--accent-rgb), 0.46);
+  color: var(--accent-ink);
+}
+.st-lore-pick-text {
+  font-size: 21rpx;
+  font-weight: 680;
+  white-space: nowrap;
+}
+
+.st-lore-summary-strip {
+  padding: 10rpx 14rpx;
+  border-radius: 14rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.22);
+  background: rgba(var(--accent-rgb), 0.08);
+}
+.st-lore-summary-text {
+  color: var(--text-secondary);
+  font-size: 20rpx;
+  line-height: 1.48;
+  word-break: break-word;
+}
+
+.st-lore-empty-guide {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  padding: 12rpx 16rpx;
+  border-radius: 16rpx;
+  border: 1rpx dashed var(--line);
+  background: var(--surface-soft);
+}
+.st-lore-empty-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 20rpx;
+  line-height: 1.45;
+}
+.st-lore-create-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  margin: 0;
+  padding: 8rpx 16rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.36);
+  background: rgba(var(--accent-rgb), 0.12);
+  color: var(--accent-ink);
+  font-size: 20rpx;
+  font-weight: 700;
+  line-height: 1.25;
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.st-lore-create-btn::after { border: 0; }
+.st-lore-create-btn:active { transform: scale(0.95); }
+.st-lore-create-btn[disabled] { opacity: 0.48; }
+
+.st-story-head-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8rpx;
+  min-width: 0;
+}
+.st-role-tag {
+  padding: 2rpx 12rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid rgba(var(--accent-rgb), 0.30);
+  background: rgba(var(--accent-rgb), 0.10);
+  color: var(--accent-ink);
+  font-size: 19rpx;
+  font-weight: 680;
 }
 
 .st-swap-btn {
@@ -1484,11 +1859,18 @@ onBeforeUnmount(() => {
 }
 
 .st-detail-panel {
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   gap: 10rpx;
+  max-height: 36vh;
+  margin-top: 14rpx;
+  padding-top: 12rpx;
+  border-top: 1rpx solid var(--line);
+  overflow: hidden;
 }
 .st-detail-bar {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1500,28 +1882,34 @@ onBeforeUnmount(() => {
   font-weight: 660;
 }
 .st-detail-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   margin: 0;
-  padding: 4rpx 14rpx;
+  padding: 6rpx 14rpx;
   border-radius: 999rpx;
   border: 1rpx solid var(--line);
   background: var(--surface-soft);
   color: var(--accent-ink);
   font-size: 20rpx;
   font-weight: 680;
-  line-height: 1.3;
+  line-height: 1;
 }
 .st-detail-clear-btn::after { border: 0; }
 .st-detail-clear-btn:active { transform: scale(0.95); }
 .st-detail-stack {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 10rpx;
-  max-height: 38vh;
   overflow-y: auto;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
+  padding-bottom: 28rpx;
 }
 .st-detail-card {
+  flex: 0 0 auto;
   padding: 18rpx;
   border-radius: 20rpx;
   border: 1rpx solid rgba(var(--accent-rgb), 0.28);
@@ -1812,6 +2200,7 @@ onBeforeUnmount(() => {
 }
 
 .st-actions {
+  flex: 0 0 auto;
   display: flex;
   align-items: stretch;
   gap: 12rpx;
@@ -1867,6 +2256,10 @@ onBeforeUnmount(() => {
   .st-speak-btn,
   .st-inline-word,
   .st-style-pill,
+  .st-lore-pick-pill,
+  .st-lore-chip-x,
+  .st-lore-clear-btn,
+  .st-lore-create-btn,
   .st-target-chip,
   .st-mode-tab {
     animation: none;
@@ -1918,5 +2311,19 @@ html.has-photo.photo-dark .story-theater-card .st-story-mini-btn.is-fav {
   border-color: rgba(245, 189, 86, 0.55);
   background: rgba(245, 189, 86, 0.20);
   color: #fcd88f;
+}
+html[data-theme="dark"] .story-theater-card .st-lore-summary-strip,
+html.has-photo.photo-dark .story-theater-card .st-lore-summary-strip {
+  border-color: rgba(var(--accent-rgb), 0.32);
+  background: rgba(var(--accent-rgb), 0.14);
+}
+html[data-theme="dark"] .story-theater-card .st-role-tag,
+html.has-photo.photo-dark .story-theater-card .st-role-tag {
+  border-color: rgba(var(--accent-rgb), 0.42);
+  background: rgba(var(--accent-rgb), 0.18);
+}
+html.glass-off .story-theater-card .st-lore-empty-guide,
+html.glass-off .story-theater-card .st-lore-pick-pill {
+  background: var(--surface);
 }
 </style>

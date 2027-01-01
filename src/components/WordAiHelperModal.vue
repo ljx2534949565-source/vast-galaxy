@@ -1421,10 +1421,10 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: center;
   gap: 8rpx;
-  transition: transform 120ms ease, opacity 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .wai-btn::after { border: 0; }
-.wai-btn:active { transform: scale(0.97); }
+.wai-btn:active { transform: scale(0.96); }
 .wai-btn.is-secondary {
   flex: 0 0 auto;
   min-width: 186rpx;

@@ -124,9 +124,10 @@ function toggleFollowUps() {
   align-items: center;
   gap: 18rpx;
   padding: 22rpx 2rpx;
-  transition: opacity 140ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
-.row-line:active { opacity: .72; }
+.row-line:active { transform: scale(.985); opacity: .82; }
+.row-line:active .toggle { transform: scale(.94); }
 .row-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5rpx; }
 .row-name { color: var(--text); font-size: 25rpx; font-weight: 700; }
 .row-sub { color: var(--text-secondary); font-size: 20rpx; line-height: 1.5; }
@@ -146,7 +147,8 @@ function toggleFollowUps() {
 }
 .row-arrow { display: flex; color: var(--text-secondary); opacity: .5; transform: rotate(180deg); }
 .lab-divider { height: 1rpx; background: var(--line); opacity: .7; }
-.toggle { position: relative; flex: 0 0 auto; width: 92rpx; height: 54rpx; border-radius: 999rpx; background: rgba(126, 143, 167, .34); box-shadow: inset 0 2rpx 6rpx var(--shadow-dark); transition: background 200ms ease, box-shadow 200ms ease; }
+.toggle { position: relative; flex: 0 0 auto; width: 92rpx; height: 54rpx; border-radius: 999rpx; background: rgba(126, 143, 167, .34); box-shadow: inset 0 2rpx 6rpx var(--shadow-dark); transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), background 200ms ease, box-shadow 200ms ease; }
+.toggle:active { transform: scale(.94); }
 .toggle.on { background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
 .toggle-knob { position: absolute; top: 5rpx; left: 5rpx; width: 44rpx; height: 44rpx; border-radius: 50%; background: #fff; box-shadow: 0 2rpx 8rpx rgba(12, 18, 30, .22); transition: transform 200ms cubic-bezier(.32, .72, .24, 1); }
 .toggle.on .toggle-knob { transform: translateX(38rpx); }

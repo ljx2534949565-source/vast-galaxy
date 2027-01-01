@@ -16,7 +16,56 @@
       >回到底部 ↓</button>
     </view>
 
+    <!-- 模型快捷切换弹层（位于输入栏工具区正上方，单手拇指触手可及） -->
+    <view
+      v-if="modelMenuOpen && modelProfiles.length > 0"
+      class="composer-model-menu glass-card"
+      role="menu"
+      aria-label="快速切换云端模型"
+    >
+      <view class="composer-model-list">
+        <button
+          v-for="profile in modelProfiles"
+          :key="profile.id"
+          class="composer-model-item"
+          :class="{ 'is-active': activeModelProfileId === profile.id }"
+          role="menuitemradio"
+          :aria-checked="activeModelProfileId === profile.id ? 'true' : 'false'"
+          @click="onPickModelProfile(profile.id, profile.name)"
+        >
+          <view class="composer-model-copy">
+            <text class="composer-model-name">{{ profile.name }}</text>
+            <text class="composer-model-id">{{ profile.model }}</text>
+          </view>
+          <AppIcon
+            v-if="activeModelProfileId === profile.id"
+            class="composer-model-check"
+            name="check"
+            :size="15"
+          />
+        </button>
+      </view>
+    </view>
+
     <view class="composer-toolbar">
+      <button
+        v-if="modelProfiles.length > 0"
+        class="web-search-pill model-switch-pill"
+        :class="{ 'is-on': modelMenuOpen, 'is-open': modelMenuOpen }"
+        :disabled="generating"
+        :aria-expanded="modelMenuOpen ? 'true' : 'false'"
+        :aria-label="`当前模型 ${resolvedModelLabel}，点击切换`"
+        @click="toggleModelMenu"
+      >
+        <AppIcon name="cloud" :size="12" />
+        <text class="model-pill-name">{{ resolvedModelLabel }}</text>
+        <text
+          v-if="modelProfiles.length > 1"
+          class="model-pill-caret"
+          :class="{ 'is-open': modelMenuOpen }"
+          aria-hidden="true"
+        >▾</text>
+      </button>
       <button
         class="web-search-pill"
         :class="{ 'is-on': webSearchActive, 'is-unready': !webSearchConfigured }"
@@ -24,7 +73,7 @@
         @click="emit('toggle-web-search')"
       >
         <text class="web-pill-dot" aria-hidden="true" />
-        <text>🌐 联网搜索</text>
+        <text>🌐 联网</text>
         <text class="web-pill-state">{{ webSearchActive ? '开' : (webSearchConfigured ? '关' : '未配') }}</text>
       </button>
       <button
@@ -208,11 +257,18 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import ChatImageBar from '@/components/ChatImageBar.vue';
 import type { ChatImageRef } from '@/utils/chatContracts';
 
-withDefaults(
+export interface ComposerModelProfile {
+  id: string;
+  name: string;
+  model: string;
+}
+
+const props = withDefaults(
   defineProps<{
     modelValue: string;
     variant?: 'panel' | 'orb';
@@ -223,6 +279,10 @@ withDefaults(
     placeholder?: string;
     hint?: string;
     showScrollBottom?: boolean;
+    modelProfiles?: ComposerModelProfile[];
+    activeModelProfileId?: string;
+    activeModelLabel?: string;
+    modelMenuOpen?: boolean;
     webSearchActive?: boolean;
     webSearchConfigured?: boolean;
     showEffort?: boolean;
@@ -244,6 +304,10 @@ withDefaults(
     placeholder: '问词、问句子，或贴图拍题…',
     hint: '',
     showScrollBottom: false,
+    modelProfiles: () => [],
+    activeModelProfileId: '',
+    activeModelLabel: '',
+    modelMenuOpen: false,
     webSearchActive: false,
     webSearchConfigured: false,
     showEffort: false,
@@ -261,9 +325,11 @@ withDefaults(
 const emit = defineEmits<{
   'update:modelValue': [value: string];
   'update:focused': [value: boolean];
+  'update:modelMenuOpen': [value: boolean];
   submit: [];
   stop: [];
   'scroll-bottom': [];
+  'select-model-profile': [profileId: string, name: string];
   'toggle-web-search': [];
   'cycle-effort': [];
   'click-image-btn': [];
@@ -271,6 +337,22 @@ const emit = defineEmits<{
   'remove-image': [imageId: string];
   'quick-image-send': [promptText: string];
 }>();
+
+const resolvedModelLabel = computed(() => {
+  if (props.activeModelLabel) return props.activeModelLabel;
+  const hit = props.modelProfiles.find((p) => p.id === props.activeModelProfileId) ?? props.modelProfiles[0];
+  return hit?.name || hit?.model || '云端模型';
+});
+
+function toggleModelMenu() {
+  if (props.generating || props.modelProfiles.length === 0) return;
+  emit('update:modelMenuOpen', !props.modelMenuOpen);
+}
+
+function onPickModelProfile(profileId: string, name: string) {
+  emit('update:modelMenuOpen', false);
+  emit('select-model-profile', profileId, name);
+}
 
 function onTextInput(ev: { detail?: { value?: string }; target?: { value?: string } | null }) {
   const next = ev.detail?.value ?? ev.target?.value ?? '';
@@ -289,6 +371,8 @@ function onComposerTouchMove(event: TouchEvent) {
     const ta = (target.tagName === 'TEXTAREA' ? target : target.closest('textarea')) as HTMLTextAreaElement | null;
     if (ta && ta.scrollHeight > ta.clientHeight + 2) return;
   }
+  const modelList = target?.closest?.('.composer-model-list') as HTMLElement | null;
+  if (modelList && modelList.scrollHeight > modelList.clientHeight + 2) return;
   if (event.cancelable) event.preventDefault();
 }
 </script>
@@ -328,10 +412,77 @@ function onComposerTouchMove(event: TouchEvent) {
   font-weight: 740;
   line-height: 1.25;
   box-shadow: 0 10rpx 26rpx -10rpx var(--shadow-dark);
-  transition: transform 120ms ease, opacity 140ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .chat-scroll-bottom-btn::after { border: 0; }
 .chat-scroll-bottom-btn:active { transform: scale(0.95); }
+
+.composer-model-menu {
+  pointer-events: auto;
+  width: 100%;
+  max-width: 820px;
+  margin-bottom: 10rpx;
+  padding: 10rpx;
+  border-radius: 22rpx;
+}
+.composer-model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+  max-height: 360rpx;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+.composer-model-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  margin: 0;
+  padding: 12rpx 16rpx;
+  border-radius: 16rpx;
+  border: 1rpx solid transparent;
+  background: var(--surface-soft);
+  color: var(--text);
+  text-align: left;
+  line-height: 1.3;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.composer-model-item::after { border: 0; }
+.composer-model-item:active { transform: scale(0.985); }
+.composer-model-item.is-active {
+  border-color: rgba(var(--accent-rgb), 0.50);
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-ink);
+}
+.composer-model-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3rpx;
+}
+.composer-model-name {
+  font-size: 22rpx;
+  font-weight: 740;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-model-id {
+  font-size: 18rpx;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-model-check {
+  flex: 0 0 auto;
+  color: var(--accent-ink);
+}
 
 .composer-toolbar {
   pointer-events: auto;
@@ -339,17 +490,23 @@ function onComposerTouchMove(event: TouchEvent) {
   max-width: 820px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10rpx;
+  flex-wrap: nowrap;
+  gap: 8rpx;
   margin-bottom: 8rpx;
   padding: 0 4rpx;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
 }
+.composer-toolbar::-webkit-scrollbar { display: none; }
 .web-search-pill {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   gap: 6rpx;
   margin: 0;
-  padding: 6rpx 16rpx;
+  padding: 6rpx 14rpx;
   border-radius: 999rpx;
   border: 1rpx solid var(--line);
   background: var(--surface);
@@ -357,16 +514,39 @@ function onComposerTouchMove(event: TouchEvent) {
   font-size: 19rpx;
   font-weight: 680;
   line-height: 1.3;
-  transition: transform 120ms ease, opacity 140ms ease;
+  white-space: nowrap;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .web-search-pill::after { border: 0; }
-.web-search-pill:active { transform: scale(.96); }
+.web-search-pill:active { transform: scale(.95); }
+.web-search-pill[disabled] { opacity: .5; }
 .web-search-pill.is-on {
   border-color: rgba(var(--accent-rgb), .52);
   background: rgba(var(--accent-rgb), .16);
   color: var(--accent-ink);
 }
 .web-search-pill.is-unready { opacity: .78; }
+.model-switch-pill {
+  max-width: 240rpx;
+  border-color: rgba(var(--accent-rgb), .36);
+  color: var(--accent-ink);
+}
+.model-pill-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 730;
+}
+.model-pill-caret {
+  flex: 0 0 auto;
+  font-size: 17rpx;
+  opacity: .76;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.model-pill-caret.is-open {
+  transform: rotate(180deg);
+}
 .web-pill-dot {
   width: 10rpx;
   height: 10rpx;
@@ -383,12 +563,15 @@ function onComposerTouchMove(event: TouchEvent) {
   opacity: .85;
 }
 .composer-tool-badge {
+  flex: 0 0 auto;
+  margin-left: auto;
   padding: 5rpx 14rpx;
   border-radius: 999rpx;
   background: rgba(22, 136, 95, .14);
   color: var(--success);
   font-size: 18rpx;
   font-weight: 700;
+  white-space: nowrap;
 }
 .composer-tool-badge.is-lite {
   background: var(--surface);
@@ -396,7 +579,8 @@ function onComposerTouchMove(event: TouchEvent) {
   color: var(--text-secondary);
 }
 .composer-stop-pill {
-  margin: 0;
+  flex: 0 0 auto;
+  margin: 0 0 0 auto;
   padding: 5rpx 16rpx;
   border-radius: 999rpx;
   border: 1rpx solid rgba(215, 76, 100, .42);
@@ -405,8 +589,11 @@ function onComposerTouchMove(event: TouchEvent) {
   font-size: 18rpx;
   font-weight: 720;
   line-height: 1.3;
+  white-space: nowrap;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .composer-stop-pill::after { border: 0; }
+.composer-stop-pill:active { transform: scale(.95); }
 
 .composer-image-bar-wrap {
   pointer-events: auto;
@@ -433,10 +620,10 @@ function onComposerTouchMove(event: TouchEvent) {
   font-size: 20rpx;
   font-weight: 700;
   line-height: 1.3;
-  transition: transform 120ms ease, opacity 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .composer-image-menu-item::after { border: 0; }
-.composer-image-menu-item:active { transform: scale(.96); }
+.composer-image-menu-item:active { transform: scale(.95); }
 
 .composer-inner {
   pointer-events: auto;
@@ -464,7 +651,7 @@ function onComposerTouchMove(event: TouchEvent) {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 120ms ease, opacity 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .composer-img-btn::after { border: 0; }
 .composer-img-btn:active { transform: scale(.94); }
@@ -516,7 +703,7 @@ function onComposerTouchMove(event: TouchEvent) {
   background: var(--surface-strong);
   color: var(--text-secondary);
   line-height: 1;
-  transition: transform 120ms ease, opacity 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .composer .send::after { border: 0; }
 .composer .send.is-ready {
@@ -571,7 +758,7 @@ function onComposerTouchMove(event: TouchEvent) {
   font-size: 18rpx;
   font-weight: 680;
   line-height: 1.3;
-  transition: transform 120ms ease, opacity 140ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .aao-web-pill::after { border: 0; }
 .aao-web-pill:active { transform: scale(0.95); }
@@ -603,8 +790,10 @@ function onComposerTouchMove(event: TouchEvent) {
   font-size: 18rpx;
   font-weight: 720;
   line-height: 1.3;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .aao-stop-pill::after { border: 0; }
+.aao-stop-pill:active { transform: scale(0.95); }
 
 .aao-img-menu {
   display: flex;
@@ -623,8 +812,10 @@ function onComposerTouchMove(event: TouchEvent) {
   font-size: 19rpx;
   font-weight: 680;
   line-height: 1.3;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .aao-img-menu-btn::after { border: 0; }
+.aao-img-menu-btn:active { transform: scale(0.95); }
 
 .aao-input-bar {
   width: 100%;
@@ -651,7 +842,7 @@ function onComposerTouchMove(event: TouchEvent) {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 120ms ease, opacity 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .aao-img-btn::after { border: 0; }
 .aao-img-btn:active { transform: scale(0.94); }
@@ -705,7 +896,7 @@ function onComposerTouchMove(event: TouchEvent) {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 120ms ease, opacity 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .aao-send-btn::after { border: 0; }
 .aao-send-btn:active { transform: scale(0.94); }
@@ -724,19 +915,28 @@ function onComposerTouchMove(event: TouchEvent) {
 
 <style>
 html.is-tablet .chat-composer-panel .composer-float-row,
+html.is-tablet .chat-composer-panel .composer-model-menu,
 html.is-tablet .chat-composer-panel .composer-toolbar,
 html.is-tablet .chat-composer-panel .composer-image-bar-wrap,
 html.is-tablet .chat-composer-panel .composer-inner {
   max-width: 1040px;
 }
 html.is-tablet.is-wide .chat-composer-panel .composer-float-row,
+html.is-tablet.is-wide .chat-composer-panel .composer-model-menu,
 html.is-tablet.is-wide .chat-composer-panel .composer-toolbar,
 html.is-tablet.is-wide .chat-composer-panel .composer-image-bar-wrap,
 html.is-tablet.is-wide .chat-composer-panel .composer-inner {
   max-width: 1120px;
 }
-html.glass-off .chat-composer-panel .web-search-pill {
+html[data-theme="dark"] .chat-composer-panel .composer-model-menu,
+html.has-photo.photo-dark .chat-composer-panel .composer-model-menu {
+  background: rgba(20, 30, 44, 0.92);
+  border-color: rgba(186, 210, 240, 0.24);
+}
+html.glass-off .chat-composer-panel .web-search-pill,
+html.glass-off .chat-composer-panel .composer-model-menu {
   background: var(--surface-strong);
+  border-color: var(--line);
 }
 html[data-theme="dark"] .chat-composer-orb .aao-input,
 html.has-photo.photo-dark .chat-composer-orb .aao-input {

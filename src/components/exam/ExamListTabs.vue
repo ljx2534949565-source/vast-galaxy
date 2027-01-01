@@ -305,7 +305,7 @@ const emit = defineEmits<{
   color: var(--text-secondary);
   font-size: 22rpx;
   font-weight: 680;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-filter-chip::after { border: 0; }
 .exam-filter-chip:active { transform: scale(0.95); }
@@ -331,10 +331,10 @@ const emit = defineEmits<{
 }
 .exam-item-card.is-archive-card {
   cursor: pointer;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-item-card.is-archive-card:active {
-  transform: scale(0.988);
+  transform: scale(0.985);
 }
 .exam-item-card.is-active-archive {
   border-color: rgba(var(--accent-rgb), 0.52);
@@ -435,10 +435,10 @@ const emit = defineEmits<{
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-trash-btn::after { border: 0; }
-.exam-trash-btn:active { transform: scale(0.9); }
+.exam-trash-btn:active { transform: scale(0.94); }
 
 .exam-archive-foot {
   display: flex;
@@ -495,10 +495,10 @@ const emit = defineEmits<{
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-star-btn::after { border: 0; }
-.exam-star-btn:active { transform: scale(0.9); }
+.exam-star-btn:active { transform: scale(0.94); }
 .exam-star-btn.is-small {
   width: 50rpx;
   height: 50rpx;
@@ -562,7 +562,7 @@ const emit = defineEmits<{
   font-size: 20rpx;
   font-weight: 680;
   line-height: 1.25;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-mini-btn::after { border: 0; }
 .exam-mini-btn:active { transform: scale(0.95); }

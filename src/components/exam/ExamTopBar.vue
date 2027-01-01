@@ -276,7 +276,7 @@ const emit = defineEmits<{
   font-size: 22rpx;
   font-weight: 700;
   line-height: 1;
-  transition: transform 120ms ease, opacity 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .exam-head-btn::after { border: 0; }
 .exam-head-btn:active { transform: scale(0.95); }
@@ -387,8 +387,10 @@ const emit = defineEmits<{
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-lore-toast-close::after { border: 0; }
+.exam-lore-toast-close:active { transform: scale(0.94); }
 
 .exam-channel-scroll {
   width: 100%;
@@ -421,10 +423,10 @@ const emit = defineEmits<{
   font-size: 23rpx;
   font-weight: 680;
   line-height: 1.2;
-  transition: transform 120ms ease, opacity 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .exam-channel-chip::after { border: 0; }
-.exam-channel-chip:active { transform: scale(0.96); }
+.exam-channel-chip:active { transform: scale(0.95); }
 .exam-channel-chip.on {
   background: var(--accent-gradient-soft);
   border-color: rgba(var(--accent-rgb), 0.42);
@@ -469,7 +471,7 @@ const emit = defineEmits<{
   font-size: 23rpx;
   font-weight: 680;
   line-height: 1.2;
-  transition: transform 120ms ease, opacity 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
 }
 .exam-tab-pill::after { border: 0; }
 .exam-tab-pill:active { transform: scale(0.95); }
@@ -535,8 +537,10 @@ const emit = defineEmits<{
   color: var(--text-secondary);
   font-size: 21rpx;
   font-weight: 660;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-gen-cancel::after { border: 0; }
+.exam-gen-cancel:active { transform: scale(0.95); }
 .exam-gen-meta {
   font-size: 21rpx;
   color: var(--text-secondary);
@@ -586,7 +590,7 @@ const emit = defineEmits<{
   font-size: 20rpx;
   font-weight: 680;
   line-height: 1.25;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-mini-btn::after { border: 0; }
 .exam-mini-btn:active { transform: scale(0.95); }

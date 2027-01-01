@@ -2,7 +2,7 @@
 
 一款尊重隐私、支持本地AI的考研单词记忆App
 
-![版本](https://img.shields.io/badge/version-6.3.0-blue)
+![版本](https://img.shields.io/badge/version-6.4.0-blue)
 ![许可证](https://img.shields.io/badge/License-MIT-yellow.svg)
 ![构建状态](https://github.com/ljx2534949565-source/vast-galaxy/actions/workflows/build-apk.yml/badge.svg)
 ![平台](https://img.shields.io/badge/Platform-Android-green)
@@ -10,7 +10,7 @@
 一个面向考研的单词记忆 App。单词、学习进度、错题、壁纸、歌单默认只存在手机本机；AI 助记和音乐播放是可选功能。
 
 - 技术栈：Vue 3 + uni-app（H5）+ Capacitor（安卓壳）
-- 版本：6.3.0（versionCode 60300）· 架构瘦身重构 + 设置页分栏 + 8 项体验修复稳定基线
+- 版本：6.4.0（versionCode 60400）· 首页拖拽排序 + 壁纸识图与自动取色 + 星璃爆散答题动效 + 现代橡皮筋稳定基线
 - 词库：2192 考研核心高频词（10 Unit / 40 Lesson，支持 v1→v2 旧进度与错题无损迁移）
 - 包名：`com.kaoyan.memory`
 - 最低系统：Android 9（API 28）
@@ -75,6 +75,13 @@ android/            Capacitor 安卓壳
 
 ## 📝 更新日志
 
+- v6.4.0（正式版）：路线 A 收官——架构瘦身、视觉精修与核心动效
+  - **瘦身重构**：沿 v6.3.0 的 storage 拆仓与大模块切片继续精简，沉淀统一 UI 基础壳；移除全屏 AI 顶部冗余模型窄条，模型快捷切换迁入底部输入栏。
+  - **首页拖拽排序**：主界面今日学习卡片支持长按拖拽自由排序（含手势冲突仲裁），主界面功能条目显示卡片默认折叠。
+  - **壁纸识图纠偏 / 露脸预览 / 离线自动取色**：壁纸人物识图生成专属应援词库并按壁纸分别缓存；新增风景壁纸拒识、手动指定角色、预览图露脸摆正；支持离线从壁纸取色驱动全局主题色；魔性串词小剧场联动角色设定卡。
+  - **星璃爆散答题动效**：刷词与测验答题接入纯 GPU 双层「星璃爆散」粒子动效（壁纸取色半透明毛玻璃碎晶），并支持低动效降级。
+  - **现代橡皮筋与 120Hz 恒定玻璃平推**：重写边缘橡皮筋物理阻尼与手势让权引擎，恢复高速惯性撞边回弹；四个主页横滑切换采用 2D 恒定玻璃平推，消除边界暗幕与阴影切线。
+  - **全站视觉精修**：设置页顶栏常驻吸顶与渐变羽化、词表条目上下分层全宽卡片、三颗悬浮球统一珠光质感并可全屏自由拖动、全站高频按钮统一 GPU 按压微缩回弹。
 - v6.3.0：架构瘦身重构 + 设置页分栏 + 8 项体验修复稳定基线（Phase A3 前黄金稳定版）
   - **存储拆仓与通用 UI 沉淀（Phase A1）**：按业务域拆分 `storage.ts`（100% 向后兼容）；沉淀 `BackButton / GlassModal / BottomSheet` 通用基础壳组件；合体全屏 `AiPanel` 与半屏 `AiAgentOrb` 对话内核。
   - **四大巨型模块切片瘦身（Phase A2）**：切片重构 `aiRuntime.ts`、`WordsPanel.vue`、`words.vue`、`exam.vue` 与设置页子卡片，并补齐 uni-app 样式隔离下的子组件样式。

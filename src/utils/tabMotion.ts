@@ -108,6 +108,37 @@ export function flatSlideTransform(offset: number, width: number): string {
   return `translate3d(${x}px, 0, 0)`;
 }
 
+/**
+ * 横向边界橡皮筋位移（最左 AI 继续右拉 / 最右音乐继续左拉）：
+ * 仅按纯 GPU translate3d(x, 0, 0) 输出阻尼位移，不做任何全屏面板切换或阴影裁切。
+ */
+export function horizontalEdgeTransform(dxPx: number): string {
+  const safe = Number.isFinite(dxPx) ? round(dxPx, 2) : 0;
+  return `translate3d(${safe}px, 0, 0)`;
+}
+
+/**
+ * 解析横向边界橡皮筋允许平移的前景目标节点：
+ * - 绝不返回 .tab-panel 本身，也绝不返回承载全宽 --head-veil 顶部压暗遮罩的 .ai-head 外壳，
+ *   确保壁纸、雾化暗层与顶部渐隐遮罩 100% 静止覆盖全屏，彻底消除左右拉出的明暗竖向切线；
+ * - 仅平移前景内容区（.page-content）、AI 顶栏内容行（.ai-head .top-bar）及音乐悬浮播放卡（.player-card）。
+ */
+export function resolveHorizontalEdgeTargets(panel: HTMLElement | null): HTMLElement[] {
+  if (!panel || typeof panel.querySelector !== 'function') return [];
+  const targets: HTMLElement[] = [];
+  const pushUnique = (el: HTMLElement | null) => {
+    if (!el || targets.includes(el)) return;
+    targets.push(el);
+  };
+  const content = panel.classList?.contains('page-content')
+    ? panel
+    : panel.querySelector<HTMLElement>('.page-content');
+  pushUnique(content);
+  pushUnique(panel.querySelector<HTMLElement>('.ai-head .top-bar'));
+  pushUnique(panel.querySelector<HTMLElement>('.player-card'));
+  return targets;
+}
+
 /** 统一舒缓减速曲线：平滑减速、零回弹抖动，页面与底栏胶囊共用 */
 export const TAB_SETTLE_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)';
 

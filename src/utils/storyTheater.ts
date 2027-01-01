@@ -1,7 +1,10 @@
+import type { LoreCard } from '@/utils/examStudio';
 import type { WordItem } from '@/utils/quiz';
 import type { MistakeItem } from '@/utils/storage';
 
 export type StoryStyle = 'catgirl' | 'suspense' | 'office' | 'kaoyan';
+
+export type StoryLoreCardInput = Pick<LoreCard, 'keyword' | 'summary'> & { id?: string };
 
 export interface StoryRecord {
   id: string;
@@ -10,6 +13,10 @@ export interface StoryRecord {
   wordIds: number[];
   words: string[];
   content: string;
+  /** 参演角色设定卡 ID（可选，最多 3 位，向后兼容旧版记录） */
+  loreCardIds?: string[];
+  /** 参演角色名标签（纯文本，最多 3 位，向后兼容旧版记录） */
+  loreNames?: string[];
 }
 
 export interface StorySegment {
@@ -18,6 +25,98 @@ export interface StorySegment {
 }
 
 export const STORY_HISTORY_LIMIT = 20;
+export const STORY_MAX_LORE_CARDS = 3;
+
+const DATA_IMAGE_STRIP_RE = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+|data:image\/[^\s"'<>]*/gi;
+
+function cleanPlainLoreText(raw: unknown, maxLen: number): string {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(DATA_IMAGE_STRIP_RE, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+/** 清洗小剧场参演角色卡 ID 列表（去重、最多 3 位、禁止 Base64） */
+export function sanitizeStoryLoreIds(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    const clean = cleanPlainLoreText(item, 80);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= STORY_MAX_LORE_CARDS) break;
+  }
+  return out;
+}
+
+/** 清洗小剧场参演角色名标签（去重、最多 3 位、纯文本） */
+export function sanitizeStoryLoreNames(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    const clean = cleanPlainLoreText(item, 40);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= STORY_MAX_LORE_CARDS) break;
+  }
+  return out;
+}
+
+/** 按所选 ID 顺序解析有效角色设定卡（去重、剔除失效 ID、最多 3 位） */
+export function resolveStoryLoreCards(
+  selectedIds: readonly string[] | undefined,
+  allCards: readonly LoreCard[] | undefined
+): LoreCard[] {
+  if (!Array.isArray(selectedIds) || !selectedIds.length || !Array.isArray(allCards) || !allCards.length) {
+    return [];
+  }
+  const byId = new Map<string, LoreCard>();
+  for (const card of allCards) {
+    if (card && typeof card.id === 'string' && card.id.trim()) {
+      byId.set(card.id.trim(), card);
+    }
+  }
+  const out: LoreCard[] = [];
+  const seen = new Set<string>();
+  for (const rawId of selectedIds) {
+    const id = typeof rawId === 'string' ? rawId.trim() : '';
+    if (!id || seen.has(id)) continue;
+    const found = byId.get(id);
+    if (!found) continue;
+    seen.add(id);
+    out.push(found);
+    if (out.length >= STORY_MAX_LORE_CARDS) break;
+  }
+  return out;
+}
+
+function normalizeStoryLoreInputs(
+  loreCards: readonly StoryLoreCardInput[] | undefined
+): Array<{ keyword: string; summary: string }> {
+  if (!Array.isArray(loreCards) || !loreCards.length) return [];
+  const out: Array<{ keyword: string; summary: string }> = [];
+  const seen = new Set<string>();
+  for (const card of loreCards) {
+    if (!card || typeof card !== 'object') continue;
+    const keyword = cleanPlainLoreText(card.keyword, 40);
+    const summary = cleanPlainLoreText(card.summary, 320);
+    if (!keyword || !summary) continue;
+    const key = keyword.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ keyword, summary });
+    if (out.length >= STORY_MAX_LORE_CARDS) break;
+  }
+  return out;
+}
 
 export const STORY_STYLE_OPTIONS: ReadonlyArray<{ value: StoryStyle; label: string; desc: string }> = [
   { value: 'catgirl', label: '傲娇猫娘', desc: '傲娇猫娘吐槽风，毒舌又护短' },
@@ -131,7 +230,8 @@ export function pickStoryWords(options: {
 
 export function buildStoryPrompt(
   targetWords: WordItem[],
-  style: StoryStyle
+  style: StoryStyle,
+  loreCards?: readonly StoryLoreCardInput[]
 ): {
   systemPrompt: string;
   userPrompt: string;
@@ -140,25 +240,53 @@ export function buildStoryPrompt(
   const safeStyle = normalizeStoryStyle(style);
   const styleOption = STORY_STYLE_OPTIONS.find((item) => item.value === safeStyle) ?? STORY_STYLE_OPTIONS[0];
   const persona = STYLE_PERSONA[safeStyle];
+  const normalizedRoles = normalizeStoryLoreInputs(loreCards);
+  const hasRoles = normalizedRoles.length > 0;
 
-  const systemPrompt = [
+  const systemLines = [
     persona,
+    ...(hasRoles
+      ? [
+        normalizedRoles.length > 1
+          ? `本场特别邀请了 ${normalizedRoles.length} 位角色设定卡人物亲自上台同台演绎短剧。请务必忠实还原每位角色的性格底色、口癖、称呼方式、世界观背景以及彼此之间的互动关系与张力，让对话与桥段高度贴合原设，同时融入「${styleOption.label}」的短剧氛围。`
+          : `本场特别邀请了角色设定卡中的「${normalizedRoles[0].keyword}」亲自上台演绎短剧。请务必忠实还原该角色的性格底色、口癖、称呼方式与世界观背景，让台词与独白高度贴合原设，同时融入「${styleOption.label}」的短剧氛围。`
+      ]
+      : []),
     '请严格遵守以下要求：',
     '1. 将给出的所有目标英文单词原样嵌入中文短文，并用 **word** 标出，不要漏词或改写拼写。',
-    '2. 总篇幅约 180～320 字，情节连贯自然，中文为主。',
+    hasRoles
+      ? '2. 总篇幅约 180～320 字，情节连贯自然、人物口吻鲜明生动，中文为主。'
+      : '2. 总篇幅约 180～320 字，情节连贯自然，中文为主。',
     '3. 结尾另起一行附一句极简串记总结（以“一句话串记：”开头）。',
     '4. 直接输出正文和串记总结，不要寒暄或解释。'
-  ].join('\n');
+  ];
+  const systemPrompt = systemLines.join('\n');
 
   const wordLines = targetWords
     .map((item, idx) => `${idx + 1}. ${item.word}（${item.pos ? `${item.pos} ` : ''}${item.meaning}）`)
     .join('\n');
 
-  const userPrompt = [
-    `风格：${styleOption.label}（${styleOption.desc}）`,
-    `请用以下 ${targetWords.length} 个单词写一篇串记短文：`,
-    wordLines
-  ].join('\n');
+  const userLines: string[] = [
+    `风格：${styleOption.label}（${styleOption.desc}）`
+  ];
+
+  if (hasRoles) {
+    userLines.push('');
+    userLines.push(`【参演角色设定卡（共 ${normalizedRoles.length} 位）】`);
+    normalizedRoles.forEach((role, idx) => {
+      userLines.push(`${idx + 1}. ${role.keyword}：${role.summary}`);
+    });
+    userLines.push('');
+    userLines.push(
+      `请让以上角色以高度贴合原设的口吻与互动关系亲自上台演绎，并将以下 ${targetWords.length} 个单词自然串成短剧：`
+    );
+  } else {
+    userLines.push(`请用以下 ${targetWords.length} 个单词写一篇串记短文：`);
+  }
+
+  userLines.push(wordLines);
+
+  const userPrompt = userLines.join('\n');
 
   return {
     systemPrompt,

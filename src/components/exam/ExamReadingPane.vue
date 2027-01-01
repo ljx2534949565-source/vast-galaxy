@@ -256,10 +256,10 @@ function clozeBlankClasses(tok: ClozeToken): Record<string, boolean> {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-star-btn::after { border: 0; }
-.exam-star-btn:active { transform: scale(0.9); }
+.exam-star-btn:active { transform: scale(0.94); }
 .exam-star-btn.is-fav {
   border-color: rgba(217, 142, 20, 0.44);
   background: rgba(245, 179, 54, 0.16);
@@ -322,7 +322,7 @@ function clozeBlankClasses(tok: ClozeToken): Record<string, boolean> {
   color: var(--text-secondary);
   font-size: 21rpx;
   font-weight: 680;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .exam-switch-chip::after { border: 0; }
 .exam-switch-chip:active { transform: scale(0.95); }

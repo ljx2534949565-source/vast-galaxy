@@ -66,13 +66,13 @@ function confirm() {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 120ms ease;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .btn-text { font-size: 27rpx; font-weight: 700; line-height: 1.35; text-align: center; word-break: break-word; }
 /* 长文案（如「从 Vast Galaxy 里卸载」）自动缩小字号，保证整句显示不被截断 */
 .dialog-button.is-long .btn-text { font-size: 23rpx; }
 .dialog-button::after { border: 0; }
-.dialog-button:active { transform: scale(.97); }
+.dialog-button:active { transform: scale(.96); }
 .dialog-button.ghost { background: var(--surface-soft); border-color: var(--line); color: var(--text-secondary); }
 .dialog-button.confirm { background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: var(--accent-contrast); box-shadow: 8rpx 12rpx 24rpx var(--glow); }
 .dialog-button.danger { background: linear-gradient(135deg, #d9556d, #ef8496); color: #fff; box-shadow: 8rpx 12rpx 24rpx rgba(220, 113, 135, .3); }

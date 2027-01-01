@@ -1,178 +1,102 @@
 /**
- * 页面到顶 / 到底的橡皮筋（v3.7.9 重写）
+ * 页面边缘橡皮筋组合式引擎（Phase A3-4b-3-fix）
  *
- * 原生壳关掉了 WebView 自带的过度滚动（OVER_SCROLL_NEVER），边缘回弹只能
- * 由网页层补。这里只让内容层 .page-content 跟着手指走，壁纸和固定元素不动。
- *
- * 四个场景，一个都不能少：
- *   1. 手指按着往边缘外拉 → 内容跟着拉伸（越拉越沉，开方阻尼，封顶 88px）
- *   2. 手指往回推 → 拉伸按手指位置 1:1 复原（不阻尼、不延迟、跟手）
- *   3. 手指在拉伸状态下松开 → 直接回弹到 0
- *   4. 快速滑动松手后靠惯性撞到边缘 → 顶出去一截，再回弹
- *
- * 三条铁律（真机踩坑换来的，别改）：
- *   - 位置驱动：拉伸量只由手指相对「触边零点」的位移决定，不按时间收敛，
- *     手指停住内容就停住，不会有搓衣板式的抖动。
- *   - 到边判定不读 window.scrollY（它能滞后 30 多帧），用内容层的
- *     getBoundingClientRect().top 反推实时滚动量，且只在接近边缘时才读。
- *   - 橡皮筋期间 preventDefault 掉原生滚动：否则合成器滚一份、transform
- *     动一份，内容跑得比手快一倍，节奏还不同步。
+ * 100% 对齐稳定版四大手感场景 + 零底栏劫持 + 现代无回流 rAF 架构：
+ * 1. 顶/底边界反复连续拉动永不哑火：触边外拉 3px 抢先 preventDefault 防止高 DPR WebView 吞掉 cancelable，
+ *    推回原位后由轻量 jsScroll 接续并支持再次抵边无缝重拉；
+ * 2. 高速惯性滑动撞顶墙/撞底墙自动弹性回弹：passive scroll 实测撞边速度，按速度成比例先压后弹再柔和归位，
+ *    短页/低速绝不误触；
+ * 3. 单帧 rAF 临界阻尼回弹（280–350ms），回弹或撞墙中途手指再次按下瞬间无缝接管当前位置，归位即彻底清空内联样式；
+ * 4. 精准挂载点 resolveBounceTargets 严格避开 BottomNav/悬浮球/吸顶栏，零 fixed 劫持、零 getBoundingClientRect 回流。
  */
 
+import { getCurrentInstance, onBeforeUnmount, onUnmounted } from 'vue';
+import {
+  AXIS_DEADZONE_PX,
+  BOUNCE_MAX_PULL,
+  FLING_IMPACT_MIN,
+  FLING_MIN_SPEED,
+  FLING_SAMPLE_WINDOW_MS,
+  FLING_WATCH_MS,
+  PRE_PREVENT_SLOP_PX,
+  SCROLLABLE_EPS,
+  WALL_HIT_MIN_SCROLLABLE_PX,
+  WALL_HIT_RISE_MS,
+  canEngageEdgeDrag,
+  canScrollerConsumeDelta,
+  computeDecayedSpeed,
+  computeReboundOffset,
+  computeReleaseVelocity,
+  computeWallHitPeak,
+  computeWallHitRiseOffset,
+  dampPull,
+  getScrollEdgeState,
+  invertDampPull,
+  reboundDurationMs,
+  resistPull,
+  resolveAxisLock,
+  resolveBounceEngagement,
+  stepBounceOffset,
+  type AxisLock,
+  type BounceEdge,
+  type EdgeState,
+  type ScrollMetrics,
+  type VelocitySample
+} from '@/utils/bouncePhysics';
 import { isScrollLocked } from '@/utils/scrollLock';
 
-/** 拉出的阻尼系数：手指走 100px → sqrt(100*22)=47px，走 300px → 81px */
-const RESIST_K = 22;
-/** 拉伸封顶，再拉就像整页被拽走 */
-const MAX_PULL = 88;
-/** 手指移动小于这个距离不判定方向 */
-const AXIS_SLOP = 8;
-/** 越过边缘多少才算到边，滤掉起手抖动 */
-const EDGE_EPS = 3;
-/** 离边缘多近才读实时位置精判，其余时候全程不碰布局 */
-const EDGE_NEAR = 240;
+export { canEngageEdgeDrag, dampPull, resistPull };
 
-/** 松手回弹：略微过冲再收回，像橡皮筋不像弹簧门 */
-const REBOUND = 'transform 420ms cubic-bezier(.22, 1.1, .3, 1)';
-/** 惯性撞边回弹：稳稳收回，别弹回来又弹出去 */
-const SNAP = 'transform 460ms cubic-bezier(.24, 1.24, .34, 1)';
-/** 回弹走完再清内联样式，清早了看起来像跳回去 */
-const CLEANUP_MS = 520;
+const SCROLL_HOST_SELECTORS = ['uni-page-body', 'uni-page', '#app', 'uni-app'] as const;
+const FIXED_CHROME_SELECTOR = '.nav-layer, .bottom-nav, .settings-head, .ai-head, .starmap-header-bar, .player-card';
 
-/** 抬手速度低于这个值（px/ms）不算惯性 */
-const FLING_MIN = 0.32;
-/** 惯性撞边速度低于这个值：轻轻靠上来，不弹 */
-const FLING_IMPACT_MIN = 0.14;
-/** 抬手后最多观察这么久，超时认为没有惯性 */
-const FLING_WATCH_MS = 1600;
-/** 安卓惯性减速的指数时间常数 */
-const FLING_TAU = 240;
-/** 撞边顶出多远 = 撞边速度 × 系数，再夹到 [MIN, MAX] */
-const INERTIA_GAIN = 50;
-const INERTIA_MIN = 20;
-const INERTIA_MAX = 84;
-/** 顶出去用时，放慢一点让这一下看得清 */
-const INERTIA_RISE_MS = 170;
+export const EXEMPT_BOUNCE_SELECTOR = [
+  'input, textarea, select, [contenteditable="true"], [contenteditable=""]',
+  '[role="slider"], uni-slider, .uni-slider, .dim-slider, .slider-block, .player-slider',
+  '.music-orb, #global-music-orb-root, .ai-agent-orb-root, #global-ai-orb-root, .aao-orb-anchor, .aao-drawer, .aao-drawer-mask, .session-mistake-root, .mistake-orb-anchor',
+  '.bottom-nav, .nav-layer, .player-card, .composer',
+  '.today-sort-list.is-dragging-list, .today-sort-item.is-dragging, .is-dragging',
+  '.starmap-viewport, .starmap-page, [data-no-bounce], [data-horizontal-scroll]',
+  '[role="dialog"], [aria-modal="true"], .ui-glass-modal-mask, .ui-bottom-sheet-mask, .daily-report-mask, .story-theater-mask, .radio-sleep-shield',
+  '.word-ai-mask, .exam-customizer-mask, .exam-lore-mask, .reading-word-sheet-mask, .reading-import-mask, .ai-mask, .confirm-mask, .sheet-mask, .session-drawer-mask, .cit-lightbox-mask'
+].join(', ');
 
-type Edge = 'top' | 'bottom';
-
-/** 滚动可能落在这些节点上，逐个摸一遍，别只认 window */
-const SCROLL_HOSTS = ['uni-page-body', 'uni-page', '#app', 'uni-app'];
-
-/* ── 手势状态 ─────────────────────────────────────────── */
-let touching = false;
-let startX = 0;
-let startY = 0;
-let lastY = 0;
-/** 上一次 touchmove 的手指 Y 与有效移动方向（+1 往下拉、-1 往上推、0 未动） */
-let prevY = 0;
-let moveDir: -1 | 0 | 1 = 0;
-let axis: 'x' | 'y' | null = null;
-/** 按下那一刻的滚动位置和内容层 top，此刻页面静止、读数最可靠 */
-let startScroll = 0;
-let startTop = 0;
-let maxScroll = 0;
-let targets: HTMLElement[] = [];
-let hosts: Element[] = [];
-let prepared = false;
-/** jsScroll 期间缓存的滚动宿主，避免每帧重新测 scrollHeight */
-let jsScrollOwner: Window | HTMLElement | null = null;
-
-/** 当前拉的是哪条边；null 表示还没到边或已归零 */
-let edge: Edge | null = null;
-/** 触边那一刻的手指 Y：拉伸从这儿算起，触边瞬间不跳变 */
-let anchorY = 0;
-/** 当前拉伸的绝对值（带符号写到 transform：顶部为正、底部为负） */
-let absPull = 0;
-/** 上一帧手指的越界量，用来算这一帧手指走了多少 */
-let lastOver = 0;
-/** 本次手势已推回原位、把滚动交还给浏览器；之后不再接管 */
-let released = false;
-/** 本趟手势中 blockNativeScroll 是否真的成功 preventDefault 过原生滚动 */
-let nativeBlocked = false;
-/** 最近一次 touchmove 是否可取消；false 表示浏览器合成器已接管原生滚动，绝不再叠加 transform/jsScroll 抢夺控制权 */
-let lastMoveCancelable = true;
-/**
- * 推回原位后，浏览器在本趟手势里已被 preventDefault 过、不会再接管原生滚动。
- * 这个模式下改由 JS 把手指位移 1:1 同步到 window.scrollTo，接上"归零→正常滚动"
- * 那段真空，消除空滑。（v3.7.11 修复）
- */
-let jsScroll = false;
-/** jsScroll 接管那一刻的手指 Y 与真实滚动位置，位移从这儿算起 */
-let jsScrollAnchorY = 0;
-let jsScrollBase = 0;
-let frame = 0;
-let lastWritten = Number.NaN;
-let releaseToken = 0;
-
-/** 抬手后对惯性的观察 */
-type Fling = {
-  edge: Edge;
+export interface BounceDebugSnapshot {
+  edge: BounceEdge | '';
+  offset: number;
+  mode: 'none' | 'drag' | 'rebound' | 'inertia';
+  targets: number;
   speed: number;
+  peak: number;
+}
+
+interface ScrollSnapshot extends ScrollMetrics {
+  owner: Window | HTMLElement;
+}
+
+interface FlingWatcher {
+  edge: BounceEdge;
+  launchSpeed: number;
   startedAt: number;
   lastPos: number;
   lastAt: number;
-  /** 惯性途中测到的最大瞬时撞边速度 */
-  impact: number;
+  prevSpeed: number;
+  recentSpeed: number;
   token: number;
-};
-let fling: Fling | null = null;
-let flingToken = 0;
-let flingTimer = 0;
-
-/** 最近几个触摸点，只用来算抬手速度 */
-const samples: Array<{ y: number; t: number }> = [];
-
-/**
- * 现场快照，挂在 window.__bounce 上。真机没控制台时靠它判断：
- * mode 是当前阶段，over 是手指越界量，offset 是实际位移，edgeY 是触边零点。
- * 字段名与历史 e2e 脚本保持一致，方便继续用老诊断工具。
- */
-const debug = {
-  max: 0, scroll: 0, dy: 0, expected: 0, over: 0,
-  edge: '', offset: 0, mode: 'none', at: '', speed: 0,
-  peak: 0, targets: 0, startTop: 0, realTop: 0, edgeY: 0
-};
-function log(extra?: Partial<typeof debug>) {
-  debug.edge = edge ?? '';
-  debug.offset = Math.round(absPull * 10) / 10;
-  debug.mode = debug.mode === 'inertia' ? 'inertia' : (edge ? 'drag' : 'none');
-  debug.targets = targets.length;
-  if (extra) Object.assign(debug, extra);
 }
 
-const EXEMPT_SELECTOR = [
-  '.music-orb',
-  '.ai-agent-orb-root',
-  '.session-mistake-root',
-  '.daily-report-mask',
-  '.story-theater-mask',
-  '.radio-sleep-shield',
-  '.starmap-viewport',
-  '.word-ai-mask',
-  '.exam-customizer-mask',
-  '.exam-lore-mask',
-  '.reading-word-sheet-mask',
-  '.reading-import-mask',
-  '.ai-mask',
-  '.confirm-mask',
-  '.bottom-nav',
-  '.nav-layer',
-  '[data-no-bounce]',
-  '[data-horizontal-scroll]',
-  'input',
-  'textarea',
-  'select',
-  '.player-slider'
-].join(', ');
+const nowMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
+const hasLayoutBox = (el: HTMLElement | null): el is HTMLElement =>
+  !!el && (typeof el.getClientRects === 'function' ? el.getClientRects().length > 0 : true);
 
-let installedCleanup: (() => void) | null = null;
+function toElement(node: EventTarget | null): Element | null {
+  if (!node || typeof node !== 'object') return null;
+  if ('nodeType' in node && (node as Node).nodeType === 1) return node as Element;
+  return 'parentElement' in node ? (node as Node).parentElement : null;
+}
 
-/** 键盘弹出时不参与：键盘态整页锁成一屏，聊天由内部容器滚，transform 会让 fixed 输入条跟着跑 */
-function keyboardOpen(): boolean {
-  return typeof document !== 'undefined'
-    && (document.documentElement.classList.contains('keyboard-open')
-      || document.documentElement.classList.contains('keyboard-chat'));
+function matchesExempt(el: Element | null): boolean {
+  return !!el && typeof el.closest === 'function' && el.closest(EXEMPT_BOUNCE_SELECTOR) !== null;
 }
 
 function prefersReducedMotion(): boolean {
@@ -181,53 +105,129 @@ function prefersReducedMotion(): boolean {
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-function isTurning(): boolean {
-  return typeof document !== 'undefined'
-    && typeof document.querySelector === 'function'
-    && !!document.querySelector('.page.is-turning');
-}
-
-function toElement(node: EventTarget | null): Element | null {
-  if (!node || typeof node !== 'object') return null;
-  if ('nodeType' in node && (node as Node).nodeType === 1) return node as Element;
-  if ('parentElement' in node && (node as Node).parentElement) return (node as Node).parentElement;
-  return null;
-}
-
-function matchesExempt(el: Element | null): boolean {
-  return !!el && typeof el.closest === 'function' && el.closest(EXEMPT_SELECTOR) !== null;
-}
-
-/** 悬浮球、回看浮层、独立可滚弹窗遮罩、星图画布、横滑胶囊条、底栏与暗夜屏保独占整段触摸；全局回弹在捕获阶段也不能抢这趟手势。 */
-function isExemptTouch(event: TouchEvent): boolean {
-  const targetEl = toElement(event.target);
-  if (matchesExempt(targetEl)) return true;
-  const p = event.touches?.[0];
-  if (p && typeof document !== 'undefined' && typeof document.elementFromPoint === 'function') {
-    const pointEl = document.elementFromPoint(p.clientX, p.clientY);
-    if (matchesExempt(pointEl)) return true;
+function isGloballyBlocked(): boolean {
+  if (isScrollLocked()) return true;
+  if (typeof document === 'undefined') return false;
+  const cls = document.documentElement?.classList;
+  if (cls && (cls.contains('keyboard-open') || cls.contains('keyboard-chat') || cls.contains('keyboard-ai-full'))) {
+    return true;
+  }
+  if (typeof document.querySelector === 'function') {
+    if (document.querySelector('.page.is-turning, .tab-track.is-turning, .today-sort-list.is-dragging-list, .is-dragging')) {
+      return true;
+    }
   }
   return false;
 }
 
-/** 触点落在 .page-content 内部独立纵向可滚子容器内时放行，避免与局部列表打架 */
-function isInsideInnerVerticalScroller(hit: Element | null): boolean {
-  if (!hit || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return false;
+function resolveTouchTarget(event: TouchEvent): Element | null {
+  const direct = toElement(event.target);
+  if (direct) return direct;
+  const p = event.touches?.[0];
+  return p && typeof document !== 'undefined' && typeof document.elementFromPoint === 'function'
+    ? document.elementFromPoint(p.clientX, p.clientY)
+    : null;
+}
+
+/** 解析当前页面安全的内容位移节点（绝不命中包含 BottomNav / 吸顶顶栏 / 星图的容器） */
+export function resolveBounceTargets(doc: Document = document): HTMLElement[] {
+  const firstActive = typeof doc.querySelector === 'function' ? doc.querySelector<HTMLElement>('.tab-panel.is-on') : null;
+  let activePanel: HTMLElement | null = hasLayoutBox(firstActive) ? firstActive : null;
+  if (!activePanel && typeof doc.querySelectorAll === 'function') {
+    activePanel = Array.from(doc.querySelectorAll<HTMLElement>('.tab-panel.is-on'))
+      .find((el) => el.classList?.contains('tab-panel') && hasLayoutBox(el)) ?? null;
+  }
+  if (activePanel) {
+    const activeContent = typeof activePanel.querySelector === 'function'
+      ? activePanel.querySelector<HTMLElement>('.page-content')
+      : null;
+    if (hasLayoutBox(activeContent)) return [activeContent];
+    const firstChild = activePanel.firstElementChild as HTMLElement | null;
+    return hasLayoutBox(firstChild) && !matchesExempt(firstChild) ? [firstChild] : [activePanel];
+  }
+  if (typeof doc.querySelectorAll !== 'function') return [];
+  const contents = Array.from(doc.querySelectorAll<HTMLElement>('.page-content')).filter(hasLayoutBox);
+  if (contents.length > 0) return contents;
+  return Array.from(doc.querySelectorAll<HTMLElement>('.page')).filter((el) => {
+    if (!hasLayoutBox(el) || el.classList?.contains('has-nav') || el.classList?.contains('home-index-page') || el.classList?.contains('starmap-page') || matchesExempt(el)) {
+      return false;
+    }
+    return !(typeof el.querySelector === 'function' && el.querySelector(FIXED_CHROME_SELECTOR));
+  });
+}
+
+/**
+ * 精准测量当前真实滚动宿主：
+ * 优先信任 window / documentElement（防止 uni-page / #app 的 scrollTop=0 掩盖真实 window.scrollY）；
+ * 仅在根文档不可滚或次级宿主自身发生滚动时才切换至次级宿主。
+ */
+function readScrollSnapshot(doc: Document = document): ScrollSnapshot {
+  const viewH = (typeof window !== 'undefined' ? window.innerHeight : 0) || doc.documentElement?.clientHeight || 0;
+  const docTop = Math.max(
+    typeof window !== 'undefined' ? (window.scrollY || 0) : 0,
+    doc.documentElement?.scrollTop || 0,
+    doc.body?.scrollTop || 0
+  );
+  const docSh = Math.max(doc.documentElement?.scrollHeight || 0, doc.body?.scrollHeight || 0, viewH);
+  const docMax = Math.max(0, docSh - viewH);
+
+  let chosen: ScrollSnapshot = {
+    owner: window,
+    scrollTop: docTop,
+    clientHeight: viewH,
+    scrollHeight: docSh
+  };
+
+  if (typeof doc.querySelector === 'function') {
+    let bestSubMax = docMax;
+    for (const sel of SCROLL_HOST_SELECTORS) {
+      const el = doc.querySelector<HTMLElement>(sel);
+      if (!el) continue;
+      const sh = Number(el.scrollHeight) || 0;
+      const ch = Number(el.clientHeight) || viewH;
+      const st = Number(el.scrollTop) || 0;
+      const max = Math.max(0, sh - ch);
+      if (st > 0 && max > SCROLLABLE_EPS) {
+        return { owner: el, scrollTop: st, clientHeight: ch, scrollHeight: sh };
+      }
+      if (docMax <= SCROLLABLE_EPS && max > bestSubMax) {
+        bestSubMax = max;
+        chosen = { owner: el, scrollTop: st, clientHeight: ch, scrollHeight: sh };
+      }
+    }
+  }
+  return chosen;
+}
+
+function applyScrollToHost(owner: Window | HTMLElement, y: number, maxScroll: number): void {
+  const clamped = Math.min(Math.max(0, maxScroll), Math.max(0, y));
+  if (typeof HTMLElement !== 'undefined' && owner instanceof HTMLElement) {
+    if (owner.scrollTop !== clamped) owner.scrollTop = clamped;
+  } else if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+    if ((window.scrollY || 0) !== clamped) window.scrollTo(0, clamped);
+  }
+}
+
+/** 检查触点祖先链上的嵌套可滚子容器：若在当前方向未达自身边界则外层让权 */
+function hasConsumingNestedScroller(hit: Element | null, dy: number): boolean {
+  if (!hit || dy === 0 || typeof window === 'undefined') return false;
   let node = hit as HTMLElement | null;
-  while (
-    node
-    && node !== document.body
-    && node !== document.documentElement
-  ) {
+  while (node && node !== document.body && node !== document.documentElement) {
     if (node.classList?.contains('page-content') || node.classList?.contains('page')) break;
     const sh = Number(node.scrollHeight) || 0;
     const ch = Number(node.clientHeight) || 0;
-    if (sh > ch + EDGE_EPS) {
-      try {
-        const oy = window.getComputedStyle(node).overflowY;
-        if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') return true;
-      } catch {
-        // ignore
+    if (sh > ch + SCROLLABLE_EPS) {
+      let scrollable = (node.tagName || '').toUpperCase() === 'TEXTAREA';
+      if (!scrollable && typeof window.getComputedStyle === 'function') {
+        try {
+          const oy = window.getComputedStyle(node).overflowY;
+          scrollable = oy === 'auto' || oy === 'scroll' || oy === 'overlay';
+        } catch {
+          scrollable = false;
+        }
+      }
+      if (scrollable && canScrollerConsumeDelta({ scrollTop: Number(node.scrollTop) || 0, clientHeight: ch, scrollHeight: sh }, dy)) {
+        return true;
       }
     }
     node = node.parentElement;
@@ -235,649 +235,582 @@ function isInsideInnerVerticalScroller(hit: Element | null): boolean {
   return false;
 }
 
-function buildHosts() {
-  hosts = [];
-  if (document.documentElement) hosts.push(document.documentElement);
-  if (document.body) hosts.push(document.body);
-  for (const s of SCROLL_HOSTS) {
-    const n = document.querySelector(s);
-    if (n) hosts.push(n);
-  }
-}
-
-/** 当前滚动位置：优先读 window（不触发布局），读不到再摸各宿主 */
-function measureScroll(): number {
-  const y = window.scrollY || 0;
-  if (y > 0) return y;
-  let deepest = 0;
-  for (const n of hosts) {
-    const top = (n as HTMLElement).scrollTop || 0;
-    if (top > deepest) deepest = top;
-  }
-  return deepest;
-}
-
-/** 当前负责滚动的对象（正常态是 window，否则是最深的宿主），和 measureScroll 同一套判断 */
-function scrollOwner(): Window | HTMLElement {
-  const canWindowScroll = (document.documentElement.scrollHeight - (window.innerHeight || 0)) > 1
-    || (document.body.scrollHeight - (window.innerHeight || 0)) > 1;
-  if (canWindowScroll) return window;
-  let deepest: HTMLElement = document.documentElement;
-  let maxH = 0;
-  for (const n of hosts) {
-    const el = n as HTMLElement;
-    const h = el.scrollHeight - el.clientHeight;
-    if (h > maxH) { maxH = h; deepest = el; }
-  }
-  return deepest;
-}
-
-/** 直接把页面滚到某个真实位置：只驱动当前真正的滚动宿主，避免双份 */
-function setScroll(y: number) {
-  const clamped = Math.min(maxScroll, Math.max(0, y));
-  const owner = jsScrollOwner ?? scrollOwner();
-  if (owner instanceof HTMLElement) {
-    if (owner.scrollTop !== clamped) owner.scrollTop = clamped;
-  } else if (window.scrollY !== clamped) {
-    window.scrollTo(0, clamped);
-  }
-  debug.scroll = Math.round(clamped);
-}
-
-/** 最多能滚多远：只统计真实滚动宿主的溢出量，不为短页/空页伪造虚假可滚距离 */
-function measureMax(): number {
-  const view = window.innerHeight || document.documentElement.clientHeight || 0;
-  let max = 0;
-  for (const n of hosts) {
-    const h = n.scrollHeight || 0;
-    const c = n.clientHeight || 0;
-    const visible = c > 0 ? Math.max(c, view) : view;
-    max = Math.max(max, Math.max(0, h - visible));
-  }
-  return max;
-}
-
-/** 实时滚动量：用内容层的视觉位置反推，比 scrollY 可靠（合成器滚动时它每帧更新） */
-function realScroll(): number {
-  const node = targets[0];
-  if (!node) return measureScroll();
-  const top = node.getBoundingClientRect().top;
-  debug.startTop = Math.round(startTop);
-  debug.realTop = Math.round(top);
-  return Math.min(maxScroll, Math.max(0, startScroll + (startTop - top)));
-}
-
-function visibleContents(): HTMLElement[] {
-  // 优先只找当前激活 Tab 下的 .page-content，避开隐藏面板与 getComputedStyle
-  const active = document.querySelector<HTMLElement>('.tab-panel.is-on .page-content');
-  if (active && active.getClientRects().length > 0) return [active];
-  const ok = (el: HTMLElement) => el.getClientRects().length > 0;
-  const page = Array.from(document.querySelectorAll<HTMLElement>('.page-content')).filter(ok);
-  return page.length ? page : Array.from(document.querySelectorAll<HTMLElement>('.page')).filter(ok);
-}
-
-/** 仅缓存目标节点与静止态 top，不急着升合成层（非边缘普通滚动不占用额外 GPU 层） */
-function captureTargets() {
-  if (targets.length) return;
-  targets = visibleContents();
-  if (!targets.length) return;
-  startTop = targets[0].getBoundingClientRect().top;
-}
-
-/** 真正即将触边拉伸或惯性撞边时才挂上 will-change: transform */
-function prepare() {
-  if (prepared) return;
-  captureTargets();
-  if (!targets.length) return;
-  for (const el of targets) el.style.setProperty('will-change', 'transform');
-  prepared = true;
-}
-
-/** 判断当前手势是否允许由橡皮筋接管：必须原生滚动尚未接管（cancelable）或已被成功阻断，严禁与合成器抢夺控制权 */
-export function canEngageEdgeDrag(cancelable: boolean, isNativeBlocked: boolean): boolean {
-  return cancelable || isNativeBlocked;
-}
-
-/** 拉出曲线：开方阻尼，越拉越沉，封顶 MAX_PULL（88px） */
-export function resistPull(over: number): number {
-  return Math.min(MAX_PULL, Math.sqrt(Math.max(0, over) * RESIST_K));
-}
-
-function resist(over: number): number {
-  return resistPull(over);
-}
-
-/** 把拉伸写进 transform；值完全没变就不碰样式 */
-function write(next: number) {
-  absPull = Math.abs(next);
-  if (next === lastWritten) return;
-  lastWritten = next;
-  const value = next ? `translate3d(0, ${next.toFixed(2)}px, 0)` : '';
-  for (const el of targets) el.style.setProperty('transform', value, 'important');
-  log();
-}
-
-function atEdge(direction: Edge, position: number): boolean {
-  return direction === 'top'
-    ? position <= EDGE_EPS
-    : maxScroll > EDGE_EPS && position >= maxScroll - EDGE_EPS;
-}
-
-function cancelFrame() {
-  if (frame) {
-    cancelAnimationFrame(frame);
-    frame = 0;
-  }
-}
-
-/** 手指还在屏幕上、推回原位：立刻归零（内容跟手），仅在原生已被阻断时才由 JS 接管后续滚动 */
-function handBack() {
-  cancelFrame();
-  for (const el of targets) {
-    el.style.setProperty('transition', 'none', 'important');
-    el.style.setProperty('transform', '', 'important');
-  }
-  edge = null;
-  absPull = 0;
-  lastWritten = Number.NaN;
-  released = true;
-  if (!nativeBlocked) {
-    jsScroll = false;
-    jsScrollOwner = null;
-    log();
-    return;
-  }
-  // v3.7.11：浏览器在本趟手势里被 preventDefault 过、归零后不会再接管滚动。
-  // 记下这一刻的手指位置和真实滚动位置，改由 JS 把后续位移 1:1 同步过去。
-  jsScrollAnchorY = lastY;
-  jsScrollBase = measureScroll();
-  jsScrollOwner = scrollOwner();
-  jsScroll = true;
-  log({ scroll: Math.round(jsScrollBase) });
-}
-
-/** 松手 / 惯性结束：沿回弹曲线归零，走完再彻底清掉内联样式 */
-function release(spring = REBOUND, cleanupMs = CLEANUP_MS) {
-  const list = targets;
-  const token = ++releaseToken;
-  cancelFrame();
-  edge = null;
-  absPull = 0;
-  lastWritten = Number.NaN;
-  jsScroll = false;
-  jsScrollOwner = null;
-  nativeBlocked = false;
-  lastMoveCancelable = true;
-  debug.mode = 'none';
-  log();
-  if (!list.length) return;
+function clearStyles(list: HTMLElement[]): void {
   for (const el of list) {
-    el.style.setProperty('transition', spring, 'important');
-    el.style.setProperty('transform', '', 'important');
+    el.style?.removeProperty('transform');
+    el.style?.removeProperty('transition');
+    el.style?.removeProperty('will-change');
   }
-  window.setTimeout(() => {
-    if (token !== releaseToken || edge) return;
-    for (const el of list) {
-      el.style.removeProperty('transition');
-      el.style.removeProperty('will-change');
-      el.style.removeProperty('transform');
-    }
-    if (list === targets) {
-      targets = [];
-      prepared = false;
-    }
-    log();
-  }, cleanupMs);
 }
 
-/** 无回弹地撤干净（普通滚动、touchcancel） */
-function cleanup() {
-  releaseToken += 1;
-  cancelFrame();
-  for (const el of targets) {
-    el.style.removeProperty('transition');
-    el.style.removeProperty('will-change');
-    el.style.removeProperty('transform');
-  }
-  targets = [];
-  prepared = false;
-  edge = null;
-  absPull = 0;
-  lastWritten = Number.NaN;
-  jsScroll = false;
-  jsScrollOwner = null;
-  nativeBlocked = false;
-  lastMoveCancelable = true;
-  moveDir = 0;
-  debug.mode = 'none';
-  log();
-}
+let activeDispose: (() => void) | null = null;
 
-/**
- * 拖拽热路径：由 rAF 调用，一帧最多算一次、写一次。
- * 触边之后一次布局都不读 —— 拉伸量只由手指相对触边零点的位移决定。
- * 场景 1（拉出）走开方阻尼，场景 2（回推）1:1 跟手。
- */
-function tick() {
-  frame = 0;
-  if (!touching || axis !== 'y') return;
-  if (keyboardOpen()) {
-    cleanup();
-    touching = false;
-    axis = null;
-    return;
+/** 挂载边缘橡皮筋（幂等单实例，返回 dispose；在组件 setup 内自动随卸载清理） */
+export function useContentBounce(): () => void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return () => {};
+  activeDispose?.();
+  activeDispose = null;
+
+  if (typeof document.querySelectorAll === 'function') {
+    clearStyles(Array.from(document.querySelectorAll<HTMLElement>('.page-content, .page')));
   }
 
-  const dy = lastY - startY;
-  const expected = startScroll - dy;
-  log({ dy: Math.round(dy), expected: Math.round(expected) });
+  let targets: HTMLElement[] = [];
+  let stylesPrepared = false;
+  let tracking = false;
+  let yielded = false;
+  let axis: AxisLock = null;
+  let edge: BounceEdge | null = null;
+  let activeMaxPull = BOUNCE_MAX_PULL;
+  let nativeBlocked = false;
+  let caughtFromAnim = false;
+  let jsScroll = false;
+  let jsScrollAnchorY = 0;
+  let jsScrollBase = 0;
+  let jsScrollMax = 0;
+  let jsScrollOwner: Window | HTMLElement | null = null;
+  let startEdgeState: EdgeState = { scrollable: false, atTop: true, atBottom: false };
+  let startX = 0;
+  let startY = 0;
+  let lastY = 0;
+  let startTarget: Element | null = null;
+  let currentOffset = 0;
+  let virtualPull = 0;
+  let lastPainted = Number.NaN;
+  let paintRaf = 0;
+  let reboundRaf = 0;
+  let inertiaRaf = 0;
+  let mode: BounceDebugSnapshot['mode'] = 'none';
+  let fling: FlingWatcher | null = null;
+  let flingToken = 0;
+  let flingTimer: ReturnType<typeof setTimeout> | 0 = 0;
+  const samples: VelocitySample[] = [];
 
-  // v3.7.11：橡皮筋归零后的空滑区。仅当原生滚动确实被 preventDefault 阻断时由 JS 1:1 同步，
-  // 绝不与浏览器原生滚动抢夺 scrollTop；两端边界均支持平滑再拉出，并重锚消除死区。
-  if (jsScroll) {
-    if (!nativeBlocked) {
-      jsScroll = false;
-      jsScrollOwner = null;
+  const debug: BounceDebugSnapshot = { edge: '', offset: 0, mode: 'none', targets: 0, speed: 0, peak: 0 };
+  (window as unknown as { __bounce?: BounceDebugSnapshot }).__bounce = debug;
+
+  const syncDebug = () => {
+    debug.edge = edge ?? '';
+    debug.offset = Math.round(Math.abs(currentOffset) * 10) / 10;
+    debug.mode = mode;
+    debug.targets = targets.length;
+  };
+
+  const cancelRafs = () => {
+    if (paintRaf) { cancelAnimationFrame(paintRaf); paintRaf = 0; }
+    if (reboundRaf) { cancelAnimationFrame(reboundRaf); reboundRaf = 0; }
+    if (inertiaRaf) { cancelAnimationFrame(inertiaRaf); inertiaRaf = 0; }
+  };
+
+  const stopFling = () => {
+    flingToken += 1;
+    fling = null;
+    if (flingTimer) {
+      clearTimeout(flingTimer);
+      flingTimer = 0;
+    }
+  };
+
+  function pushSample(y: number, eventTs?: number): void {
+    const rawT = typeof eventTs === 'number' && Number.isFinite(eventTs) && eventTs > 0 ? eventTs : nowMs();
+    const prevT = samples.length ? samples[samples.length - 1].t : 0;
+    const t = samples.length && rawT < prevT ? nowMs() : rawT;
+    samples.push({ y, t });
+    while (samples.length > 2 && t - samples[0].t > FLING_SAMPLE_WINDOW_MS) {
+      samples.shift();
+    }
+  }
+
+  function applyOffset(offset: number): void {
+    if (!targets.length) return;
+    if (offset === 0) {
+      clearStyles(targets);
+      stylesPrepared = false;
+      lastPainted = 0;
       return;
     }
-    const target = jsScrollBase + (jsScrollAnchorY - lastY);
-    const clamped = Math.min(maxScroll, Math.max(0, target));
-    const pullTopAgain = clamped <= EDGE_EPS && moveDir > 0;
-    const pullBottomAgain = maxScroll > EDGE_EPS && clamped >= maxScroll - EDGE_EPS && moveDir < 0;
-    if (pullTopAgain || pullBottomAgain) {
+    if (!stylesPrepared) {
+      for (const el of targets) {
+        el.style?.setProperty('will-change', 'transform');
+        el.style?.removeProperty('transition');
+      }
+      stylesPrepared = true;
+    }
+    if (offset === lastPainted) return;
+    lastPainted = offset;
+    const value = `translate3d(0, ${offset.toFixed(2)}px, 0)`;
+    for (const el of targets) el.style?.setProperty('transform', value, 'important');
+  }
+
+  function schedulePaint(): void {
+    if (paintRaf) return;
+    if (typeof requestAnimationFrame !== 'function') { applyOffset(currentOffset); return; }
+    paintRaf = requestAnimationFrame(() => { paintRaf = 0; applyOffset(currentOffset); });
+  }
+
+  function resetHard(): void {
+    stopFling();
+    cancelRafs();
+    clearStyles(targets);
+    targets = [];
+    stylesPrepared = false;
+    tracking = false;
+    yielded = false;
+    axis = null;
+    edge = null;
+    nativeBlocked = false;
+    caughtFromAnim = false;
+    jsScroll = false;
+    jsScrollOwner = null;
+    startTarget = null;
+    currentOffset = 0;
+    virtualPull = 0;
+    lastPainted = Number.NaN;
+    mode = 'none';
+    debug.speed = 0;
+    debug.peak = 0;
+    syncDebug();
+  }
+
+  /** 推回零点时若原生滚动已被 preventDefault 阻断，由 jsScroll 1:1 接管滚动并支持再触边重拉 */
+  function handBackToScroll(currentY: number): void {
+    cancelRafs();
+    clearStyles(targets);
+    stylesPrepared = false;
+    lastPainted = Number.NaN;
+    edge = null;
+    currentOffset = 0;
+    virtualPull = 0;
+    caughtFromAnim = false;
+    mode = 'none';
+
+    const snap = readScrollSnapshot(document);
+    const maxScroll = Math.max(0, snap.scrollHeight - snap.clientHeight);
+    if (nativeBlocked && maxScroll > SCROLLABLE_EPS) {
+      jsScroll = true;
+      jsScrollAnchorY = currentY;
+      jsScrollBase = snap.scrollTop;
+      jsScrollMax = maxScroll;
+      jsScrollOwner = snap.owner;
+    } else {
       jsScroll = false;
-      released = false;
-      prepare();
-      if (targets.length) {
-        edge = pullTopAgain ? 'top' : 'bottom';
-        anchorY = lastY;
-        lastOver = 0;
-        absPull = 0;
-        write(0);
-        log({ edgeY: Math.round(anchorY) });
+      jsScrollOwner = null;
+    }
+    syncDebug();
+  }
+
+  function commitDragDelta(event: TouchEvent, deltaY: number, currentY: number): void {
+    if (!edge) return;
+    if (event.cancelable !== false) {
+      event.preventDefault();
+      nativeBlocked = true;
+    }
+    const stepped = stepBounceOffset(currentOffset, virtualPull, edge, deltaY, activeMaxPull);
+    if (stepped.exited) {
+      // 刚离死区 offset=0 遇到 1px 轻微回抖时不误判退出，真正向内推过零点才交还滚动
+      if (currentOffset === 0 && Math.abs(deltaY) < 2) return;
+      handBackToScroll(currentY);
+      return;
+    }
+    currentOffset = stepped.offset;
+    virtualPull = stepped.virtualPull;
+    mode = 'drag';
+    schedulePaint();
+    syncDebug();
+  }
+
+  function startRebound(): void {
+    stopFling();
+    cancelRafs();
+    tracking = false;
+    yielded = false;
+    axis = null;
+    nativeBlocked = false;
+    caughtFromAnim = false;
+    jsScroll = false;
+    jsScrollOwner = null;
+    startTarget = null;
+    if (!targets.length || currentOffset === 0 || isGloballyBlocked() || prefersReducedMotion() || typeof requestAnimationFrame !== 'function') {
+      resetHard();
+      return;
+    }
+    const startOffset = currentOffset;
+    const duration = reboundDurationMs(Math.abs(startOffset));
+    let startedAt = nowMs();
+    let firstFrame = true;
+    mode = 'rebound';
+    syncDebug();
+
+    const step = (ts?: number) => {
+      reboundRaf = 0;
+      if (isGloballyBlocked() || prefersReducedMotion()) { resetHard(); return; }
+      const frameTime = typeof ts === 'number' && Number.isFinite(ts) ? ts : nowMs();
+      if (firstFrame) {
+        firstFrame = false;
+        if (frameTime < startedAt || frameTime - startedAt > 1000) startedAt = frameTime;
+      }
+      const next = computeReboundOffset(startOffset, Math.max(0, frameTime - startedAt), duration);
+      currentOffset = next;
+      if (next === 0) { resetHard(); return; }
+      applyOffset(next);
+      syncDebug();
+      reboundRaf = requestAnimationFrame(step);
+    };
+    reboundRaf = requestAnimationFrame(step);
+  }
+
+  /** 高速惯性撞墙动画：先用 135ms 二次缓出顺势压出弹性顶点，再无缝衔接临界阻尼回弹归零 */
+  function playWallHit(direction: BounceEdge, peak: number): void {
+    stopFling();
+    cancelRafs();
+    if (peak <= 0 || isGloballyBlocked() || prefersReducedMotion() || typeof requestAnimationFrame !== 'function') {
+      resetHard();
+      return;
+    }
+    const resolved = resolveBounceTargets(document);
+    if (!resolved.length) {
+      resetHard();
+      return;
+    }
+    targets = resolved;
+    edge = direction;
+    activeMaxPull = BOUNCE_MAX_PULL;
+    currentOffset = 0;
+    lastPainted = Number.NaN;
+    stylesPrepared = false;
+    mode = 'inertia';
+    debug.peak = Math.round(peak * 10) / 10;
+    syncDebug();
+
+    let startedAt = nowMs();
+    let firstFrame = true;
+    const rise = (ts?: number) => {
+      inertiaRaf = 0;
+      if (tracking || isGloballyBlocked() || prefersReducedMotion()) {
+        if (!tracking) resetHard();
+        return;
+      }
+      const frameTime = typeof ts === 'number' && Number.isFinite(ts) ? ts : nowMs();
+      if (firstFrame) {
+        firstFrame = false;
+        if (frameTime < startedAt || frameTime - startedAt > 1000) startedAt = frameTime;
+      }
+      const elapsed = Math.max(0, frameTime - startedAt);
+      const next = computeWallHitRiseOffset(direction, peak, elapsed, WALL_HIT_RISE_MS);
+      currentOffset = next;
+      applyOffset(next);
+      syncDebug();
+      if (elapsed >= WALL_HIT_RISE_MS) {
+        startRebound();
+        return;
+      }
+      inertiaRaf = requestAnimationFrame(rise);
+    };
+    inertiaRaf = requestAnimationFrame(rise);
+  }
+
+  /** passive scroll 监听检测高速惯性是否真正撞上顶墙或底墙（零 getBoundingClientRect） */
+  function checkFling(): void {
+    if (!fling || tracking) return;
+    if (isGloballyBlocked() || prefersReducedMotion()) {
+      stopFling();
+      return;
+    }
+    const now = nowMs();
+    if (now - fling.startedAt > FLING_WATCH_MS) {
+      stopFling();
+      return;
+    }
+    const snap = readScrollSnapshot(document);
+    const maxScroll = Math.max(0, snap.scrollHeight - snap.clientHeight);
+    if (maxScroll < WALL_HIT_MIN_SCROLLABLE_PX) {
+      stopFling();
+      return;
+    }
+    const pos = snap.scrollTop;
+    const dt = now - fling.lastAt;
+    if (dt >= 8 && dt <= 200) {
+      const instant = Math.abs(pos - fling.lastPos) / dt;
+      if (instant < 8) {
+        fling.prevSpeed = fling.recentSpeed;
+        fling.recentSpeed = instant;
+      }
+    }
+    fling.lastPos = pos;
+    fling.lastAt = now;
+
+    const edgeState = getScrollEdgeState(snap);
+    const hitWall = fling.edge === 'top' ? edgeState.atTop : edgeState.atBottom;
+    if (!hitWall) return;
+
+    const measured = Math.max(fling.recentSpeed, fling.prevSpeed);
+    const decayed = computeDecayedSpeed(fling.launchSpeed, now - fling.startedAt);
+    const impact = Math.min(fling.launchSpeed, measured > 0.02 ? measured : decayed);
+    const direction = fling.edge;
+    stopFling();
+    if (impact < FLING_IMPACT_MIN) return;
+    const peak = computeWallHitPeak(impact);
+    if (peak > 0) playWallHit(direction, peak);
+  }
+
+  function beginFling(speed: number): void {
+    stopFling();
+    const snap = readScrollSnapshot(document);
+    const maxScroll = Math.max(0, snap.scrollHeight - snap.clientHeight);
+    if (maxScroll < WALL_HIT_MIN_SCROLLABLE_PX) return;
+
+    const direction: BounceEdge = speed > 0 ? 'bottom' : 'top';
+    const token = ++flingToken;
+    const now = nowMs();
+    fling = {
+      edge: direction,
+      launchSpeed: Math.abs(speed),
+      startedAt: now,
+      lastPos: snap.scrollTop,
+      lastAt: now,
+      prevSpeed: 0,
+      recentSpeed: 0,
+      token
+    };
+    debug.speed = Math.round(Math.abs(speed) * 100) / 100;
+    flingTimer = globalThis.setTimeout(() => {
+      flingTimer = 0;
+      if (!fling || fling.token !== token) return;
+      checkFling();
+      if (fling && fling.token === token) stopFling();
+    }, FLING_WATCH_MS);
+    checkFling();
+  }
+
+  function engageFromEdge(event: TouchEvent, dy: number, initialPullPx: number, currentY: number): boolean {
+    if (!canEngageEdgeDrag(event.cancelable !== false, nativeBlocked)) return false;
+    if (hasConsumingNestedScroller(startTarget, dy)) return false;
+    const engagement = resolveBounceEngagement(getScrollEdgeState(readScrollSnapshot(document)), dy);
+    const resolved = engagement ? resolveBounceTargets(document) : [];
+    if (!engagement || !resolved.length) return false;
+    targets = resolved;
+    edge = engagement.edge;
+    activeMaxPull = engagement.maxPull;
+    virtualPull = 0;
+    currentOffset = 0;
+    const sign = edge === 'top' ? 1 : -1;
+    commitDragDelta(event, sign * Math.max(0, initialPullPx), currentY);
+    return true;
+  }
+
+  function onTouchStart(event: TouchEvent): void {
+    stopFling();
+    if (!event.touches || event.touches.length !== 1) {
+      if (currentOffset !== 0) startRebound();
+      else tracking = false;
+      return;
+    }
+    if (isGloballyBlocked() || prefersReducedMotion()) { resetHard(); return; }
+    const hit = resolveTouchTarget(event);
+    if (matchesExempt(hit)) {
+      if (currentOffset !== 0) startRebound();
+      tracking = false;
+      yielded = true;
+      return;
+    }
+
+    const touch = event.touches[0];
+    // 回弹或撞墙动画中途再按住：立刻冻结 rAF 并在当前位移无缝接管，绝不闪跳归零
+    if ((reboundRaf || inertiaRaf) && currentOffset !== 0 && targets.length > 0) {
+      cancelRafs();
+      edge = currentOffset > 0 ? 'top' : 'bottom';
+      virtualPull = invertDampPull(Math.abs(currentOffset), activeMaxPull);
+      caughtFromAnim = true;
+      mode = 'drag';
+    } else {
+      if (currentOffset !== 0 || targets.length > 0) resetHard();
+      caughtFromAnim = false;
+    }
+
+    startEdgeState = getScrollEdgeState(readScrollSnapshot(document));
+    startX = touch.clientX;
+    startY = lastY = touch.clientY;
+    startTarget = hit;
+    tracking = true;
+    yielded = false;
+    axis = null;
+    nativeBlocked = false;
+    jsScroll = false;
+    jsScrollOwner = null;
+    samples.length = 0;
+    pushSample(touch.clientY, event.timeStamp);
+    syncDebug();
+  }
+
+  function onTouchMove(event: TouchEvent): void {
+    if (!tracking || yielded) return;
+    if (isGloballyBlocked() || prefersReducedMotion()) { resetHard(); return; }
+    if (!event.touches || event.touches.length !== 1) { startRebound(); return; }
+
+    const { clientX: x, clientY: y } = event.touches[0];
+    const deltaY = y - lastY;
+    lastY = y;
+    pushSample(y, event.timeStamp);
+
+    const dx = x - startX;
+    const dy = y - startY;
+
+    if (axis === null) {
+      // 动画中途接管：2px 微位移即刻锁纵向并防原生抢夺，同时横滑仍能干净让权
+      if (caughtFromAnim && edge && currentOffset !== 0) {
+        const absX = Math.abs(dx);
+        const absY = Math.abs(dy);
+        if (absX >= AXIS_DEADZONE_PX && absX > absY) {
+          axis = 'x';
+          yielded = true;
+          tracking = false;
+          startRebound();
+          return;
+        }
+        if (absY >= 2 && absY >= absX) {
+          axis = 'y';
+          commitDragDelta(event, dy, y);
+          return;
+        }
+        return;
+      }
+
+      // 关键真机修复：已站在顶/底边界且明确向边界外拉 >= 3px 时抢先 preventDefault，
+      // 避免高刷高 DPR WebView 在越过 6px 死区前先将 cancelable 置 false 导致第二次下拉哑火。
+      const outwardAtStart = (startEdgeState.atTop && dy >= PRE_PREVENT_SLOP_PX)
+        || (startEdgeState.scrollable && startEdgeState.atBottom && dy <= -PRE_PREVENT_SLOP_PX);
+      if (
+        outwardAtStart
+        && Math.abs(dy) > Math.abs(dx) * 1.2
+        && event.cancelable !== false
+        && !hasConsumingNestedScroller(startTarget, dy)
+      ) {
+        event.preventDefault();
+        nativeBlocked = true;
+      }
+
+      const locked = resolveAxisLock(dx, dy, AXIS_DEADZONE_PX);
+      if (!locked) return;
+      axis = locked;
+      if (axis === 'x') {
+        yielded = true;
+        tracking = false;
+        if (currentOffset !== 0) startRebound();
+        return;
+      }
+
+      const engaged = engageFromEdge(event, dy, Math.max(0, Math.abs(dy) - AXIS_DEADZONE_PX), y);
+      if (!engaged && !canEngageEdgeDrag(event.cancelable !== false, nativeBlocked)) {
+        // 原生合成器已接管中段滚动：不再尝试拖拽接管，继续采集速度供抬手撞墙回弹使用
+        return;
       }
       return;
     }
-    if (target !== clamped) {
-      jsScrollBase = clamped;
-      jsScrollAnchorY = lastY;
+
+    if (axis !== 'y') return;
+
+    // 推回原位后的轻量 jsScroll 接续：同步滚动并在重新触顶/触底时无缝再次拉出
+    if (jsScroll && nativeBlocked && jsScrollOwner) {
+      if (event.cancelable !== false) event.preventDefault();
+      const targetScroll = jsScrollBase + (jsScrollAnchorY - y);
+      const clamped = Math.min(jsScrollMax, Math.max(0, targetScroll));
+      applyScrollToHost(jsScrollOwner, clamped, jsScrollMax);
+      const atTopAgain = clamped <= 2.5 && deltaY > 0;
+      const atBottomAgain = jsScrollMax > SCROLLABLE_EPS && clamped >= jsScrollMax - 2.5 && deltaY < 0;
+      if (atTopAgain || atBottomAgain) {
+        jsScroll = false;
+        engageFromEdge(event, deltaY, Math.abs(deltaY), y);
+      } else if (targetScroll !== clamped) {
+        jsScrollBase = clamped;
+        jsScrollAnchorY = y;
+      }
+      return;
     }
-    setScroll(clamped);
-    debug.mode = 'js-scroll';
-    log({ scroll: Math.round(clamped) });
-    return;
-  }
 
-  if (!edge) {
-    // 原生合成器已接管本趟滚动时（cancelable=false 且未阻断过原生），绝不半路插入 transform 抢手势
-    if (!canEngageEdgeDrag(lastMoveCancelable, nativeBlocked)) return;
-    // 还没到边：先按推算位置 + 手指方向快速过滤。
-    // 非边缘阶段、或虽在边缘附近但正顺着可滚方向离开边界时，绝不触发 getBoundingClientRect()！
-    const pullingDown = moveDir > 0 || lastY > prevY;
-    const pullingUp = moveDir < 0 || lastY < prevY;
-    const nearTop = expected < EDGE_NEAR && pullingDown;
-    const nearBottom = maxScroll > EDGE_EPS && expected > maxScroll - EDGE_NEAR && pullingUp;
-    if (!nearTop && !nearBottom) return;
-    if (!targets.length) captureTargets();
-    const position = realScroll();
-    log({ scroll: Math.round(position) });
-    let dir: Edge | null = position <= EDGE_EPS
-      ? 'top'
-      : maxScroll > EDGE_EPS && position >= maxScroll - EDGE_EPS ? 'bottom' : null;
-
-    // 方向闸门：到边不等于要拉伸，手指必须正朝「边界外」拉才算。
-    if (dir === 'top' && !pullingDown) dir = null;
-    if (dir === 'bottom' && !pullingUp) dir = null;
-    if (!dir) return;
-    prepare();
-    if (!targets.length) return;
-    edge = dir;
-    anchorY = lastY;
-    lastOver = 0;
-    // 重新接管：上一段手势可能已交还滚动（released=true），现在手指又拉出了
-    // 新的橡皮筋，必须复位，否则抬手时 wasPulling=false 会走无动画清理。
-    released = false;
-    write(0);
-    log({ edgeY: Math.round(anchorY) });
-    return;
-  }
-
-  // 已触边：over 是手指越过零点的距离，正数表示往外拉的方向
-  const over = edge === 'top' ? lastY - anchorY : anchorY - lastY;
-  log({ over: Math.round(over) });
-  if (over <= 0) {
-    // 手指推回零点以内：交还滚动，之后的移动交给浏览器（场景 2 的收尾）
-    handBack();
-    return;
-  }
-
-  const delta = over - lastOver;
-  lastOver = over;
-  const sign = edge === 'top' ? 1 : -1;
-  if (delta >= 0) {
-    // 拉出（场景 1）：按增量累计、不越过开方上限。推回一点再拉出不会从当前值跳到曲线值
-    absPull = Math.min(resist(over), absPull + delta);
-  } else {
-    // 回推（场景 2）：手指走多少内容退多少，1:1 跟手，不套曲线
-    absPull = Math.max(0, absPull + delta);
-  }
-  write(sign * absPull);
-}
-
-/**
- * 橡皮筋期间挡住原生滚动（必须 passive:false 且只给这一个 listener）。
- * 一旦合成器开始滚，touchmove 的 cancelable 会变 false，所以要在触边前
- * 抢先挡住「朝边界外拉」的第一帧；已经触边则一律挡住。
- */
-function blockNativeScroll(event: TouchEvent) {
-  if (!touching) return;
-  if (!event.cancelable) {
-    lastMoveCancelable = false;
-    return;
-  }
-  // jsScroll 阶段由 JS 单独驱动滚动，继续挡住原生，避免双份位移
-  if (jsScroll && nativeBlocked) {
-    event.preventDefault();
-    return;
-  }
-  if (released) return;
-  if (edge) {
-    event.preventDefault();
-    nativeBlocked = true;
-    return;
-  }
-  if (axis !== 'y') return;
-  const dy = lastY - startY;
-  if ((startScroll <= EDGE_EPS && dy > 0)
-    || (maxScroll > EDGE_EPS && startScroll >= maxScroll - EDGE_EPS && dy < 0)) {
-    event.preventDefault();
-    nativeBlocked = true;
-  }
-}
-
-function pushSample(y: number, t: number) {
-  samples.push({ y, t });
-  while (samples.length > 2 && t - samples[0].t > 140) samples.shift();
-}
-
-/** 抬手速度 px/ms，正数代表内容继续往下滚（朝底部） */
-function releaseSpeed(): number {
-  if (samples.length < 2) return 0;
-  const first = samples[0];
-  const last = samples[samples.length - 1];
-  const dt = last.t - first.t;
-  if (dt < 12 || dt > 220) return 0;
-  return (first.y - last.y) / dt;
-}
-
-function stopFling() {
-  flingToken += 1;
-  fling = null;
-  if (flingTimer) {
-    clearTimeout(flingTimer);
-    flingTimer = 0;
-  }
-}
-
-/**
- * 场景 4：惯性撞边。先看页面是不是已经贴在目标边，是就立刻弹；
- * 否则监听 scroll，等惯性真的撞到边界那一下再补回弹（不预测、不提前）。
- */
-function checkFling() {
-  if (!fling || touching) return;
-  const now = performance.now();
-  if (now - fling.startedAt > FLING_WATCH_MS) {
-    stopFling();
-    cleanup();
-    return;
-  }
-  const position = measureScroll();
-  log({ scroll: Math.round(position), at: atEdge(fling.edge, position) ? fling.edge : '' });
-
-  // 实测撞边速度：两次滚动事件的位移 / 时间，比指数模型准
-  const dt = now - fling.lastAt;
-  if (dt >= 8 && dt <= 200) {
-    const instant = Math.abs(position - fling.lastPos) / dt;
-    if (instant < 8 && instant > fling.impact) fling.impact = instant;
-  }
-  fling.lastPos = position;
-  fling.lastAt = now;
-
-  if (!atEdge(fling.edge, position)) return;
-
-  const decayed = fling.speed * Math.exp(-(now - fling.startedAt) / FLING_TAU);
-  const impact = Math.min(fling.speed, fling.impact > 0.02 ? fling.impact : decayed);
-  const direction = fling.edge;
-  stopFling();
-  if (impact < FLING_IMPACT_MIN) {
-    cleanup();
-    return;
-  }
-  playInertia(direction, impact);
-}
-
-/** 场景 4 的动画：先顺着手感顶出去一段，再交给回弹曲线收回 */
-function playInertia(direction: Edge, speed: number) {
-  prepare();
-  if (!targets.length) return;
-  const peak = Math.min(INERTIA_MAX, Math.max(INERTIA_MIN, speed * INERTIA_GAIN));
-  const sign = direction === 'top' ? 1 : -1;
-  const startedAt = performance.now();
-  for (const el of targets) {
-    el.style.setProperty('transition', 'none', 'important');
-    el.style.setProperty('will-change', 'transform');
-  }
-  lastWritten = Number.NaN;
-  debug.mode = 'inertia';
-  log({ peak: Math.round(peak * 10) / 10 });
-
-  const step = (now: number) => {
-    const t = Math.min(1, Math.max(0, (now - startedAt) / INERTIA_RISE_MS));
-    const eased = 1 - Math.pow(1 - t, 2); // 起手快、临近顶点收住，像惯性顶出去
-    write(sign * peak * eased);
-    if (t < 1) {
-      frame = requestAnimationFrame(step);
-    } else {
-      frame = 0;
-      release(SNAP);
+    if (edge) {
+      commitDragDelta(event, deltaY, y);
+      return;
     }
-  };
-  frame = requestAnimationFrame(step);
-}
 
-function beginFling(speed: number) {
-  const direction: Edge = speed > 0 ? 'bottom' : 'top';
-  const token = ++flingToken;
-  const now = performance.now();
-  fling = {
-    edge: direction,
-    speed: Math.abs(speed),
-    startedAt: now,
-    lastPos: measureScroll(),
-    lastAt: now,
-    impact: 0,
-    token
-  };
-  log({ speed: Math.round(Math.abs(speed) * 100) / 100 });
-  // 短定时器兜底：部分 WebView 里 scroll 事件冒不到 document
-  flingTimer = window.setTimeout(() => {
-    flingTimer = 0;
-    if (!fling || fling.token !== token) return;
-    checkFling();
-    if (fling && fling.token === token) stopFling();
-  }, FLING_WATCH_MS);
-  checkFling();
-}
+    // 尚未触边但事件仍可取消（例如从靠近边界处缓慢滑入顶/底）：实时尝试衔接边界拉伸
+    if (canEngageEdgeDrag(event.cancelable !== false, nativeBlocked) && deltaY !== 0) {
+      engageFromEdge(event, deltaY, Math.abs(deltaY), y);
+    }
+  }
 
-/* ── 事件 ─────────────────────────────────────────────── */
-
-function onTouchStart(event: TouchEvent) {
-  stopFling();
-  cleanup();
-  // 这里运行在 document 捕获阶段，早于球体与浮层自身监听；必须先识别并整趟退出，
-  // 否则后面的页面滚动/回弹状态已经建立，浮层再 stopPropagation 也来不及。
-  if (
-    !event.touches
-    || event.touches.length !== 1
-    || isScrollLocked()
-    || isExemptTouch(event)
-    || keyboardOpen()
-    || isTurning()
-    || prefersReducedMotion()
-  ) {
-    touching = false;
+  function onTouchEnd(): void {
+    const endedAxis = axis;
+    const wasJsScroll = jsScroll;
+    const wasTracking = tracking;
+    tracking = false;
     axis = null;
-    return;
-  }
-  const p = event.touches[0];
-  const hit = (typeof document.elementFromPoint === 'function'
-    ? document.elementFromPoint(p.clientX, p.clientY)
-    : null) || toElement(event.target);
-  if (isInsideInnerVerticalScroller(hit)) {
-    touching = false;
-    axis = null;
-    return;
-  }
-  buildHosts();
-  const max = measureMax();
-  // 内容不满一屏就没有「撞到边界」这回事
-  if (max <= AXIS_SLOP) {
-    touching = false;
-    return;
-  }
-  touching = true;
-  startX = p.clientX;
-  startY = lastY = prevY = p.clientY;
-  moveDir = 0;
-  axis = null;
-  released = false;
-  nativeBlocked = false;
-  lastMoveCancelable = true;
-  startScroll = measureScroll();
-  maxScroll = max;
-  // 在静止的 touchstart 阶段只记录目标节点与初始 top，不挂 will-change，
-  // 从而让普通中段滚动零 getBoundingClientRect()、零多余合成层开销。
-  captureTargets();
-  samples.length = 0;
-  pushSample(p.clientY, event.timeStamp);
-  log({ max: Math.round(max), scroll: Math.round(startScroll) });
-}
 
-function onTouchMove(event: TouchEvent) {
-  if (!touching) return;
-  if (event.touches.length !== 1) {
-    if (edge) release();
-    touching = false;
-    return;
-  }
-  const p = event.touches[0];
-  lastMoveCancelable = event.cancelable !== false;
-  // prevY 保留本帧之前的手指位置，moveDir 记录最近一次非零移动方向
-  prevY = lastY;
-  lastY = p.clientY;
-  if (lastY > prevY) moveDir = 1;
-  else if (lastY < prevY) moveDir = -1;
-  pushSample(lastY, event.timeStamp);
+    if (!wasTracking && currentOffset === 0) return;
+    if (isGloballyBlocked()) {
+      resetHard();
+      return;
+    }
+    if (currentOffset !== 0) {
+      startRebound();
+      return;
+    }
+    if (wasJsScroll) {
+      resetHard();
+      return;
+    }
 
-  if (axis === null) {
-    const dx = p.clientX - startX;
-    const dy = lastY - startY;
-    if (Math.abs(dx) < AXIS_SLOP && Math.abs(dy) < AXIS_SLOP) return;
-    // 横滑交给滑块 / 热力图等横向滚动容器，绝不插手
-    axis = Math.abs(dy) >= Math.abs(dx) ? 'y' : 'x';
-  }
-  if (axis !== 'y') return;
-  // 非橡皮筋态下，若推算离边界尚远或正朝可滚方向移动，跳过 rAF 调度与布局读取
-  if (!edge && !jsScroll) {
-    const expected = startScroll - (lastY - startY);
-    const mayHitTop = expected < EDGE_NEAR && moveDir > 0;
-    const mayHitBottom = maxScroll > EDGE_EPS && expected > maxScroll - EDGE_NEAR && moveDir < 0;
-    if (!mayHitTop && !mayHitBottom) return;
-  }
-  // 一帧只算一次、写一次：和渲染同一拍
-  if (!frame) frame = requestAnimationFrame(tick);
-}
-
-function onTouchEnd() {
-  if (!touching) return;
-  // 把 touchend 前最后一段位移补上，别丢最后几像素
-  if (axis === 'y' && frame) {
-    cancelFrame();
-    tick();
-  }
-  const wasPulling = !!edge && !released;
-  const wasJsScroll = jsScroll;
-  const speed = axis === 'y' ? releaseSpeed() : 0;
-  const endedAxis = axis;
-  touching = false;
-  axis = null;
-
-  // jsScroll 是 JS 手动滚动，抬手后没有原生惯性可观察；直接干净收尾，
-  // 别走 beginFling 空转（否则 1.6s 内偶发 scroll 事件可能误触发撞边回弹）
-  if (wasJsScroll) {
-    cleanup();
-    return;
-  }
-  if (wasPulling) {
-    // 场景 3：手指还在拉伸状态就松开了 → 直接回弹
-    release();
-    return;
-  }
-  if (endedAxis === 'y' && Math.abs(speed) >= FLING_MIN) {
-    // 场景 4：交给惯性观察
-    beginFling(speed);
-    return;
-  }
-  cleanup();
-}
-
-function onTouchCancel() {
-  touching = false;
-  axis = null;
-  stopFling();
-  if (edge) release();
-  else cleanup();
-}
-
-function onScroll() {
-  if (fling && !touching && !keyboardOpen() && !isScrollLocked()) checkFling();
-}
-
-export function useContentBounce(): void {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  if (installedCleanup) {
-    installedCleanup();
-    installedCleanup = null;
-  }
-  stopFling();
-  cleanup();
-  if (typeof document.querySelectorAll === 'function') {
-    const stale = document.querySelectorAll<HTMLElement>('.page-content, .page');
-    for (const el of stale) {
-      el.style?.removeProperty('transition');
-      el.style?.removeProperty('will-change');
-      el.style?.removeProperty('transform');
+    const speed = endedAxis === 'y' ? computeReleaseVelocity(samples) : 0;
+    const hasFling = endedAxis === 'y' && !prefersReducedMotion() && Math.abs(speed) >= FLING_MIN_SPEED;
+    resetHard();
+    if (hasFling) {
+      beginFling(speed);
     }
   }
-  (window as unknown as { __bounce?: typeof debug }).__bounce = debug;
-  const passive: AddEventListenerOptions = { passive: true, capture: true };
-  const active: AddEventListenerOptions = { passive: false, capture: true };
-  document.addEventListener('touchstart', onTouchStart, passive);
-  document.addEventListener('touchmove', onTouchMove, passive);
-  document.addEventListener('touchend', onTouchEnd, passive);
-  document.addEventListener('touchcancel', onTouchCancel, passive);
-  document.addEventListener('scroll', onScroll, passive);
-  // 只有这一个 listener 需要 passive:false，且逻辑仍在上面 passive 的那个里
-  document.addEventListener('touchmove', blockNativeScroll, active);
 
-  installedCleanup = () => {
+  function onTouchCancel(): void {
     stopFling();
-    cleanup();
+    if (!isGloballyBlocked() && currentOffset !== 0) startRebound();
+    else resetHard();
+  }
+
+  const onScroll = () => { if (fling && !tracking) checkFling(); };
+  const onVisibilityChange = () => { if (document.visibilityState === 'hidden') resetHard(); };
+  const passiveCapture: AddEventListenerOptions = { passive: true, capture: true };
+  const activeCapture: AddEventListenerOptions = { passive: false, capture: true };
+
+  document.addEventListener('touchstart', onTouchStart, passiveCapture);
+  document.addEventListener('touchmove', onTouchMove, activeCapture);
+  document.addEventListener('touchend', onTouchEnd, passiveCapture);
+  document.addEventListener('touchcancel', onTouchCancel, passiveCapture);
+  document.addEventListener('scroll', onScroll, passiveCapture);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener?.('scroll', onScroll, { passive: true });
+  window.addEventListener?.('pagehide', resetHard);
+  window.addEventListener?.('hashchange', resetHard);
+  window.addEventListener?.('popstate', resetHard);
+
+  let disposed = false;
+  const dispose = (): void => {
+    if (disposed) return;
+    disposed = true;
+    resetHard();
     document.removeEventListener('touchstart', onTouchStart, true);
     document.removeEventListener('touchmove', onTouchMove, true);
     document.removeEventListener('touchend', onTouchEnd, true);
     document.removeEventListener('touchcancel', onTouchCancel, true);
     document.removeEventListener('scroll', onScroll, true);
-    document.removeEventListener('touchmove', blockNativeScroll, true);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener?.('scroll', onScroll);
+    window.removeEventListener?.('pagehide', resetHard);
+    window.removeEventListener?.('hashchange', resetHard);
+    window.removeEventListener?.('popstate', resetHard);
+    if (activeDispose === dispose) activeDispose = null;
   };
+
+  activeDispose = dispose;
+  if (getCurrentInstance()) {
+    onBeforeUnmount(dispose);
+    onUnmounted(dispose);
+  }
+  return dispose;
 }
