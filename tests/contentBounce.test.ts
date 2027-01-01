@@ -3,13 +3,23 @@ import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AXIS_DEADZONE_PX,
+  BOTTOM_EDGE_EPS,
   BOUNCE_MAX_PULL,
   BOUNCE_SHORT_MAX_PULL,
+  FLING_IMPACT_MIN,
+  FLING_MIN_SPEED,
   REBOUND_MAX_MS,
   REBOUND_MIN_MS,
+  TOP_EDGE_EPS,
+  WALL_HIT_MAX_PX,
+  WALL_HIT_MIN_PX,
   canEngageEdgeDrag,
   canScrollerConsumeDelta,
+  computeDecayedSpeed,
   computeReboundOffset,
+  computeReleaseVelocity,
+  computeWallHitPeak,
+  computeWallHitRiseOffset,
   dampPull,
   getScrollEdgeState,
   invertDampPull,
@@ -225,7 +235,9 @@ function createBounceHarness(opts: HarnessOptions = {}) {
     removeEventListener: (type: string, fn: (e: any) => void) => {
       const idx = winListeners.findIndex((l) => l.type === type && l.fn === fn);
       if (idx >= 0) winListeners.splice(idx, 1);
-    }
+    },
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis)
   };
 
   (globalThis as any).document = {
@@ -372,27 +384,28 @@ describe('Phase A3-4b-3 bouncePhysics pure math & gesture rules', () => {
     expect(AXIS_DEADZONE_PX).toBeGreaterThanOrEqual(6);
     expect(AXIS_DEADZONE_PX).toBeLessThanOrEqual(8);
     expect(resolveAxisLock(0, 0)).toBeNull();
-    expect(resolveAxisLock(6, 5)).toBeNull();
-    expect(resolveAxisLock(-6.9, 6.9)).toBeNull();
+    expect(resolveAxisLock(5, 4)).toBeNull();
+    expect(resolveAxisLock(-5.9, 5.9)).toBeNull();
     expect(resolveAxisLock(8, 7)).toBe('x');
     expect(resolveAxisLock(-12, 4)).toBe('x');
-    expect(resolveAxisLock(7, 8)).toBe('y');
-    expect(resolveAxisLock(7, 7)).toBe('y');
+    expect(resolveAxisLock(6, 7)).toBe('y');
+    expect(resolveAxisLock(6, 6)).toBe('y');
   });
 
-  it('3. 顶/底滚动边界精确判定与短页防底部露馅策略', () => {
-    // 顶部容差 <= 0.5
+  it('3. 顶/底滚动边界精确判定（兼容高 DPR 浮点残留）与短页防底部露馅策略', () => {
+    // 顶部容差 <= TOP_EDGE_EPS (2.5px，覆盖 DPR=3 亚像素残留)
     expect(getScrollEdgeState({ scrollTop: 0, clientHeight: 800, scrollHeight: 1600 })).toEqual({
       scrollable: true,
       atTop: true,
       atBottom: false
     });
-    expect(getScrollEdgeState({ scrollTop: 0.5, clientHeight: 800, scrollHeight: 1600 }).atTop).toBe(true);
-    expect(getScrollEdgeState({ scrollTop: 0.6, clientHeight: 800, scrollHeight: 1600 }).atTop).toBe(false);
+    expect(getScrollEdgeState({ scrollTop: 1.5, clientHeight: 800, scrollHeight: 1600 }).atTop).toBe(true);
+    expect(getScrollEdgeState({ scrollTop: TOP_EDGE_EPS, clientHeight: 800, scrollHeight: 1600 }).atTop).toBe(true);
+    expect(getScrollEdgeState({ scrollTop: TOP_EDGE_EPS + 0.5, clientHeight: 800, scrollHeight: 1600 }).atTop).toBe(false);
 
-    // 底部容差 scrollTop + clientHeight >= scrollHeight - 1.5
-    expect(getScrollEdgeState({ scrollTop: 798.5, clientHeight: 800, scrollHeight: 1600 }).atBottom).toBe(true);
-    expect(getScrollEdgeState({ scrollTop: 798.4, clientHeight: 800, scrollHeight: 1600 }).atBottom).toBe(false);
+    // 底部容差 scrollTop + clientHeight >= scrollHeight - BOTTOM_EDGE_EPS
+    expect(getScrollEdgeState({ scrollTop: 800 - BOTTOM_EDGE_EPS, clientHeight: 800, scrollHeight: 1600 }).atBottom).toBe(true);
+    expect(getScrollEdgeState({ scrollTop: 800 - BOTTOM_EDGE_EPS - 0.5, clientHeight: 800, scrollHeight: 1600 }).atBottom).toBe(false);
 
     // 可滚页顶/底双向接入，中段返回 null
     const mid = getScrollEdgeState({ scrollTop: 300, clientHeight: 800, scrollHeight: 1600 });
@@ -517,9 +530,10 @@ describe('Phase A3-4b-3 useContentBounce DOM, gestures & lifecycle', () => {
       const preventDefault = vi.fn();
 
       hTop.emitDoc('touchstart', { touches: [{ clientX: 160, clientY: 200 }], target: hTop.content });
-      // 死区内不触发
-      hTop.emitDoc('touchmove', { touches: [{ clientX: 160, clientY: 205 }], cancelable: true, preventDefault });
+      // 微小抖动（< 3px）不触发也不写入 transform
+      hTop.emitDoc('touchmove', { touches: [{ clientX: 160, clientY: 202 }], cancelable: true, preventDefault });
       expect(preventDefault).not.toHaveBeenCalled();
+      expect(hTop.content.style.transform).toBe('');
 
       // 越过死区向下拉
       hTop.emitDoc('touchmove', { touches: [{ clientX: 160, clientY: 280 }], cancelable: true, preventDefault });
@@ -799,8 +813,8 @@ describe('Phase A3-4b-3 useContentBounce DOM, gestures & lifecycle', () => {
     const h = createBounceHarness({ scrollTop: 0, clientHeight: 800, scrollHeight: 1600 });
     try {
       const dispose = useContentBounce();
-      expect(h.docListeners.length).toBe(5);
-      expect(h.winListeners.length).toBe(3);
+      expect(h.docListeners.length).toBe(6);
+      expect(h.winListeners.length).toBe(4);
 
       // 拉出后触发页面隐藏（visibilitychange: hidden）立即清零
       const pd = vi.fn();
@@ -866,5 +880,155 @@ describe('Phase A3-4b-3 useContentBounce DOM, gestures & lifecycle', () => {
     expect(appSrc).toContain('onUnmounted');
     expect(appSrc).toContain('unmountContentBounce');
     expect(glassCardSrc).toContain('data-no-bounce');
+  });
+
+  it('14. 连续 10 次顶下拉与连续 10 次底上拉零哑火（含高 DPR 亚像素残留与慢速多步拉动）', () => {
+    // 顶部连续 10 次（含 scrollTop=1.5px 浮点残留）
+    const hTop = createBounceHarness({ scrollTop: 1.5, clientHeight: 800, scrollHeight: 1600 });
+    try {
+      const dispose = useContentBounce();
+      for (let round = 1; round <= 10; round++) {
+        const pd = vi.fn();
+        hTop.emitDoc('touchstart', { touches: [{ clientX: 180, clientY: 220 }], target: hTop.content, timeStamp: round * 1000 });
+        // 模拟真实高刷手机小步缓慢下拉（每步 2px，测试 3px 抢先 preventDefault 不被系统吞掉）
+        for (let step = 1; step <= 25; step++) {
+          hTop.emitDoc('touchmove', {
+            touches: [{ clientX: 180, clientY: 220 + step * 2 }],
+            cancelable: true,
+            preventDefault: pd,
+            timeStamp: round * 1000 + step * 8
+          });
+        }
+        hTop.stepRaf(16);
+        const y = parseTranslateY(hTop.content.style.transform);
+        expect(y, `top pull #${round} must engage`).toBeGreaterThan(5);
+        expect(pd, `top pull #${round} must preventDefault`).toHaveBeenCalled();
+
+        hTop.emitDoc('touchend', {});
+        hTop.flushAllRaf(120);
+        expect(hTop.content.style.hasAnyBounceProp(), `top pull #${round} must clear styles`).toBe(false);
+      }
+      dispose();
+    } finally {
+      hTop.restore();
+    }
+
+    // 底部连续 10 次（含距底 1.5px 浮点残留）
+    const hBot = createBounceHarness({ scrollTop: 798.5, clientHeight: 800, scrollHeight: 1600 });
+    try {
+      const dispose = useContentBounce();
+      for (let round = 1; round <= 10; round++) {
+        const pd = vi.fn();
+        hBot.emitDoc('touchstart', { touches: [{ clientX: 180, clientY: 600 }], target: hBot.content, timeStamp: round * 1000 });
+        for (let step = 1; step <= 25; step++) {
+          hBot.emitDoc('touchmove', {
+            touches: [{ clientX: 180, clientY: 600 - step * 2 }],
+            cancelable: true,
+            preventDefault: pd,
+            timeStamp: round * 1000 + step * 8
+          });
+        }
+        hBot.stepRaf(16);
+        const y = parseTranslateY(hBot.content.style.transform);
+        expect(y, `bottom pull #${round} must engage negatively`).toBeLessThan(-5);
+        expect(pd, `bottom pull #${round} must preventDefault`).toHaveBeenCalled();
+
+        hBot.emitDoc('touchend', {});
+        hBot.flushAllRaf(120);
+        expect(hBot.content.style.hasAnyBounceProp(), `bottom pull #${round} must clear styles`).toBe(false);
+      }
+      dispose();
+    } finally {
+      hBot.restore();
+    }
+  });
+
+  it('15. 高速惯性撞顶墙/撞底墙按速度成比例触发弹性回弹，低速与短页绝不误触且归位清空样式', () => {
+    // 纯函数验证：速度采样、衰减、撞墙深度随速度单调递增且钳制在 [WALL_HIT_MIN_PX, WALL_HIT_MAX_PX]
+    expect(computeReleaseVelocity([{ y: 500, t: 100 }, { y: 380, t: 160 }])).toBeCloseTo(2.0, 4);
+    expect(computeReleaseVelocity([{ y: 200, t: 100 }, { y: 320, t: 160 }])).toBeCloseTo(-2.0, 4);
+    expect(computeDecayedSpeed(2.0, 0)).toBe(2.0);
+    expect(computeDecayedSpeed(2.0, 260)).toBeLessThan(1.0);
+    expect(computeWallHitPeak(FLING_IMPACT_MIN - 0.02)).toBe(0);
+
+    const slowPeak = computeWallHitPeak(0.35);
+    const midPeak = computeWallHitPeak(1.0);
+    const fastPeak = computeWallHitPeak(2.5);
+    expect(slowPeak).toBeGreaterThanOrEqual(WALL_HIT_MIN_PX);
+    expect(midPeak).toBeGreaterThan(slowPeak);
+    expect(fastPeak).toBeGreaterThan(midPeak);
+    expect(fastPeak).toBeLessThanOrEqual(WALL_HIT_MAX_PX);
+    expect(computeWallHitRiseOffset('top', 40, 135, 135)).toBeCloseTo(40, 4);
+    expect(computeWallHitRiseOffset('bottom', 40, 135, 135)).toBeCloseTo(-40, 4);
+
+    // 端到端场景 A：高速下滑惯性撞顶墙 -> 先压出正位移再回弹归零清空样式，且速度越快顶出越深
+    const runWallHit = (startScrollTop: number, startY: number, endY: number, dtMs: number, targetScrollOnHit: number) => {
+      const h = createBounceHarness({ scrollTop: startScrollTop, clientHeight: 800, scrollHeight: 2400 });
+      try {
+        const dispose = useContentBounce();
+        const pd = vi.fn();
+        h.emitDoc('touchstart', { touches: [{ clientX: 180, clientY: startY }], target: h.content, timeStamp: 100 });
+        h.emitDoc('touchmove', { touches: [{ clientX: 180, clientY: endY }], cancelable: false, preventDefault: pd, timeStamp: 100 + dtMs });
+        expect(pd).not.toHaveBeenCalled();
+        h.emitDoc('touchend', {});
+
+        // 模拟原生惯性快速滚动直至撞墙
+        h.state.scrollTop = targetScrollOnHit;
+        h.emitDoc('scroll', {});
+
+        // 推进起跳阶段拿到最大位移峰值
+        let maxAbs = 0;
+        let peakSign = 0;
+        for (let i = 0; i < 12 && h.rafCallbacks.size > 0; i++) {
+          h.stepRaf(25);
+          const y = parseTranslateY(h.content.style.transform);
+          if (Number.isFinite(y) && Math.abs(y) > maxAbs) {
+            maxAbs = Math.abs(y);
+            peakSign = Math.sign(y);
+          }
+        }
+        // 跑完回弹必须彻底清零
+        h.flushAllRaf(120);
+        expect(h.content.style.hasAnyBounceProp()).toBe(false);
+        dispose();
+        return { maxAbs, peakSign };
+      } finally {
+        h.restore();
+      }
+    };
+
+    // 撞顶墙（手指下滑 -> scrollTop 冲到 0）：正向弹出，且高速 > 中速
+    const topMid = runWallHit(500, 200, 250, 80, 0);     // 0.625 px/ms
+    const topFast = runWallHit(500, 200, 380, 80, 0);    // 2.25 px/ms
+    expect(topMid.peakSign).toBe(1);
+    expect(topFast.peakSign).toBe(1);
+    expect(topMid.maxAbs).toBeGreaterThanOrEqual(WALL_HIT_MIN_PX - 1);
+    expect(topFast.maxAbs).toBeGreaterThan(topMid.maxAbs);
+
+    // 撞底墙（手指上滑 -> scrollTop 冲到 1600）：负向弹出
+    const bottomFast = runWallHit(1000, 600, 420, 80, 1600);
+    expect(bottomFast.peakSign).toBe(-1);
+    expect(bottomFast.maxAbs).toBeGreaterThanOrEqual(WALL_HIT_MIN_PX);
+
+    // 低速慢滑到顶（< FLING_MIN_SPEED）：绝不误触发撞墙回弹
+    const topSlow = runWallHit(200, 200, 215, 120, 0);   // 0.125 px/ms < 0.28
+    expect(topSlow.maxAbs).toBe(0);
+
+    // 短页不可滚（scrollHeight === clientHeight）：高速甩动绝不误触发撞墙
+    const hShort = createBounceHarness({ scrollTop: 0, clientHeight: 800, scrollHeight: 800 });
+    try {
+      const dispose = useContentBounce();
+      hShort.emitDoc('touchstart', { touches: [{ clientX: 180, clientY: 500 }], target: hShort.content, timeStamp: 100 });
+      hShort.emitDoc('touchmove', { touches: [{ clientX: 180, clientY: 200 }], cancelable: false, preventDefault: vi.fn(), timeStamp: 160 });
+      hShort.emitDoc('touchend', {});
+      hShort.emitDoc('scroll', {});
+      hShort.flushAllRaf(40);
+      expect(hShort.content.style.hasAnyBounceProp()).toBe(false);
+      expect((globalThis as any).window.__bounce?.mode).toBe('none');
+      expect(FLING_MIN_SPEED).toBeGreaterThan(0);
+      dispose();
+    } finally {
+      hShort.restore();
+    }
   });
 });

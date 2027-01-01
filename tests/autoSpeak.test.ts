@@ -384,11 +384,13 @@ describe('useContentBounce modern asymptotic bounce engine', () => {
         'touchmove',
         'touchend',
         'touchcancel',
+        'scroll',
         'visibilitychange'
       ]);
       expect(addListener.mock.calls[0][2]).toEqual({ passive: true, capture: true });
       expect(addListener.mock.calls[1][2]).toEqual({ passive: false, capture: true });
       expect(addListener.mock.calls[2][2]).toEqual({ passive: true, capture: true });
+      expect(addListener.mock.calls[4][2]).toEqual({ passive: true, capture: true });
       expect((globalThis as any).window.__bounce?.mode).toBe('none');
 
       // Re-invoking cleans up previous listeners before re-attaching (idempotent)
@@ -399,11 +401,12 @@ describe('useContentBounce modern asymptotic bounce engine', () => {
         'touchmove',
         'touchend',
         'touchcancel',
+        'scroll',
         'visibilitychange'
       ]);
 
-      const touchStartHandler = addListener.mock.calls[5][1];
-      const touchMoveHandler = addListener.mock.calls[6][1];
+      const touchStartHandler = addListener.mock.calls[6][1];
+      const touchMoveHandler = addListener.mock.calls[7][1];
 
       // Exempted targets (starmap, AI orb, horizontal scroll bar, exam lore modal) never preventDefault
       for (const exemptClass of ['.starmap-viewport', '.ai-agent-orb-root', '[data-horizontal-scroll]', '.exam-lore-mask']) {
