@@ -1,10 +1,9 @@
 <template>
   <view class="ai-page" :class="{ 'is-chat-view': view === 'chat', 'has-pending-images': view === 'chat' && pendingImages.length > 0, 'is-chat-empty': view === 'chat' && aiRuntime.messages.length === 0 }">
-    <!-- 顶部一行固定在屏幕上：聊天从它下面滚过去，它不会跟着消失 -->
-    <view class="ai-head" :class="{ 'is-solid': scrolled, 'is-chat': view === 'chat' }">
+    <!-- 对话态固定顶栏：仅在二级对话页挂载无界渐变羽化遮罩，AI 首页（模型页）走文档流 .top-bar，确保 AI ↔ 单词横滑交界零顶罩硬切 -->
+    <view v-if="view === 'chat'" class="ai-head is-chat" :class="{ 'is-solid': scrolled }">
       <view class="top-bar">
         <BackButton
-          v-if="view === 'chat'"
           variant="compact"
           :size="22"
           aria-label="返回模型页"
@@ -12,12 +11,11 @@
           @click="backToModels"
         />
         <view class="top-heading">
-          <view class="top-title">{{ view === 'chat' ? (aiRuntime.activeSession?.title || 'AI 对话') : 'AI' }}</view>
+          <view class="top-title">{{ aiRuntime.activeSession?.title || 'AI 对话' }}</view>
           <view class="top-subtitle" :class="{ 'is-alert': headStatus.tone === 'alert', 'is-ok': headStatus.tone === 'ok' }">{{ headStatus.text }}</view>
         </view>
         <view class="top-actions">
           <button
-            v-if="view === 'chat'"
             class="icon-button session-trigger-btn"
             aria-label="切换对话或新建话题"
             @click="openSessionDrawer"
@@ -31,14 +29,13 @@
             />
           </button>
           <button
-            v-if="view === 'chat'"
             class="icon-button"
             aria-label="新建话题"
             @click="onCreateSession"
           >
             <AppIcon name="plus" :size="20" />
           </button>
-          <button v-if="view === 'chat' && aiRuntime.messages.length" class="icon-button" aria-label="清空当前会话" @click="askClear">
+          <button v-if="aiRuntime.messages.length" class="icon-button" aria-label="清空当前会话" @click="askClear">
             <AppIcon name="trash" :size="20" />
           </button>
           <button class="icon-button" aria-label="设置" @click="openSettings">
@@ -48,8 +45,19 @@
       </view>
     </view>
 
-    <!-- ═══ 一级：模型页 ═══ -->
+    <!-- ═══ 一级：模型页（与单词 / 收藏 / 音乐统一为文档流顶栏，零顶部暗罩、零整页暗底） ═══ -->
     <view v-if="view === 'models'" class="page-content model-home">
+      <view class="top-bar ai-home-top-bar">
+        <view class="top-heading">
+          <view class="top-title">AI</view>
+          <view class="top-subtitle" :class="{ 'is-alert': headStatus.tone === 'alert', 'is-ok': headStatus.tone === 'ok' }">{{ headStatus.text }}</view>
+        </view>
+        <view class="top-actions">
+          <button class="icon-button" aria-label="设置" @click="openSettings">
+            <AppIcon name="gear" :size="21" />
+          </button>
+        </view>
+      </view>
       <!-- ── 上：云端模型卡片 ── -->
       <view class="glass-card provider-card cloud-provider fade-up">
         <view class="provider-head">
@@ -1123,41 +1131,48 @@ onUnmounted(() => {
 
 <style scoped>
 /* 模型首页（非对话态）不误套对话输入栏的 320rpx 留白，底栏避让统一由外层 .page.has-nav 负责 */
-.ai-page { padding-bottom: 12rpx; }
+.ai-page {
+  padding-bottom: 12rpx;
+  background: transparent;
+  box-shadow: none;
+}
 .ai-page.is-chat-view { padding-bottom: 320rpx; }
 .ai-page.is-chat-view.is-chat-empty { padding-bottom: 180rpx; }
 .ai-page.is-chat-view.has-pending-images { padding-bottom: 430rpx; }
 
-/* ── 固定顶栏（无界渐变毛玻璃，零硬边） ── */
+/* AI 首页（非对话态）普通文档流顶栏：与单词 / 收藏 / 音乐完全对齐，无顶部暗罩 */
+.ai-home-top-bar {
+  margin-bottom: 2rpx;
+  gap: 12rpx;
+}
+.ai-home-top-bar .top-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  margin-left: auto;
+}
+
+/* ── 对话态固定顶栏（无界渐变渐隐遮罩，零硬边，仅限 .ai-head.is-chat） ── */
 .ai-head {
   position: fixed;
   top: 0;
   left: 0;
   right: 0;
   z-index: 45;
-  padding: calc(max(var(--inset-top, 0px), env(safe-area-inset-top, 0px)) + 18rpx) 28rpx 26rpx;
+  padding: calc(max(var(--inset-top, 0px), env(safe-area-inset-top, 0px)) + 14rpx) 22rpx 18rpx;
+  background: transparent;
+  border-bottom: 0;
   pointer-events: none;
 }
-.ai-head::before {
+.ai-head.is-chat::before {
   content: '';
   position: absolute;
-  inset: 0 0 -45px 0;
+  display: block;
+  inset: 0 0 -48px 0;
   z-index: 0;
   background: var(--head-veil);
   pointer-events: none;
-  opacity: 0;
-  transition: opacity 220ms ease;
-}
-.ai-head.is-solid::before { opacity: 1; }
-.ai-head.is-chat {
-  background: transparent;
-  border-bottom: 0;
-  padding: calc(max(var(--inset-top, 0px), env(safe-area-inset-top, 0px)) + 14rpx) 22rpx 18rpx;
-}
-.ai-head.is-chat::before {
-  display: block;
-  inset: 0 0 -48px 0;
-  background: var(--head-veil);
   opacity: 1;
 }
 .ai-head .top-title,
@@ -1204,7 +1219,7 @@ onUnmounted(() => {
   align-self: center;
   pointer-events: auto;
 }
-.ai-page .page-content { padding-top: 176rpx; }
+.ai-page.is-chat-view .page-content { padding-top: 176rpx; }
 
 .ai-page .top-bar .icon-button {
   width: 66rpx;

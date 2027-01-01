@@ -955,7 +955,9 @@ onBeforeUnmount(() => {
   padding: var(--pad-t, 0px) var(--pad-x, 28rpx) 0;
   background: transparent;
   box-shadow: none;
-  overflow: hidden;
+  /* 放开面板级横向裁切（整屏裁切统一由外层 .page.is-turning / .tab-track 的 100vh overflow:hidden 承担），
+     避免左侧面板 .glass-card 右偏外投影在交界处被竖向一刀切平形成从顶到底的明暗分界缝 */
+  overflow: visible;
   will-change: transform;
 }
 /* 起手时页面滚到哪，转场层就从哪开始铺：内容整体上移同样的距离 */

@@ -374,7 +374,18 @@ describe('横向边界橡皮筋无暗幕无缝回归（最左 AI 右拉 / 最右
     expect(indexVue).toContain('resolveHorizontalEdgeTargets');
     expect(indexVue).toContain('horizontalEdgeTransform');
     expect(indexVue).toContain("el.style.willChange = ''");
+    expect(indexVue).toMatch(/\.tab-panel\.is-live\s*\{[^}]*background:\s*transparent;[^}]*box-shadow:\s*none;[^}]*overflow:\s*visible;/s);
     expect(indexVue).not.toMatch(/v-html|\.innerHTML/);
     expect(indexVue).not.toMatch(/transition\s*:[^;]*(?:backdrop-filter|border-radius|\bfilter\b)/i);
+
+    // AI 首页（非对话态）彻底剥离 --head-veil 顶部暗罩与固定顶栏，对话态（view === 'chat'）100% 保留无界渐变顶栏
+    const aiPanelVue = readFileSync(resolve(root, 'src/components/panels/AiPanel.vue'), 'utf8');
+    expect(aiPanelVue).toContain('<view v-if="view === \'chat\'" class="ai-head is-chat"');
+    expect(aiPanelVue).toContain('class="top-bar ai-home-top-bar"');
+    expect(aiPanelVue).not.toContain('.ai-head.is-solid::before');
+    expect(aiPanelVue).toMatch(/\.ai-head\.is-chat::before\s*\{[^}]*background:\s*var\(--head-veil\);[^}]*opacity:\s*1;/s);
+    expect(aiPanelVue).toMatch(/\.ai-page\.is-chat-view\s+\.page-content\s*\{\s*padding-top:\s*176rpx;\s*\}/);
+    expect(aiPanelVue).not.toMatch(/v-html|\.innerHTML/);
+    expect(aiPanelVue).not.toMatch(/transition\s*:[^;]*(?:backdrop-filter|border-radius|\bfilter\b)/i);
   });
 });
