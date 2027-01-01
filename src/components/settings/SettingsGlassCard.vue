@@ -36,7 +36,7 @@
           </button>
         </view>
 
-        <view v-if="settings.background" class="slider-block" :class="{ 'is-preset': settings.dimMode === 'preset' }">
+        <view v-if="settings.background" class="slider-block" :class="{ 'is-preset': settings.dimMode === 'preset' }" data-no-bounce>
           <view class="slider-head">
             <text class="slider-name">壁纸雾化</text>
             <text class="slider-value">{{ settings.bgDim }}</text>
@@ -60,7 +60,7 @@
           </view>
         </view>
 
-        <view v-if="settings.background" class="slider-block" :class="{ 'is-preset': settings.dimMode === 'preset' }">
+        <view v-if="settings.background" class="slider-block" :class="{ 'is-preset': settings.dimMode === 'preset' }" data-no-bounce>
           <view class="slider-head">
             <text class="slider-name">控件玻璃</text>
             <text class="slider-value">{{ settings.glass }}</text>

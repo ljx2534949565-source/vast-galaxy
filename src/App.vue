@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onLaunch, onShow } from '@dcloudio/uni-app';
+import { onUnmounted } from 'vue';
+import { onHide, onLaunch, onShow } from '@dcloudio/uni-app';
 import { useSettingsStore } from '@/stores/settings';
 import { useProgressStore } from '@/stores/progress';
 import { useLayout } from '@/composables/useLayout';
@@ -10,21 +11,45 @@ import { useKeyboard } from '@/composables/useKeyboard';
 // 否则会先按手机版画一帧，再跳成平板版
 useLayout();
 
+let disposeContentBounce: (() => void) | null = null;
+
+function mountContentBounce() {
+  // #ifdef H5
+  // 原生壳已经关掉 WebView 自带的过度滚动，这里只让内容层跟着手指走，壁纸和固定元素不动
+  if (!disposeContentBounce) {
+    disposeContentBounce = useContentBounce();
+  }
+  // #endif
+}
+
+function unmountContentBounce() {
+  // #ifdef H5
+  disposeContentBounce?.();
+  disposeContentBounce = null;
+  // #endif
+}
+
 onLaunch(() => {
   useSettingsStore().init();
   useProgressStore().init();
   // 键盘高度通道：原生读 IME inset，H5 用 visualViewport，都写到 html 上供 CSS 用
   useKeyboard();
-  // #ifdef H5
-  // 原生壳已经关掉 WebView 自带的过度滚动，这里只让内容层跟着手指走，壁纸不动
-  useContentBounce();
-  // #endif
+  mountContentBounce();
 });
 
 // 深色模式跟随系统：从后台回来时重新读一次系统外观，
 // 覆盖「在后台期间系统切换了明暗、WebView 没收到 change 事件」的情况
 onShow(() => {
   useSettingsStore().refreshTheme();
+  mountContentBounce();
+});
+
+onHide(() => {
+  unmountContentBounce();
+});
+
+onUnmounted(() => {
+  unmountContentBounce();
 });
 </script>
 
