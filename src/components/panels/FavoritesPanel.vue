@@ -1,15 +1,16 @@
 <template>
   <view class="favorites-panel" :class="{ 'is-embedded': embedded, 'page-content': embedded }">
-    <!-- 顶栏：独立页含返回；内嵌底栏态不显示返回 -->
+    <!-- 顶栏：升级为「个人备考金库」+ 设置页风格顶部双胶囊切换（生词与助记 | 写作语料） -->
     <view class="top-bar fav-top-bar">
       <button v-if="!embedded" class="icon-button" aria-label="返回" @click="goBack">
         <AppIcon name="back" :size="25" />
       </button>
       <view class="fav-heading">
-        <view class="top-title">收藏夹</view>
-        <view class="top-subtitle">{{ headerSubtitle }}</view>
+        <view class="top-title">个人备考金库</view>
+        <view class="top-subtitle">{{ vaultHeaderSubtitle }}</view>
       </view>
       <button
+        v-if="vaultMode === 'vocab'"
         class="fav-study-btn"
         :class="{ 'is-empty': favoriteEntries.length === 0 }"
         aria-label="刷收藏词"
@@ -19,6 +20,34 @@
       </button>
     </view>
 
+    <!-- 顶部双胶囊主切换：生词与助记 | 写作语料 -->
+    <view class="vault-seg" role="tablist" aria-label="个人备考金库频道切换">
+      <button
+        class="vault-seg-btn"
+        :class="{ 'is-active': vaultMode === 'vocab' }"
+        role="tab"
+        :aria-selected="vaultMode === 'vocab' ? 'true' : 'false'"
+        @click="switchVaultMode('vocab')"
+      >
+        <text>生词与助记</text>
+      </button>
+      <button
+        class="vault-seg-btn"
+        :class="{ 'is-active': vaultMode === 'writing' }"
+        role="tab"
+        :aria-selected="vaultMode === 'writing' ? 'true' : 'false'"
+        @click="switchVaultMode('writing')"
+      >
+        <text>写作语料</text>
+        <text v-if="writingVault.dueCount > 0" class="vault-seg-due serif">{{ writingVault.dueCount }}</text>
+      </button>
+    </view>
+
+    <!-- 频道二：纯血英语二写作语料与骨架库 -->
+    <WritingVaultView v-if="vaultMode === 'writing'" />
+
+    <!-- 频道一：原「生词与助记」完整体系（零功能损失） -->
+    <template v-else>
     <!-- 全局查词快捷入口 -->
     <view class="fav-search-wrap">
       <GlobalWordSearch
@@ -697,6 +726,7 @@
         </view>
       </view>
     </template>
+    </template>
 
     <WordAiHelperModal
       v-if="aiModalOpen"
@@ -713,11 +743,15 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import GlobalWordSearch from '@/components/GlobalWordSearch.vue';
 import WordAiHelperModal from '@/components/WordAiHelperModal.vue';
+import WritingVaultView from '@/components/writing/WritingVaultView.vue';
 import { useTTS } from '@/composables/useTTS';
 import { getRareMeaning, type RareMeaningInfo } from '@/data/rareMeanings';
 import { useAiContextStore } from '@/stores/aiContext';
 import { useExamStore } from '@/stores/exam';
 import { useProgressStore } from '@/stores/progress';
+import { useSettingsStore } from '@/stores/settings';
+import { useWritingVaultStore } from '@/stores/writingVault';
+import { playTapFeedback } from '@/utils/feedback';
 import type { FavoriteExamReportItem, ReadingQuestionType } from '@/utils/examStudio';
 import {
   computeWordTemperature,
@@ -818,10 +852,31 @@ const STYLE_LABEL_MAP = STORY_STYLE_OPTIONS.reduce<Record<StoryStyle, string>>((
 
 const progress = useProgressStore();
 const exam = useExamStore();
+const settings = useSettingsStore();
+const writingVault = useWritingVaultStore();
 const aiContext = useAiContextStore();
 const tts = useTTS();
 if (!progress.loaded) progress.init();
 if (!exam.loaded) exam.init();
+if (!writingVault.loaded) writingVault.init();
+
+type VaultMode = 'vocab' | 'writing';
+const vaultMode = ref<VaultMode>(props.initialTab === 'writing_vault' ? 'writing' : 'vocab');
+
+function switchVaultMode(mode: VaultMode) {
+  if (vaultMode.value === mode) return;
+  vaultMode.value = mode;
+  if (settings.haptic) void playTapFeedback();
+  if (mode === 'writing' && !writingVault.loaded) {
+    writingVault.init();
+  }
+}
+
+const vaultHeaderSubtitle = computed(() =>
+  vaultMode.value === 'writing'
+    ? `纯血英语二写作（10+15分） · ${writingVault.totalItemCount} 条语料与骨架`
+    : headerSubtitle.value
+);
 
 function normalizeTab(raw?: string): FavoritesTab {
   if (raw === 'ai_notes') return 'ai_notes';
@@ -843,7 +898,12 @@ const aiModalWord = ref<WordItem | null>(null);
 const aiRegenerate = ref(false);
 
 watch(() => props.initialTab, (val) => {
-  if (val) activeTab.value = normalizeTab(val);
+  if (val === 'writing_vault') {
+    vaultMode.value = 'writing';
+  } else if (val) {
+    vaultMode.value = 'vocab';
+    activeTab.value = normalizeTab(val);
+  }
 });
 
 /** 安全纯数组分段解析（严禁 v-html / innerHTML） */
@@ -1405,6 +1465,58 @@ onBeforeUnmount(() => {
 
 .fav-search-wrap {
   margin-bottom: 18rpx;
+}
+
+/* 顶部双胶囊主切换（对齐设置页 .settings-seg 星璃胶囊风格） */
+.vault-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6rpx;
+  margin-bottom: 20rpx;
+  padding: 6rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid var(--glass-edge);
+  background: var(--surface);
+  box-shadow: 0 8rpx 20rpx -12rpx var(--shadow-dark), inset 0 1rpx 0 var(--glass-sheen);
+}
+.vault-seg-btn {
+  margin: 0;
+  height: 62rpx;
+  padding: 0 18rpx;
+  border: 0;
+  border-radius: 999rpx;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 24rpx;
+  font-weight: 730;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8rpx;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), color 160ms ease, background 160ms ease;
+}
+.vault-seg-btn::after { border: 0; }
+.vault-seg-btn:active { transform: scale(.96); }
+.vault-seg-btn.is-active {
+  background: var(--accent-gradient);
+  color: var(--accent-contrast);
+  box-shadow: 0 6rpx 16rpx var(--glow), inset 0 1rpx 0 rgba(255, 255, 255, .28);
+}
+.vault-seg-due {
+  min-width: 32rpx;
+  height: 32rpx;
+  line-height: 32rpx;
+  padding: 0 9rpx;
+  border-radius: 999rpx;
+  background: rgba(245, 158, 11, 0.22);
+  color: #b45309;
+  font-size: 18rpx;
+  font-weight: 780;
+  text-align: center;
+}
+.vault-seg-btn.is-active .vault-seg-due {
+  background: rgba(255, 255, 255, 0.26);
+  color: var(--accent-contrast);
 }
 
 /* 5 类型横滑筛选胶囊 */
@@ -2529,9 +2641,15 @@ html.glass-liquid .favorites-panel .fav-tabs {
   border-color: var(--glass-edge);
 }
 html.glass-off .favorites-panel .fav-card,
-html.glass-off .favorites-panel .fav-empty {
+html.glass-off .favorites-panel .fav-empty,
+html.glass-off .favorites-panel .vault-seg {
   background: var(--dialog-fill);
   border-color: var(--line);
+}
+html[data-theme="dark"] .favorites-panel .vault-seg-due,
+html.has-photo.photo-dark .favorites-panel .vault-seg-due {
+  color: #fde68a;
+  background: rgba(245, 158, 11, 0.28);
 }
 html.is-wide .favorites-panel .fav-list {
   display: grid;

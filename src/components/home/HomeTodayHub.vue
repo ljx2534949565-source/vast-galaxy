@@ -200,6 +200,35 @@
           <text class="entry-arrow exam-entry-arrow">›</text>
         </button>
 
+        <!-- 180 分钟整卷模考 -->
+        <button
+          v-else-if="key === 'mockExam'"
+          class="mock-exam-entry glass-card fade-up"
+          aria-label="打开 180 分钟整卷模考与套卷管理中心"
+          @click="handleCardAction(() => emit('open-mock-exam'))"
+        >
+          <view class="mock-exam-entry-icon">
+            <AppIcon name="clock" :size="24" />
+          </view>
+          <view class="mock-exam-entry-copy">
+            <view class="mock-exam-entry-head">
+              <text class="mock-exam-entry-title">180 分钟整卷模考</text>
+              <text class="mock-exam-entry-tag" :class="{ 'is-draft': mockExamHasDraft }">
+                {{ mockExamTagText }}
+              </text>
+            </view>
+            <view class="mock-exam-entry-desc">{{ mockExamDescText }}</view>
+          </view>
+          <view v-if="mockExamHasDraft" class="mock-exam-entry-badge is-draft">
+            <text class="mock-draft-dot" aria-hidden="true" />
+            <text>续考</text>
+          </view>
+          <view v-else-if="mockExamBestScore !== null" class="mock-exam-entry-badge serif">
+            {{ mockExamBestScore }}分
+          </view>
+          <text class="entry-arrow mock-exam-entry-arrow">›</text>
+        </button>
+
         <!-- 魔性串词小剧场 -->
         <button
           v-else-if="key === 'storyTheater'"
@@ -222,24 +251,6 @@
           <text class="entry-arrow story-entry-arrow">›</text>
         </button>
       </view>
-    </view>
-
-    <!-- 收藏夹 & AI 助记：底部轻量快捷条（始终固定） -->
-    <view class="today-favorites-wrap">
-      <button
-        class="favorites-entry is-compact glass-card fade-up"
-        :aria-label="`打开收藏夹与 AI 助记本，${favoriteCount} 词收藏，${aiNoteCount} 条助记`"
-        @click="handleCardAction(() => emit('open-favorites'))"
-      >
-        <view class="favorites-entry-icon" aria-hidden="true">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-          </svg>
-        </view>
-        <text class="favorites-entry-title">收藏夹 &amp; AI 助记</text>
-        <text class="favorites-entry-meta">⭐ {{ favoriteCount }} · ✨ {{ aiNoteCount }}</text>
-        <text class="entry-arrow favorites-entry-arrow">›</text>
-      </button>
     </view>
   </view>
 </template>
@@ -284,10 +295,12 @@ const props = withDefaults(defineProps<{
   examDescText: string;
   examTotalUnreadCount: number;
   examWrongCount: number;
+  mockExamTagText: string;
+  mockExamDescText: string;
+  mockExamHasDraft: boolean;
+  mockExamBestScore: number | null;
   storyRunning: boolean;
   storyWrongCount: number;
-  favoriteCount: number;
-  aiNoteCount: number;
 }>(), {
   panelActive: true
 });
@@ -302,8 +315,8 @@ const emit = defineEmits<{
   'open-starmap': [];
   'open-emergency': [];
   'open-exam': [];
+  'open-mock-exam': [];
   'open-story': [];
-  'open-favorites': [];
   'reorder': [order: HomeEntryKey[]];
 }>();
 
@@ -853,10 +866,6 @@ function tempBadgeStyle(temp: MemoryTempInfo): Record<string, string> | undefine
   transform: none;
 }
 
-.today-favorites-wrap {
-  margin-top: 16rpx;
-}
-
 .entry { width: 100%; min-height: 128rpx; display: flex; align-items: center; margin: 0; padding: 22rpx 26rpx; text-align: left; transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1); }
 .entry::after { border: 0; }
 .entry:active { transform: scale(.985); }
@@ -941,7 +950,7 @@ function tempBadgeStyle(temp: MemoryTempInfo): Record<string, string> | undefine
 .today-sort-item:nth-child(10) .glass-card { --fade-delay: 440ms; }
 .today-sort-item:nth-child(11) .glass-card { --fade-delay: 450ms; }
 .today-sort-item:nth-child(12) .glass-card { --fade-delay: 460ms; }
-.today-favorites-wrap .favorites-entry { --fade-delay: 470ms; }
+.today-sort-item:nth-child(13) .glass-card { --fade-delay: 470ms; }
 </style>
 
 <style>
@@ -975,7 +984,7 @@ html.has-photo.photo-dark .words-panel .today-sort-item.is-dragging > .glass-car
 .words-panel .starmap-entry,
 .words-panel .emergency-entry,
 .words-panel .exam-entry,
-.words-panel .favorites-entry {
+.words-panel .mock-exam-entry {
   box-sizing: border-box;
   width: 100%;
   min-height: 118rpx;
@@ -989,11 +998,11 @@ html.has-photo.photo-dark .words-panel .today-sort-item.is-dragging > .glass-car
 .words-panel .starmap-entry::after,
 .words-panel .emergency-entry::after,
 .words-panel .exam-entry::after,
-.words-panel .favorites-entry::after { border: 0; }
+.words-panel .mock-exam-entry::after { border: 0; }
 .words-panel .starmap-entry:active,
 .words-panel .emergency-entry:active,
 .words-panel .exam-entry:active,
-.words-panel .favorites-entry:active { transform: scale(.985); }
+.words-panel .mock-exam-entry:active { transform: scale(.985); }
 .words-panel .starmap-entry {
   border-color: rgba(126, 168, 255, .36);
   background: linear-gradient(135deg, rgba(96, 140, 255, .20), rgba(192, 132, 252, .11) 46%, var(--surface) 76%);
@@ -1006,41 +1015,14 @@ html.has-photo.photo-dark .words-panel .today-sort-item.is-dragging > .glass-car
   border-color: rgba(67, 182, 141, .34);
   background: linear-gradient(135deg, rgba(67, 182, 141, .18), rgba(var(--accent-rgb), .08) 46%, var(--surface) 74%);
 }
-.words-panel .favorites-entry.is-compact {
-  min-height: 76rpx;
-  padding: 12rpx 22rpx;
-  gap: 12rpx;
-  border-radius: 20rpx;
-  border-color: rgba(245, 158, 11, .28);
-  background: linear-gradient(135deg, rgba(245, 158, 11, .10), var(--surface) 72%);
-}
-.words-panel .favorites-entry.is-compact .favorites-entry-icon {
-  width: 44rpx;
-  height: 44rpx;
-  border-radius: 13rpx;
-  box-shadow: 0 4rpx 10rpx rgba(245, 158, 11, .22);
-}
-.words-panel .favorites-entry.is-compact .favorites-entry-title {
-  flex: 1;
-  font-size: 24rpx;
-  font-weight: 700;
-}
-.words-panel .favorites-entry-meta {
-  flex: 0 0 auto;
-  color: var(--text-secondary);
-  font-size: 20rpx;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.words-panel .favorites-entry.is-compact .favorites-entry-arrow {
-  margin-left: 4rpx;
-  font-size: 32rpx;
+.words-panel .mock-exam-entry {
+  border-color: rgba(59, 130, 246, .38);
+  background: linear-gradient(135deg, rgba(59, 130, 246, .20), rgba(20, 184, 166, .11) 46%, var(--surface) 76%);
 }
 .words-panel .starmap-entry-icon,
 .words-panel .emergency-entry-icon,
 .words-panel .exam-entry-icon,
-.words-panel .favorites-entry-icon {
+.words-panel .mock-exam-entry-icon {
   width: 72rpx;
   height: 72rpx;
   display: flex;
@@ -1062,14 +1044,14 @@ html.has-photo.photo-dark .words-panel .today-sort-item.is-dragging > .glass-car
   background: linear-gradient(145deg, #2FA37C, #4C9FD6);
   box-shadow: 0 6rpx 14rpx -4rpx rgba(47, 163, 124, .32);
 }
-.words-panel .favorites-entry-icon {
-  background: linear-gradient(145deg, #F59E0B, #A855F7);
-  box-shadow: 0 6rpx 14rpx -4rpx rgba(245, 158, 11, .32);
+.words-panel .mock-exam-entry-icon {
+  background: linear-gradient(145deg, #3B82F6, #0D9488);
+  box-shadow: 0 6rpx 14rpx -4rpx rgba(59, 130, 246, .36);
 }
 .words-panel .starmap-entry-copy,
 .words-panel .emergency-entry-copy,
 .words-panel .exam-entry-copy,
-.words-panel .favorites-entry-copy {
+.words-panel .mock-exam-entry-copy {
   flex: 1;
   min-width: 0;
   margin-left: 22rpx;
@@ -1077,7 +1059,7 @@ html.has-photo.photo-dark .words-panel .today-sort-item.is-dragging > .glass-car
 .words-panel .starmap-entry-head,
 .words-panel .emergency-entry-head,
 .words-panel .exam-entry-head,
-.words-panel .favorites-entry-head {
+.words-panel .mock-exam-entry-head {
   display: flex;
   align-items: center;
   gap: 10rpx;
@@ -1086,7 +1068,7 @@ html.has-photo.photo-dark .words-panel .today-sort-item.is-dragging > .glass-car
 .words-panel .starmap-entry-title,
 .words-panel .emergency-entry-title,
 .words-panel .exam-entry-title,
-.words-panel .favorites-entry-title {
+.words-panel .mock-exam-entry-title {
   min-width: 0;
   font-size: 29rpx;
   font-weight: 740;
@@ -1098,7 +1080,7 @@ html.has-photo.photo-dark .words-panel .today-sort-item.is-dragging > .glass-car
 .words-panel .starmap-entry-tag,
 .words-panel .emergency-entry-tag,
 .words-panel .exam-entry-tag,
-.words-panel .favorites-entry-tag {
+.words-panel .mock-exam-entry-tag {
   flex: 0 0 auto;
   padding: 3rpx 11rpx;
   border-radius: 999rpx;
@@ -1122,13 +1104,45 @@ html.has-photo.photo-dark .words-panel .today-sort-item.is-dragging > .glass-car
   background: rgba(47, 163, 124, .14);
   color: #248462;
 }
-.words-panel .favorites-entry-tag {
-  border: 1rpx solid rgba(245, 158, 11, .40);
-  background: rgba(245, 158, 11, .14);
+.words-panel .mock-exam-entry-tag {
+  border: 1rpx solid rgba(59, 130, 246, .40);
+  background: rgba(59, 130, 246, .14);
+  color: #2563EB;
+}
+.words-panel .mock-exam-entry-tag.is-draft {
+  border-color: rgba(245, 158, 11, .48);
+  background: rgba(245, 158, 11, .16);
   color: #B45309;
 }
-.words-panel .exam-entry-badge,
-.words-panel .favorites-entry-badge {
+.words-panel .mock-exam-entry-badge {
+  flex: 0 0 auto;
+  min-width: 46rpx;
+  height: 40rpx;
+  line-height: 40rpx;
+  padding: 0 12rpx;
+  border-radius: 999rpx;
+  text-align: center;
+  font-size: 19rpx;
+  font-weight: 760;
+  font-variant-numeric: tabular-nums;
+  background: rgba(59, 130, 246, .15);
+  color: #2563EB;
+}
+.words-panel .mock-exam-entry-badge.is-draft {
+  display: inline-flex;
+  align-items: center;
+  gap: 6rpx;
+  padding: 0 14rpx;
+  background: linear-gradient(135deg, #f59e0b, #ea580c);
+  color: #ffffff;
+  font-size: 18rpx;
+  font-weight: 800;
+  box-shadow: 0 6rpx 16rpx -4rpx rgba(234, 88, 12, .46);
+}
+.words-panel .mock-draft-dot { width: 10rpx; height: 10rpx; border-radius: 50%; background: #ffffff; flex: 0 0 auto; }
+.words-panel .mock-exam-entry-desc { margin-top: 7rpx; color: var(--text-secondary); font-size: 21rpx; line-height: 1.35; }
+.words-panel .mock-exam-entry-arrow { color: #2563EB; }
+.words-panel .exam-entry-badge {
   flex: 0 0 auto;
   min-width: 40rpx;
   height: 40rpx;
@@ -1139,8 +1153,9 @@ html.has-photo.photo-dark .words-panel .today-sort-item.is-dragging > .glass-car
   font-size: 20rpx;
   font-weight: 750;
   font-variant-numeric: tabular-nums;
+  background: rgba(220, 113, 135, .16);
+  color: #c84b66;
 }
-.words-panel .exam-entry-badge { background: rgba(220, 113, 135, .16); color: #c84b66; }
 .words-panel .exam-entry-badge.is-unread {
   display: inline-flex;
   align-items: center;
@@ -1154,17 +1169,14 @@ html.has-photo.photo-dark .words-panel .today-sort-item.is-dragging > .glass-car
   box-shadow: 0 6rpx 16rpx -4rpx rgba(225, 29, 72, .52);
 }
 .words-panel .exam-unread-dot { width: 10rpx; height: 10rpx; border-radius: 50%; background: #ffffff; flex: 0 0 auto; }
-.words-panel .favorites-entry-badge { background: rgba(245, 158, 11, .16); color: #b45309; }
 .words-panel .starmap-entry-desc,
 .words-panel .emergency-entry-desc,
-.words-panel .exam-entry-desc,
-.words-panel .favorites-entry-desc { margin-top: 7rpx; color: var(--text-secondary); font-size: 21rpx; line-height: 1.35; }
+.words-panel .exam-entry-desc { margin-top: 7rpx; color: var(--text-secondary); font-size: 21rpx; line-height: 1.35; }
 .words-panel .starmap-entry-track { height: 7rpx; margin-top: 10rpx; border-radius: 999rpx; background: rgba(126, 168, 255, .18); overflow: hidden; }
 .words-panel .starmap-entry-fill { width: 100%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #60A5FA, #C084FC, #FF9EC2); transform-origin: left center; transition: transform 420ms ease; }
 .words-panel .starmap-entry-arrow { color: #5B8CFF; }
 .words-panel .emergency-entry-arrow { color: #E25E66; }
 .words-panel .exam-entry-arrow { color: #2FA37C; }
-.words-panel .favorites-entry-arrow { color: #D97706; }
 
 html[data-theme="dark"] .words-panel .starmap-entry,
 html.has-photo.photo-dark .words-panel .starmap-entry {
@@ -1176,39 +1188,43 @@ html.has-photo.photo-dark .words-panel .exam-entry {
   border-color: rgba(94, 214, 170, .34);
   background: linear-gradient(135deg, rgba(24, 96, 78, .42), rgba(var(--accent-rgb), .14) 46%, var(--surface) 76%);
 }
-html[data-theme="dark"] .words-panel .favorites-entry,
-html.has-photo.photo-dark .words-panel .favorites-entry {
-  border-color: rgba(251, 191, 36, .34);
-  background: linear-gradient(135deg, rgba(96, 58, 18, .42), var(--surface) 74%);
+html[data-theme="dark"] .words-panel .mock-exam-entry,
+html.has-photo.photo-dark .words-panel .mock-exam-entry {
+  border-color: rgba(96, 165, 250, .38);
+  background: linear-gradient(135deg, rgba(30, 64, 136, .46), rgba(13, 148, 136, .20) 46%, var(--surface) 76%);
 }
+html[data-theme="dark"] .words-panel .mock-exam-entry-tag,
+html.has-photo.photo-dark .words-panel .mock-exam-entry-tag { color: #93C5FD; background: rgba(59, 130, 246, .24); border-color: rgba(96, 165, 250, .44); }
+html[data-theme="dark"] .words-panel .mock-exam-entry-tag.is-draft,
+html.has-photo.photo-dark .words-panel .mock-exam-entry-tag.is-draft { color: #FDE68A; background: rgba(245, 158, 11, .24); border-color: rgba(251, 191, 36, .48); }
+html[data-theme="dark"] .words-panel .mock-exam-entry-badge,
+html.has-photo.photo-dark .words-panel .mock-exam-entry-badge { color: #BFDBFE; background: rgba(59, 130, 246, .24); }
+html[data-theme="dark"] .words-panel .mock-exam-entry-badge.is-draft,
+html.has-photo.photo-dark .words-panel .mock-exam-entry-badge.is-draft { color: #ffffff; background: linear-gradient(135deg, #f59e0b, #ea580c); }
+html[data-theme="dark"] .words-panel .mock-exam-entry-arrow,
+html.has-photo.photo-dark .words-panel .mock-exam-entry-arrow { color: #93C5FD; }
 html[data-theme="dark"] .words-panel .starmap-entry-tag,
 html.has-photo.photo-dark .words-panel .starmap-entry-tag { color: #A9D4FF; background: rgba(96, 140, 255, .22); }
 html[data-theme="dark"] .words-panel .emergency-entry-tag,
 html.has-photo.photo-dark .words-panel .emergency-entry-tag { color: #FFA69E; background: rgba(240, 118, 92, .20); }
 html[data-theme="dark"] .words-panel .exam-entry-tag,
 html.has-photo.photo-dark .words-panel .exam-entry-tag { color: #8EE8C6; background: rgba(67, 182, 141, .22); border-color: rgba(110, 224, 182, .42); }
-html[data-theme="dark"] .words-panel .favorites-entry-tag,
-html.has-photo.photo-dark .words-panel .favorites-entry-tag { color: #FCD34D; background: rgba(245, 158, 11, .22); border-color: rgba(251, 191, 36, .42); }
 html[data-theme="dark"] .words-panel .exam-entry-badge,
 html.has-photo.photo-dark .words-panel .exam-entry-badge { color: #FFADBD; background: rgba(220, 113, 135, .24); }
 html[data-theme="dark"] .words-panel .exam-entry-badge.is-unread,
 html.has-photo.photo-dark .words-panel .exam-entry-badge.is-unread { color: #ffffff; background: linear-gradient(135deg, #fb7185, #e11d48); }
-html[data-theme="dark"] .words-panel .favorites-entry-badge,
-html.has-photo.photo-dark .words-panel .favorites-entry-badge { color: #FDE68A; background: rgba(245, 158, 11, .24); }
 html[data-theme="dark"] .words-panel .starmap-entry-arrow,
 html.has-photo.photo-dark .words-panel .starmap-entry-arrow { color: #9CC5FF; }
 html[data-theme="dark"] .words-panel .emergency-entry-arrow,
 html.has-photo.photo-dark .words-panel .emergency-entry-arrow { color: #FF9C90; }
 html[data-theme="dark"] .words-panel .exam-entry-arrow,
 html.has-photo.photo-dark .words-panel .exam-entry-arrow { color: #7EE3BD; }
-html[data-theme="dark"] .words-panel .favorites-entry-arrow,
-html.has-photo.photo-dark .words-panel .favorites-entry-arrow { color: #FCD34D; }
 
 html.glass-off .words-panel .radio-entry { background: var(--surface-strong); border-color: rgba(var(--accent-rgb), .36); }
 html.glass-off .words-panel .starmap-entry { background: var(--surface-strong); border-color: rgba(126, 168, 255, .42); }
 html.glass-off .words-panel .emergency-entry { background: var(--surface-strong); border-color: rgba(235, 112, 92, .40); }
 html.glass-off .words-panel .exam-entry { background: var(--surface-strong); border-color: rgba(67, 182, 141, .40); }
-html.glass-off .words-panel .favorites-entry { background: var(--surface-strong); border-color: rgba(245, 158, 11, .42); }
+html.glass-off .words-panel .mock-exam-entry { background: var(--surface-strong); border-color: rgba(59, 130, 246, .42); }
 
 /* ── 首页「今日学习」4 张老功能卡片：彩色透明玻璃体系（单层精简渐变，降 GPU 片元重绘） ── */
 .words-panel .entry.glass-card.action-review {
@@ -1410,7 +1426,6 @@ html.glass-off.has-photo.photo-dark .words-panel .story-entry { background-color
 
 html.is-wide .words-panel .home-block { min-width: 0; }
 html.is-wide .words-panel .today-sort-list { gap: 14rpx; }
-html.is-wide .words-panel .today-favorites-wrap { margin-top: 14rpx; }
 html.is-wide .words-panel .entry { min-height: 118rpx; }
 html.is-wide .words-panel .section-head { margin-top: 26rpx; }
 html.is-wide .words-panel .section-head .section-title { margin-top: 0; }
@@ -1418,19 +1433,19 @@ html.is-wide .words-panel .radio-entry { min-height: 112rpx; }
 html.is-wide .words-panel .starmap-entry,
 html.is-wide .words-panel .emergency-entry,
 html.is-wide .words-panel .exam-entry,
-html.is-wide .words-panel .favorites-entry { min-height: 108rpx; padding: 18rpx 24rpx; }
+html.is-wide .words-panel .mock-exam-entry { min-height: 108rpx; padding: 18rpx 24rpx; }
 
 html.is-tablet.is-landscape .words-panel .section-head { margin-top: 22rpx; }
 html.is-tablet.is-landscape .words-panel .section-head .section-title { margin-top: 0; }
 html.is-tablet.is-landscape .words-panel .today-sort-list { gap: 12rpx; }
-html.is-tablet.is-landscape .words-panel .today-favorites-wrap { margin-top: 12rpx; }
 html.is-tablet.is-landscape .words-panel .entry { min-height: 104rpx; }
 html.is-tablet.is-landscape .words-panel .radio-entry { min-height: 100rpx; padding: 16rpx 24rpx; }
 html.is-tablet.is-landscape .words-panel .starmap-entry,
 html.is-tablet.is-landscape .words-panel .emergency-entry,
-html.is-tablet.is-landscape .words-panel .exam-entry { min-height: 98rpx; padding: 15rpx 22rpx; }
-html.is-tablet.is-landscape .words-panel .favorites-entry.is-compact { min-height: 70rpx; padding: 10rpx 20rpx; }
+html.is-tablet.is-landscape .words-panel .exam-entry,
+html.is-tablet.is-landscape .words-panel .mock-exam-entry { min-height: 98rpx; padding: 15rpx 22rpx; }
 html.is-tablet.is-landscape .words-panel .starmap-entry-icon,
 html.is-tablet.is-landscape .words-panel .emergency-entry-icon,
-html.is-tablet.is-landscape .words-panel .exam-entry-icon { width: 64rpx; height: 64rpx; border-radius: 20rpx; }
+html.is-tablet.is-landscape .words-panel .exam-entry-icon,
+html.is-tablet.is-landscape .words-panel .mock-exam-entry-icon { width: 64rpx; height: 64rpx; border-radius: 20rpx; }
 </style>

@@ -110,6 +110,7 @@ export type HomeEntryKey =
   | 'starmap'
   | 'emergency'
   | 'exam'
+  | 'mockExam'
   | 'storyTheater';
 
 export type HomeEntryVisibility = Record<HomeEntryKey, boolean>;
@@ -126,6 +127,7 @@ export const HOME_ENTRY_META: ReadonlyArray<{ key: HomeEntryKey; label: string; 
   { key: 'starmap', label: '浩瀚星河星图', desc: '40 课星域进度与记忆温度' },
   { key: 'emergency', label: '考前保命急救包', desc: '多维紧迫度直击薄弱词' },
   { key: 'exam', label: '英语二真题工坊', desc: '阅读 / 新题型 / 完形 / 翻译 / 写作' },
+  { key: 'mockExam', label: '180 分钟整卷模考', desc: '全真 100 分计时模考与耗时复盘' },
   { key: 'storyTheater', label: '魔性串词小剧场', desc: '把易错词编成上头短剧记词' }
 ];
 
@@ -184,6 +186,7 @@ export function defaultHomeEntryVisibility(): HomeEntryVisibility {
     starmap: true,
     emergency: true,
     exam: true,
+    mockExam: true,
     storyTheater: true
   };
 }
@@ -385,7 +388,9 @@ export function saveSettings(settings: Settings): void {
     ...settings,
     wallpaperCheer: legacyCheer,
     wallpaperCheerMap,
-    wallpaperAccentMap
+    wallpaperAccentMap,
+    homeEntries: normalizeHomeEntryVisibility(settings.homeEntries),
+    homeEntryOrder: normalizeHomeEntryOrder(settings.homeEntryOrder)
   });
 }
 

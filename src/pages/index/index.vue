@@ -14,6 +14,9 @@
       <view v-if="experimental" class="tab-panel" data-tab="1" :class="{ 'is-on': tab === 1, 'is-live': liveTabs.includes(1) }">
         <AiPanel :active="tab === 1 && !turning && pageVisible" />
       </view>
+      <view v-if="experimental" class="tab-panel" data-tab="4" :class="{ 'is-on': tab === 4, 'is-live': liveTabs.includes(4) }">
+        <SyntaxPanel :panel-active="tab === 4 || liveTabs.includes(4)" />
+      </view>
       <view v-if="experimental" class="tab-panel" data-tab="3" :class="{ 'is-on': tab === 3, 'is-live': liveTabs.includes(3) }">
         <FavoritesPanel :embedded="true" />
       </view>
@@ -31,6 +34,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onHide, onShow } from '@dcloudio/uni-app';
 import WordsPanel from '@/components/panels/WordsPanel.vue';
 import AiPanel from '@/components/panels/AiPanel.vue';
+import SyntaxPanel from '@/components/panels/SyntaxPanel.vue';
 import FavoritesPanel from '@/components/panels/FavoritesPanel.vue';
 import MusicPanel from '@/components/panels/MusicPanel.vue';
 import BottomNav from '@/components/BottomNav.vue';
@@ -55,7 +59,7 @@ import {
 } from '@/utils/tabMotion';
 
 const TAB_KEY = 'ky_v1_tab';
-const LAST_TAB = 3;
+const LAST_TAB = 4;
 
 const settings = useSettingsStore();
 const lab = useLabStore();
@@ -195,7 +199,7 @@ function readTab(): number {
   }
 }
 
-/** tab 值 → 视觉位置（AI 在 0、单词在 1、收藏在 2、音乐在 3） */
+/** tab 值 → 视觉位置（AI 在 0、单词在 1、句法在 2、收藏在 3、音乐在 4） */
 function visual(value: number) {
   return TAB_ORDER.indexOf(value);
 }
@@ -607,7 +611,11 @@ watch(() => aiRuntime.requestedTab, (val) => {
 
 function syncIndexContext() {
   if (!exam.loaded) exam.init();
-  const label = tab.value === 3 ? '首页 · 收藏夹' : '首页学情总览';
+  const label = tab.value === 4
+    ? '长难句拆解室'
+    : tab.value === 3
+      ? '首页 · 收藏夹'
+      : '首页学情总览';
   aiContext.setContext({ page: 'index', label });
 }
 

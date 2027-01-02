@@ -122,6 +122,8 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
     orbMode: 'chat' as AiOrbMode,
     /** 在 AI Tab 时置 true，AiAgentOrb 据此自动隐身避免套娃 */
     fullScreenAiActive: false,
+    /** 严格整卷模考期间静默隐身 AI 悬浮球（禁用考场外挂） */
+    strictExamMuted: false,
     /** 仅当真正停留在 AI Tab 的 chat 对话视图时为 true，避免 models 模型选择页误吞未读 */
     fullScreenChatVisible: false,
     /** 供悬浮球「全屏展开」通知 index.vue 切到 AI Tab (1)，或全屏「最小化到悬浮球」切离 AI Tab */
@@ -211,7 +213,7 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
     unreadTotal(): number {
       return this.totalUnreadCount + this.unreadStoryCount;
     },
-    orbVisibleToUser: (state): boolean => !state.fullScreenAiActive,
+    orbVisibleToUser: (state): boolean => !state.fullScreenAiActive && !state.strictExamMuted,
     hasCloud(): boolean {
       const lab = useLabStore();
       return lab.cloudReady && lab.ai.network === true;
@@ -246,6 +248,12 @@ export const useAiRuntimeStore = defineStore('aiRuntime', {
         this.sessionRunStates[sessionId] = createEmptyRunState();
       }
       return this.sessionRunStates[sessionId];
+    },
+    setStrictExamMuted(muted: boolean) {
+      this.strictExamMuted = Boolean(muted);
+      if (this.strictExamMuted && this.orbOpen) {
+        this.orbOpen = false;
+      }
     },
     syncCompatRunState() {
       const sid = this.activeSession?.id || this.activeSessionId;

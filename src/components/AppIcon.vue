@@ -33,6 +33,7 @@
     <template v-else-if="name === 'repeat-one'"><path d="m17 2 4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3M11 10h2v5M10 11l2-1"/></template>
     <template v-else-if="name === 'plus'"><path d="M12 5v14M5 12h14"/></template>
     <template v-else-if="name === 'playlist'"><path d="M4 6h11M4 12h11M4 18h7M17 15l4 3-4 3M17 6h4"/></template>
+    <template v-else-if="name === 'syntax'"><rect x="3" y="4" width="7" height="5" rx="1.4"/><rect x="14" y="4" width="7" height="5" rx="1.4"/><rect x="14" y="15" width="7" height="5" rx="1.4"/><path d="M10 6.5h4M6.5 9v6.5a2 2 0 0 0 2 2H14"/></template>
     <template v-else><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></template>
   </svg>
 </template>

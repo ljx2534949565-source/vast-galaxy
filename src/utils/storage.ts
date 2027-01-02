@@ -143,6 +143,50 @@ export {
 } from './wallpaperAccent';
 
 export {
+  CUSTOM_SYNTAX_LIMIT,
+  SYNTAX_STORAGE_KEYS,
+  getCustomSyntaxSentences,
+  getSyntaxProgress,
+  sanitizeCustomSyntaxSentences,
+  sanitizeSyntaxProgress,
+  saveCustomSyntaxSentences,
+  saveSyntaxProgress
+} from './storage/syntaxStorage';
+
+export {
+  CUSTOM_MOCK_PAPERS_LIMIT,
+  MOCK_EXAM_STORAGE_KEYS,
+  MOCK_RECORDS_LIMIT,
+  getCustomMockPapers,
+  getMockExamDraft,
+  getMockExamRecords,
+  sanitizeCustomMockPapers,
+  sanitizeMockExamDraft,
+  sanitizeMockExamPaper,
+  sanitizeMockExamRecords,
+  saveCustomMockPapers,
+  saveMockExamDraft,
+  saveMockExamRecords
+} from './storage/mockExamStorage';
+
+export {
+  WRITING_CORPUS_LIMIT,
+  WRITING_SKELETON_LIMIT,
+  WRITING_VAULT_STORAGE_KEYS,
+  ensureWritingVaultSeeded,
+  getWritingVaultCorpus,
+  getWritingVaultProgress,
+  getWritingVaultSkeletons,
+  resetWritingVaultToDefaults,
+  sanitizeWritingCorpus,
+  sanitizeWritingSkeletons,
+  sanitizeWritingSm2Progress,
+  saveWritingVaultCorpus,
+  saveWritingVaultProgress,
+  saveWritingVaultSkeletons
+} from './storage/writingVaultStorage';
+
+export {
   downloadBackup,
   exportBackup,
   importBackup,

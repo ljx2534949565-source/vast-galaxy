@@ -5,7 +5,7 @@
       <view class="row-line" role="switch" :aria-checked="settings.experimental" aria-label="实验性功能总开关" @click="toggleExperimental">
         <view class="row-copy">
           <view class="row-name">实验性功能</view>
-          <view class="row-sub">{{ settings.experimental ? '已开启 · 底部出现 AI / 单词 / 收藏 / 音乐与 AI 私教配置' : '默认关闭 · 打开后解锁 AI 私教、悬浮球与本地音乐' }}</view>
+          <view class="row-sub">{{ settings.experimental ? '已开启 · 底部出现 AI / 单词 / 句法 / 收藏 / 音乐与 AI 私教配置' : '默认关闭 · 打开后解锁 AI 私教、长难句拆解、悬浮球与本地音乐' }}</view>
         </view>
         <view class="toggle" :class="{ on: settings.experimental }"><view class="toggle-knob" /></view>
       </view>

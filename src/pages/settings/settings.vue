@@ -113,8 +113,11 @@ import SettingsThemeCard from '@/components/settings/SettingsThemeCard.vue';
 import SettingsWallpaperCard, { type WallpaperDialogRequest } from '@/components/settings/SettingsWallpaperCard.vue';
 import { APP_VERSION } from '@/config/app';
 import { useLabStore } from '@/stores/lab';
+import { useMockExamStore } from '@/stores/mockExam';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
+import { useSyntaxStore } from '@/stores/syntax';
+import { useWritingVaultStore } from '@/stores/writingVault';
 import type { CheerMessage } from '@/utils/cheer';
 import { playTapFeedback } from '@/utils/feedback';
 import { downloadBackup, importBackup } from '@/utils/storage';
@@ -341,6 +344,9 @@ function confirmImport() {
     const result = importBackup(backupText.value);
     progress.reload();
     settings.restore();
+    useSyntaxStore().reload();
+    useMockExamStore().reload();
+    useWritingVaultStore().reload();
     showBackup.value = false;
     uni.showToast({ title: `已恢复 ${result.progressCount} 条进度`, icon: 'none' });
   } catch (error) {

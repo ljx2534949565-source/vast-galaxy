@@ -78,6 +78,13 @@
       }
     },
     {
+      "path": "pages/mock-exam/mock-exam",
+      "style": {
+        "navigationBarTitleText": "180分钟整卷模考",
+        "navigationStyle": "custom"
+      }
+    },
+    {
       "path": "pages/favorites/favorites",
       "style": {
         "navigationBarTitleText": "收藏夹与AI助记",

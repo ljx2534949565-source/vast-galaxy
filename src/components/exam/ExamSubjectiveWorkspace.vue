@@ -362,13 +362,22 @@
               </view>
               <view class="exam-corr-imp-row">
                 <text class="exam-corr-imp serif">{{ item.improved }}</text>
-                <button
-                  v-if="item.improved"
-                  class="exam-mini-btn is-accent"
-                  @click="emit('fav-sentence', item.improved)"
-                >
-                  <text>⭐ 收藏范句</text>
-                </button>
+                <view class="exam-corr-btns">
+                  <button
+                    v-if="item.improved"
+                    class="exam-mini-btn is-accent"
+                    @click="emit('fav-sentence', item.improved)"
+                  >
+                    <text>⭐ 收藏范句</text>
+                  </button>
+                  <button
+                    v-if="passage.examType === 'writing' && item.improved"
+                    class="exam-mini-btn is-vault"
+                    @click="emit('save-to-writing-vault', { text: item.improved, chinese: item.issue, sceneTag: 'AI润色金句' })"
+                  >
+                    <text>存入写作语料库</text>
+                  </button>
+                </view>
               </view>
             </view>
           </view>
@@ -405,10 +414,17 @@
               <text v-if="up.reason" class="exam-up-reason">{{ up.reason }}</text>
               <view v-if="up.example" class="exam-up-ex-row">
                 <text class="exam-up-ex serif">{{ up.example }}</text>
-                <button
-                  class="exam-mini-btn"
-                  @click="emit('fav-sentence', up.example)"
-                >⭐ 收藏</button>
+                <view class="exam-corr-btns">
+                  <button
+                    class="exam-mini-btn"
+                    @click="emit('fav-sentence', up.example)"
+                  >⭐ 收藏</button>
+                  <button
+                    v-if="passage.examType === 'writing'"
+                    class="exam-mini-btn is-vault"
+                    @click="emit('save-to-writing-vault', { text: up.example, chinese: `${up.original} → ${up.upgraded}${up.reason ? '：' + up.reason : ''}`, sceneTag: '已背词升级' })"
+                  >存入语料库</button>
+                </view>
               </view>
             </view>
           </view>
@@ -443,6 +459,13 @@
                 @click="emit('toggle-fav-report')"
               >
                 <text>{{ isReportFavorited ? '★ 已收藏' : '☆ 收藏' }}</text>
+              </button>
+              <button
+                v-if="passage.examType === 'writing'"
+                class="exam-mini-btn is-vault"
+                @click="emit('save-to-writing-vault', { text: passage.gradeReport.referenceModel, chinese: passage.title || '高分参考范文', sceneTag: 'AI精批范文' })"
+              >
+                <text>存入写作语料库</text>
               </button>
             </view>
           </view>
@@ -509,6 +532,7 @@ const emit = defineEmits<{
   'regrade-transcript': [];
   'toggle-fav-report': [];
   'fav-sentence': [sentence: string];
+  'save-to-writing-vault': [payload: { text: string; chinese?: string; sceneTag?: string }];
   'click-upgrade-word': [up: VocabUpgradeItem];
   'toggle-speak-model': [];
   'copy-model': [];
@@ -1265,6 +1289,25 @@ const dimensionEntries = computed(() => buildDimensionEntries(props.passage.grad
   align-items: flex-start;
   justify-content: space-between;
   gap: 10rpx;
+  flex-wrap: wrap;
+}
+.exam-page .exam-corr-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+}
+.exam-page .exam-mini-btn.is-vault {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+  font-weight: 740;
+}
+html[data-theme="dark"] .exam-page .exam-mini-btn.is-vault,
+html.has-photo.photo-dark .exam-page .exam-mini-btn.is-vault {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.22);
 }
 .exam-page .exam-corr-imp {
   flex: 1;

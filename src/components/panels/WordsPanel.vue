@@ -58,10 +58,12 @@
         :exam-desc-text="examDescText"
         :exam-total-unread-count="exam.totalUnreadCount"
         :exam-wrong-count="exam.wrongQuestions.length"
+        :mock-exam-tag-text="mockExamTagText"
+        :mock-exam-desc-text="mockExamDescText"
+        :mock-exam-has-draft="mockExam.hasActiveDraft"
+        :mock-exam-best-score="mockExam.overallBestScore"
         :story-running="aiRuntime.storyRunning"
         :story-wrong-count="storyWrongCount"
-        :favorite-count="favoriteCount"
-        :ai-note-count="aiNoteCount"
         @open-report="openReport"
         @open-entry="openEntry"
         @open-custom-words="openCustomWords"
@@ -71,8 +73,8 @@
         @open-starmap="openStarMap"
         @open-emergency="openEmergency"
         @open-exam="openExam"
+        @open-mock-exam="openMockExam"
         @open-story="openStoryTheater"
-        @open-favorites="openFavorites"
         @reorder="onReorderHomeEntries"
       />
 
@@ -139,12 +141,16 @@ import { getRareMeaningWords } from '@/data/rareMeanings';
 import { useAiRuntimeStore } from '@/stores/aiRuntime';
 import { useExamStore } from '@/stores/exam';
 import { useLabStore } from '@/stores/lab';
+import { useMockExamStore } from '@/stores/mockExam';
 import { useProgressStore } from '@/stores/progress';
 import { useSettingsStore } from '@/stores/settings';
+import { useSyntaxStore } from '@/stores/syntax';
+import { useWritingVaultStore } from '@/stores/writingVault';
 import { pickCheerMessage, type CheerMessage } from '@/utils/cheer';
 import { playTapFeedback } from '@/utils/feedback';
 import { buildDailyReport, computeStreak } from '@/utils/heatmap';
 import { computeLessonTemperature, computeUnitTemperature, type MemoryTempInfo } from '@/utils/memoryTemp';
+import { formatClockMMSS } from '@/utils/mockExam';
 import { SCOPE_MODES, scopeKey, scopesOf, type ScopeCell, type ScopeMode } from '@/utils/scopes';
 import { buildStarMap } from '@/utils/starMap';
 import { downloadBackup, importBackup, normalizeHomeEntryVisibility, type HomeEntryKey } from '@/utils/storage';
@@ -158,8 +164,10 @@ const props = withDefaults(defineProps<{
 
 const store = useProgressStore();
 const settings = useSettingsStore();
+const syntax = useSyntaxStore();
 const lab = useLabStore();
 const exam = useExamStore();
+const mockExam = useMockExamStore();
 const aiRuntime = useAiRuntimeStore();
 lab.init();
 
@@ -347,8 +355,6 @@ const storyWrongCount = computed(() => {
   return ids.size;
 });
 
-const favoriteCount = computed(() => store.favoriteWordIds.length);
-const aiNoteCount = computed(() => store.allAiNoteWordIds.length);
 const dailyReport = computed(() => buildDailyReport(store.dailyLog, todayKey.value, getWordById));
 const starSummary = computed(() => buildStarMap({ lessonBoard: store.lessonBoard, allWords: [] }).summary);
 const starProgressRatio = computed(() =>
@@ -373,6 +379,30 @@ const examDescText = computed(() =>
       ? (exam.gradingStatus || 'AI 正在后台精批写译，切页不中断…')
       : `阅读 / 新题型 / 完形 / 翻译 / 写作 · 已刷 ${exam.totalSubmittedCount} 篇 · 错题 ${exam.wrongQuestions.length} 道`
 );
+
+const mockExamTagText = computed(() =>
+  mockExam.hasActiveDraft
+    ? '未交卷草稿'
+    : mockExam.totalAttempts > 0
+      ? `已考 ${mockExam.totalAttempts} 次`
+      : '100分制'
+);
+
+const mockExamDescText = computed(() => {
+  const parts: string[] = [];
+  if (mockExam.draft) {
+    parts.push(`草稿待续（剩 ${formatClockMMSS(mockExam.draft.remainingSeconds)}）`);
+  }
+  if (mockExam.totalAttempts > 0) {
+    parts.push(`已模考 ${mockExam.totalAttempts} 次`);
+    if (mockExam.overallBestScore !== null) {
+      parts.push(`最高 ${mockExam.overallBestScore} 分`);
+    }
+  } else if (!mockExam.draft) {
+    return '完形+阅读A+新题型+翻译+大小作文 · 自由切题 · 分题型耗时复盘';
+  }
+  return parts.join(' · ');
+});
 
 const statCards = computed(() => [
   { label: '总词汇', value: Number(store.total) || 0, color: 'var(--accent)' },
@@ -428,6 +458,7 @@ onMounted(() => {
   tempTick.value = Date.now();
   if (!store.loaded) store.init();
   if (!exam.loaded) exam.init();
+  if (!mockExam.loaded) mockExam.init();
   maybeShowStreakCheer();
 });
 
@@ -437,6 +468,7 @@ onShow(() => {
   if (!store.loaded) store.init();
   else store.reload();
   if (!exam.loaded) exam.init();
+  mockExam.reload();
   maybeShowStreakCheer();
 });
 
@@ -445,7 +477,7 @@ function openRadio() { void playTapFeedback(); uni.navigateTo({ url: '/pages/rad
 function openStarMap() { void playTapFeedback(); uni.navigateTo({ url: '/pages/starmap/starmap' }); }
 function openEmergency() { void playTapFeedback(); uni.navigateTo({ url: '/pages/emergency/emergency' }); }
 function openExam() { void playTapFeedback(); uni.navigateTo({ url: '/pages/exam/exam' }); }
-function openFavorites() { void playTapFeedback(); uni.navigateTo({ url: '/pages/favorites/favorites' }); }
+function openMockExam() { void playTapFeedback(); uni.navigateTo({ url: '/pages/mock-exam/mock-exam' }); }
 function openCustomWords() { void playTapFeedback(); uni.navigateTo({ url: '/pages/words/words?tab=custom' }); }
 function startCustomPractice() { void playTapFeedback(); uni.navigateTo({ url: '/pages/study/study?mode=custom' }); }
 function openRarePractice() { void playTapFeedback(); uni.navigateTo({ url: '/pages/study/study?mode=rare' }); }
@@ -476,6 +508,9 @@ function confirmImport() {
     const result = importBackup(backupText.value);
     store.reload();
     settings.restore();
+    syntax.reload();
+    mockExam.reload();
+    useWritingVaultStore().reload();
     showBackup.value = false;
     uni.showToast({ title: `已恢复 ${result.progressCount} 条进度`, icon: 'none' });
   } catch (error) {

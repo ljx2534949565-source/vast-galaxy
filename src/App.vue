@@ -3,6 +3,9 @@ import { onUnmounted } from 'vue';
 import { onHide, onLaunch, onShow } from '@dcloudio/uni-app';
 import { useSettingsStore } from '@/stores/settings';
 import { useProgressStore } from '@/stores/progress';
+import { useSyntaxStore } from '@/stores/syntax';
+import { useMockExamStore } from '@/stores/mockExam';
+import { useWritingVaultStore } from '@/stores/writingVault';
 import { useLayout } from '@/composables/useLayout';
 import { useContentBounce } from '@/composables/useContentBounce';
 import { useKeyboard } from '@/composables/useKeyboard';
@@ -32,6 +35,9 @@ function unmountContentBounce() {
 onLaunch(() => {
   useSettingsStore().init();
   useProgressStore().init();
+  useSyntaxStore().init();
+  useMockExamStore().init();
+  useWritingVaultStore().init();
   // 键盘高度通道：原生读 IME inset，H5 用 visualViewport，都写到 html 上供 CSS 用
   useKeyboard();
   mountContentBounce();

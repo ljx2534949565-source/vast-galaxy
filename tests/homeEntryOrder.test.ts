@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import {
@@ -10,6 +12,7 @@ import {
   importBackup,
   isDefaultHomeEntryOrder,
   normalizeHomeEntryOrder,
+  normalizeHomeEntryVisibility,
   saveSettings,
   type HomeEntryKey
 } from '@/utils/storage';
@@ -196,6 +199,7 @@ describe('Phase A3-1: homeEntryOrder 归一化、重排纯函数与备份兼容'
     // 自定义排序 + 隐藏 1 项
     const customOrder: HomeEntryKey[] = [
       'exam',
+      'mockExam',
       'storyTheater',
       'review',
       'new',
@@ -211,6 +215,13 @@ describe('Phase A3-1: homeEntryOrder 归一化、重排纯函数与备份兼容'
     store.setHomeEntryOrder(customOrder);
     store.setHomeEntryVisible('quiz', false);
     expect(getSettings().homeEntryOrder).toEqual(customOrder);
+
+    // 验证 v6.5 旧配置（缺少 mockExam 的 12 项）自动平滑补齐 mockExam 而不丢项不报错
+    const legacy12Order = customOrder.filter((k) => k !== 'mockExam');
+    const migratedFrom12 = normalizeHomeEntryOrder(legacy12Order);
+    expect(migratedFrom12.length).toBe(DEFAULT_HOME_ENTRY_ORDER.length);
+    expect(migratedFrom12).toContain('mockExam');
+    expect(migratedFrom12.slice(0, 12)).toEqual(legacy12Order);
 
     // 导出备份并清空本地后导入，验证完整往返恢复
     const exportedJson = exportBackup();
@@ -245,5 +256,68 @@ describe('Phase A3-1: homeEntryOrder 归一化、重排纯函数与备份兼容'
     // saveSettings / getSettings 直接读取也保持一致
     saveSettings({ ...getSettings(), homeEntryOrder: undefined });
     expect(getSettings().homeEntryOrder).toEqual([...DEFAULT_HOME_ENTRY_ORDER]);
+  });
+
+  it('首页已彻底移除冗余「收藏夹 & AI 助记」入口，并静默兼容旧缓存与历史备份中的遗留字段', () => {
+    const root = resolve(process.cwd());
+    const hub = readFileSync(resolve(root, 'src/components/home/HomeTodayHub.vue'), 'utf8');
+    const wordsPanel = readFileSync(resolve(root, 'src/components/panels/WordsPanel.vue'), 'utf8');
+    const tabsConfig = readFileSync(resolve(root, 'src/config/tabs.ts'), 'utf8');
+
+    // 1. 单词首页不再渲染冗余「收藏夹 & AI 助记」入口及跳转
+    expect(hub).not.toContain('today-favorites-wrap');
+    expect(hub).not.toContain('favorites-entry');
+    expect(hub).not.toContain('收藏夹 &amp; AI 助记');
+    expect(hub).not.toContain('open-favorites');
+    expect(wordsPanel).not.toContain('@open-favorites');
+    expect(wordsPanel).not.toContain('function openFavorites');
+
+    // 2. 底部 Dock「收藏」Tab 与设置项列表不受影响（设置项仅保留 12 项有效首页卡片）
+    expect(tabsConfig).toContain('收藏');
+    expect(HOME_ENTRY_META.some((item) => /favorite/i.test(item.key))).toBe(false);
+    expect(DEFAULT_HOME_ENTRY_ORDER.some((key) => /favorite/i.test(key))).toBe(false);
+
+    // 3. 本地缓存存在旧版 favorites / favoritesHub 显隐开关或排序记录时静默过滤
+    mem.setStorageSync('ky_v1_settings', {
+      homeEntries: {
+        favorites: false,
+        favoritesHub: true,
+        aiFavorites: false,
+        quiz: false,
+        radio: true
+      },
+      homeEntryOrder: ['favorites', 'exam', 'favoritesHub', 'storyTheater', 'aiFavorites']
+    });
+    const loaded = getSettings();
+    expect(Object.keys(loaded.homeEntries ?? {}).sort()).toEqual([...DEFAULT_HOME_ENTRY_ORDER].sort());
+    expect((loaded.homeEntries as Record<string, unknown>)?.favorites).toBeUndefined();
+    expect((loaded.homeEntries as Record<string, unknown>)?.favoritesHub).toBeUndefined();
+    expect(loaded.homeEntries?.quiz).toBe(false);
+    expect(loaded.homeEntryOrder?.slice(0, 2)).toEqual(['exam', 'storyTheater']);
+    expect(loaded.homeEntryOrder?.length).toBe(DEFAULT_HOME_ENTRY_ORDER.length);
+    expect(loaded.homeEntryOrder).not.toContain('favorites');
+    expect(loaded.homeEntryOrder).not.toContain('favoritesHub');
+
+    // normalizeHomeEntryVisibility 直接清洗遗留键
+    const cleanVis = normalizeHomeEntryVisibility({ favorites: false, exam: false, legacy_fav: true });
+    expect(Object.keys(cleanVis).sort()).toEqual([...DEFAULT_HOME_ENTRY_ORDER].sort());
+    expect(cleanVis.exam).toBe(false);
+
+    // 4. 导入含旧版 favorites 开关与排序的历史备份 JSON 时静默过滤、不报错、无空白占位
+    const store = useSettingsStore();
+    store.init();
+    const backup = JSON.parse(exportBackup());
+    backup.data.settings.homeEntries = {
+      ...backup.data.settings.homeEntries,
+      favorites: false,
+      favoritesHub: false
+    };
+    backup.data.settings.homeEntryOrder = ['favorites', 'radio', 'favoritesHub', 'starmap'];
+    expect(() => importBackup(JSON.stringify(backup))).not.toThrow();
+    store.restore();
+    expect(store.homeEntryOrder.slice(0, 2)).toEqual(['radio', 'starmap']);
+    expect(store.homeEntryOrder.length).toBe(DEFAULT_HOME_ENTRY_ORDER.length);
+    expect(new Set(store.homeEntryOrder).size).toBe(DEFAULT_HOME_ENTRY_ORDER.length);
+    expect(Object.keys(store.homeEntries).sort()).toEqual([...DEFAULT_HOME_ENTRY_ORDER].sort());
   });
 });

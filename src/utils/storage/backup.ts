@@ -90,6 +90,51 @@ import {
   saveSettings,
   type Settings
 } from './settingsStorage';
+import {
+  SYNTAX_STORAGE_KEYS,
+  getCustomSyntaxSentences,
+  getSyntaxProgress,
+  sanitizeCustomSyntaxSentences,
+  sanitizeSyntaxProgress,
+  saveCustomSyntaxSentences,
+  saveSyntaxProgress
+} from './syntaxStorage';
+import type { SyntaxSentence, SyntaxSm2Card } from '../syntaxLab';
+import {
+  MOCK_EXAM_STORAGE_KEYS,
+  getCustomMockPapers,
+  getMockExamDraft,
+  getMockExamRecords,
+  sanitizeCustomMockPapers,
+  sanitizeMockExamDraft,
+  sanitizeMockExamRecords,
+  saveCustomMockPapers,
+  saveMockExamDraft,
+  saveMockExamRecords
+} from './mockExamStorage';
+import type {
+  MockExamAttemptRecord,
+  MockExamDraft,
+  MockExamPaper
+} from '../mockExam';
+import {
+  ensureWritingVaultSeeded,
+  getWritingVaultCorpus,
+  getWritingVaultProgress,
+  getWritingVaultSkeletons,
+  resetWritingVaultToDefaults,
+  sanitizeWritingCorpus,
+  sanitizeWritingSkeletons,
+  sanitizeWritingSm2Progress,
+  saveWritingVaultCorpus,
+  saveWritingVaultProgress,
+  saveWritingVaultSkeletons
+} from './writingVaultStorage';
+import type {
+  WritingCorpusItem,
+  WritingSkeletonItem,
+  WritingSm2Card
+} from '../writingVault';
 
 export interface BackupPayload {
   app: 'kaoyan-memory';
@@ -114,6 +159,17 @@ export interface BackupPayload {
     favoriteStories?: FavoriteStoryItem[];
     favoriteExamReports?: FavoriteExamReportItem[];
     customWords?: CustomWordItem[];
+    /** v6.5 长难句拆解室独立进度与自定义句（旧备份缺省时平滑初始化为空） */
+    syntaxProgress?: Record<string, SyntaxSm2Card>;
+    syntaxCustomSentences?: SyntaxSentence[];
+    /** v6.6 180 分钟整卷模考记录、自定义套卷与未交卷草稿（旧备份缺省时平滑初始化为空） */
+    mockExamRecords?: MockExamAttemptRecord[];
+    mockExamCustomPapers?: MockExamPaper[];
+    mockExamDraft?: MockExamDraft | null;
+    /** v6.7 纯血写作语料库、考场骨架与 SM-2 默写进度（旧备份缺省时平滑保留/初始化内置默认种子） */
+    writingVaultCorpus?: WritingCorpusItem[];
+    writingVaultSkeletons?: WritingSkeletonItem[];
+    writingVaultProgress?: Record<string, WritingSm2Card>;
   };
 }
 
@@ -202,6 +258,11 @@ export function initStorage(): void {
   writeIfEmpty(STORAGE_KEYS.favoriteStories, []);
   writeIfEmpty(STORAGE_KEYS.favoriteExamReports, []);
   writeIfEmpty(STORAGE_KEYS.customWords, []);
+  writeIfEmpty(SYNTAX_STORAGE_KEYS.progress, {});
+  writeIfEmpty(SYNTAX_STORAGE_KEYS.customSentences, []);
+  writeIfEmpty(MOCK_EXAM_STORAGE_KEYS.records, []);
+  writeIfEmpty(MOCK_EXAM_STORAGE_KEYS.customPapers, []);
+  ensureWritingVaultSeeded();
   syncCustomWordsToLookup(getCustomWords());
 }
 
@@ -233,7 +294,15 @@ export function exportBackup(): string {
       favoriteAiReplies: getFavoriteAiReplies(),
       favoriteStories: getFavoriteStories(),
       favoriteExamReports: getFavoriteExamReports(),
-      customWords: getCustomWords()
+      customWords: getCustomWords(),
+      syntaxProgress: getSyntaxProgress(),
+      syntaxCustomSentences: getCustomSyntaxSentences(),
+      mockExamRecords: getMockExamRecords(),
+      mockExamCustomPapers: getCustomMockPapers(),
+      mockExamDraft: getMockExamDraft(),
+      writingVaultCorpus: getWritingVaultCorpus(),
+      writingVaultSkeletons: getWritingVaultSkeletons(),
+      writingVaultProgress: getWritingVaultProgress()
     }
   };
   return JSON.stringify(payload, null, 2);
@@ -337,6 +406,51 @@ export function importBackup(json: string): { progressCount: number; mistakeCoun
   }
   if (parsed.data.favoriteExamReports !== undefined) {
     saveFavoriteExamReports(sanitizeFavoriteExamReports(parsed.data.favoriteExamReports));
+  }
+  // v6.5 长难句拆解室：旧备份（v6.4.x 及更早）不含该字段时自动初始化为空，平滑兼容不报错
+  if (parsed.data.syntaxProgress !== undefined) {
+    saveSyntaxProgress(sanitizeSyntaxProgress(parsed.data.syntaxProgress));
+  } else {
+    saveSyntaxProgress({});
+  }
+  if (parsed.data.syntaxCustomSentences !== undefined) {
+    saveCustomSyntaxSentences(sanitizeCustomSyntaxSentences(parsed.data.syntaxCustomSentences));
+  } else {
+    saveCustomSyntaxSentences([]);
+  }
+  // v6.6 180 分钟整卷模考：旧备份（v6.5 及更早）不含该字段时自动初始化为空记录，平滑兼容不报错
+  if (parsed.data.mockExamRecords !== undefined) {
+    saveMockExamRecords(sanitizeMockExamRecords(parsed.data.mockExamRecords));
+  } else {
+    saveMockExamRecords([]);
+  }
+  if (parsed.data.mockExamCustomPapers !== undefined) {
+    saveCustomMockPapers(sanitizeCustomMockPapers(parsed.data.mockExamCustomPapers));
+  } else {
+    saveCustomMockPapers([]);
+  }
+  if (parsed.data.mockExamDraft !== undefined) {
+    saveMockExamDraft(sanitizeMockExamDraft(parsed.data.mockExamDraft));
+  } else {
+    saveMockExamDraft(null);
+  }
+  // v6.7 纯血写作语料库与骨架：旧备份（v6.6 及更早）缺省时平滑初始化内置默认种子库且绝不报错
+  const hasAnyWritingVaultField =
+    parsed.data.writingVaultCorpus !== undefined
+    || parsed.data.writingVaultSkeletons !== undefined
+    || parsed.data.writingVaultProgress !== undefined;
+  if (hasAnyWritingVaultField) {
+    if (parsed.data.writingVaultCorpus !== undefined) {
+      saveWritingVaultCorpus(sanitizeWritingCorpus(parsed.data.writingVaultCorpus));
+    }
+    if (parsed.data.writingVaultSkeletons !== undefined) {
+      saveWritingVaultSkeletons(sanitizeWritingSkeletons(parsed.data.writingVaultSkeletons));
+    }
+    if (parsed.data.writingVaultProgress !== undefined) {
+      saveWritingVaultProgress(sanitizeWritingSm2Progress(parsed.data.writingVaultProgress));
+    }
+  } else {
+    resetWritingVaultToDefaults();
   }
   write(STORAGE_KEYS.meta, { schemaVersion: SCHEMA_VERSION, updatedAt: new Date().toISOString() });
   return { progressCount: Object.keys(progress).length, mistakeCount: mistakes.length };

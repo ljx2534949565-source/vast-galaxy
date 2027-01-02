@@ -12,9 +12,11 @@ import { onLoad, onShow } from '@dcloudio/uni-app';
 import FavoritesPanel from '@/components/panels/FavoritesPanel.vue';
 import { useExamStore } from '@/stores/exam';
 import { useProgressStore } from '@/stores/progress';
+import { useWritingVaultStore } from '@/stores/writingVault';
 
 const progress = useProgressStore();
 const exam = useExamStore();
+const writingVault = useWritingVaultStore();
 const initialTab = ref('words');
 
 onLoad((options) => {
@@ -26,6 +28,7 @@ onLoad((options) => {
 onShow(() => {
   progress.reload();
   exam.reload();
+  writingVault.reload();
 });
 </script>
 

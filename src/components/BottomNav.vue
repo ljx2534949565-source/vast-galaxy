@@ -138,8 +138,8 @@ function measure() {
   if (items.length !== ITEMS.length) return;
   const first = items[0].getBoundingClientRect();
   if (!first.width) return;
-  // 比标签本身窄一点，玻璃片边缘能露出一条底栏底色
-  pillWidth.value = Math.max(first.width - 8, 24);
+  // 比标签本身略窄一点，5 格下保留清晰呼吸边距且不显局促
+  pillWidth.value = Math.max(first.width - 6, 24);
   centers.value = items.map((el) => {
     const rect = el.getBoundingClientRect();
     return rect.left - navRect.left + rect.width / 2;
@@ -314,10 +314,10 @@ function onItemClick(index: number) {
   pointer-events: auto;
   display: flex;
   align-items: stretch;
-  gap: 6rpx;
+  gap: 4rpx;
   width: 100%;
-  max-width: 620px;
-  padding: 10rpx;
+  max-width: 660px;
+  padding: 8rpx;
   border-radius: 30rpx;
   overflow: hidden;
   background: var(--surface-strong);
@@ -338,10 +338,10 @@ function onItemClick(index: number) {
 .nav-pill {
   position: absolute;
   z-index: 0;
-  top: 10rpx;
-  bottom: 10rpx;
+  top: 8rpx;
+  bottom: 8rpx;
   left: 0;
-  width: calc((100% - 20rpx) / 4);
+  width: calc((100% - 16rpx) / 5);
   border-radius: 24rpx;
   /* 带一点主题色的玻璃片：纯白底栏上也要看得出这是一块独立的液态玻璃 */
   background: linear-gradient(135deg, rgba(var(--accent-rgb), .30), rgba(255, 255, 255, .16) 46%, rgba(var(--accent-3-rgb), .22));
@@ -387,9 +387,9 @@ function onItemClick(index: number) {
   align-items: center;
   justify-content: center;
   gap: 4rpx;
-  min-height: 92rpx;
+  min-height: 90rpx;
   margin: 0;
-  padding: 8rpx 0 6rpx;
+  padding: 8rpx 2rpx 6rpx;
   border: 0;
   border-radius: 22rpx;
   background: transparent;
@@ -423,7 +423,7 @@ function onItemClick(index: number) {
   50% { opacity: 1; transform: scale(1.08); }
 }
 .nav-star-icon { display: block; flex: 0 0 auto; }
-.nav-label { font-size: 20rpx; font-weight: 700; letter-spacing: 1rpx; opacity: .78; transition: opacity 350ms cubic-bezier(0.22, 1, 0.36, 1); }
+.nav-label { font-size: 20rpx; font-weight: 700; letter-spacing: 0.5rpx; white-space: nowrap; opacity: .78; transition: opacity 350ms cubic-bezier(0.22, 1, 0.36, 1); }
 
 /* 选中态交给胶囊，标签本身只靠纯 GPU opacity/transform 提亮，消除切换瞬间闪烁 */
 .nav-item.is-active { color: var(--text); }

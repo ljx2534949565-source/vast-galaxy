@@ -102,6 +102,7 @@
           @regrade-transcript="onRegradeWithTranscript"
           @toggle-fav-report="onToggleFavoriteReport"
           @fav-sentence="onFavoriteSentence"
+          @save-to-writing-vault="onOpenSaveToWritingVault"
           @click-upgrade-word="onClickUpgradeWord"
           @toggle-speak-model="onToggleSpeakReferenceModel"
           @copy-model="onCopyReferenceModel"
@@ -213,6 +214,17 @@
       @imported="onImportedPassage"
     />
 
+    <WritingQuickSaveModal
+      :open="writingVaultSaveOpen"
+      :initial-english="writingVaultDraft.english"
+      :initial-chinese="writingVaultDraft.chinese"
+      :initial-category="writingVaultDraft.category"
+      :initial-scene-tag="writingVaultDraft.sceneTag"
+      source="exam_ai"
+      @close="writingVaultSaveOpen = false"
+      @saved="onWritingVaultSaved"
+    />
+
     <ConfirmDialog
       v-if="dialog"
       :model-value="true"
@@ -235,6 +247,7 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import ExamCustomizerModal from '@/components/ExamCustomizerModal.vue';
 import ReadingImportModal from '@/components/ReadingImportModal.vue';
 import ReadingWordSheet from '@/components/ReadingWordSheet.vue';
+import WritingQuickSaveModal from '@/components/writing/WritingQuickSaveModal.vue';
 import ExamListTabs from '@/components/exam/ExamListTabs.vue';
 import ExamLoreModal from '@/components/exam/ExamLoreModal.vue';
 import ExamQuestionsPane from '@/components/exam/ExamQuestionsPane.vue';
@@ -284,6 +297,7 @@ import { applyBgmMood } from '@/utils/musicPlayer';
 import { compressChatImageFile, pickChatImageFiles } from '@/utils/photo';
 import type { WordItem } from '@/utils/quiz';
 import { getWordById } from '@/utils/wordLookup';
+import { inferWritingCategory, type WritingCorpusCategory } from '@/utils/writingVault';
 
 interface DialogState {
   title: string;
@@ -326,6 +340,18 @@ const importInitialText = ref('');
 const wordSheetOpen = ref(false);
 const selectedSurfaceWord = ref('');
 const selectedWordItem = ref<WordItem | null>(null);
+const writingVaultSaveOpen = ref(false);
+const writingVaultDraft = reactive<{
+  english: string;
+  chinese: string;
+  category: WritingCorpusCategory;
+  sceneTag: string;
+}>({
+  english: '',
+  chinese: '',
+  category: 'big_intro',
+  sceneTag: ''
+});
 const dialog = ref<DialogState | null>(null);
 
 // 主观题（英译汉 / 写作）工作区状态
@@ -751,6 +777,24 @@ function onFavoriteSentence(sentence: string) {
   if (ok) {
     uni.showToast({ title: '已收藏高分范句至「收藏夹」', icon: 'success' });
   }
+}
+
+function onOpenSaveToWritingVault(payload: { text: string; chinese?: string; sceneTag?: string }) {
+  const p = activePassage.value;
+  if (!p || p.examType !== 'writing') return;
+  writingVaultDraft.english = String(payload.text ?? '').trim();
+  writingVaultDraft.chinese = String(payload.chinese ?? '').trim();
+  writingVaultDraft.sceneTag = String(payload.sceneTag ?? '').trim() || (p.writingSpec?.genre || 'AI精批');
+  writingVaultDraft.category = inferWritingCategory(
+    p.writingSpec?.part,
+    p.writingSpec?.genre,
+    writingVaultDraft.english
+  );
+  writingVaultSaveOpen.value = true;
+}
+
+function onWritingVaultSaved() {
+  uni.showToast({ title: '已存入「收藏 → 写作语料」并加入 SM-2 队列', icon: 'none', duration: 1800 });
 }
 
 function onToggleSpeakReferenceModel() {
